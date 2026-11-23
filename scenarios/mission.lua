@@ -292,6 +292,21 @@ took = wait_for(function() return showing("c01_50_35") end, 200)
 print("hit the dummy; lesson after", took)
 assert(took, "hurting the dummy moves the lesson on")
 
+-- Defeated, the drone resets: its die script says so, gives it its health
+-- back (`chr_set_health` brings the death-locked back to life) and sends it
+-- on its patrol, which gets it up. Each time.
+for round = 1, 2 do
+    damage(dummy, hp(dummy))
+    assert(dead(dummy), "the drone is defeated")
+    took = wait_for(function() return showing("xregen1") end, 200)
+    assert(took, "it says it resets (" .. round .. ")")
+    took = wait_for(function() return not dead(dummy) end, 400)
+    print("drone reset", round, "after", took, "hp", hp(dummy))
+    assert(took, "the drone comes back (" .. round .. ")")
+    took = wait_for(function() return state_of(dummy) == 7 end, 400)
+    assert(took, "the drone gets up (" .. round .. ")")
+end
+
 -- The throw room: a forward punch close to its dummy throws it.
 took = wait_for(function() return showing("goto_throw") end, 2400)
 assert(took, "on to throwing")

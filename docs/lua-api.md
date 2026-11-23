@@ -342,7 +342,7 @@ are logged once and do nothing.
 | `chr_delete` | `chr_delete who`: removes the character from the level. |
 | `chr_teleport` | `chr_teleport who flag`: puts the character at the flag's position (keeping its facing); warns if there is no such flag. |
 | `chr_facetoflag` | `chr_facetoflag who flag`: turns the character to the flag's facing where it stands. |
-| `chr_set_health` | `chr_set_health who hp`: sets its hit points; 0 or less kills it outright, even if invincible or unkillable. |
+| `chr_set_health` | `chr_set_health who hp`: sets its hit points; 0 or less kills it outright, even if invincible or unkillable; more brings a dead (death-locked) character back to life, lying where it fell. |
 | `chr_full_health` | `chr_full_health who`: restores its hit points to its full health. |
 | `chr_invincible` | `chr_invincible who on`: whether it takes no damage. |
 | `chr_animate`, `chr_animate_block` | `chr_animate who clip [frames] [interp]`: plays the clip on the character now, blending over `interp` frames, then holds other clips off for `frames` ticks (−1: its length); `_block` waits for an earlier one to end. Warns if the clip isn't found. |

@@ -86,7 +86,8 @@ pub(super) fn dispatch(
             nil()
         }
         // `chr_set_health who hp`: sets its hit points; 0 or less kills it outright,
-        // even if invincible or unkillable.
+        // even if invincible or unkillable; more brings a dead (death-locked)
+        // character back to life, lying where it fell.
         "chr_set_health" => {
             let (Some(id), Some(hp)) = (fighter(host, a(0)), int(a(1))) else {
                 return nil();
@@ -99,6 +100,8 @@ pub(super) fn dispatch(
                     (f.invincible, f.unkillable) = (false, false);
                     f.take_damage(all, Vec3::ZERO);
                     (f.invincible, f.unkillable) = (was, unkillable);
+                } else if hp > 0 && f.dead() {
+                    f.revive(hp as i32);
                 } else {
                     f.hp = hp as i32;
                 }

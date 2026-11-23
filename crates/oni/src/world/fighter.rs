@@ -2040,6 +2040,26 @@ impl Fighter {
     pub fn alive(&self) -> bool {
         self.hp > 0 && !self.motion.dying && !self.gone
     }
+
+    /// Dead or dying (`ONcCharacterFlag_Dead`), its body still here or not.
+    pub fn dead(&self) -> bool {
+        self.motion.dying || self.hp <= 0
+    }
+
+    /// Back to life with `hp` hit points (`ONrCharacter_Live_Hook`, when a
+    /// script sets a dead character's health): no longer dying or a corpse.
+    /// It lies where it fell; its AI gets it up.
+    pub fn revive(&mut self, hp: i32) {
+        self.hp = hp;
+        self.motion.dying = false;
+        self.motion.corpse = false;
+        self.death = Death {
+            delete: self.death.delete,
+            lock: self.death.lock,
+            no_corpse: self.death.no_corpse,
+            ..Death::default()
+        };
+    }
 }
 
 /// Someone an attack may turn toward: not a friend (`hostile`: an enemy —

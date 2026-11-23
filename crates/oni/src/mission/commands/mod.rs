@@ -272,15 +272,17 @@ pub fn events(state: &mut State, host: &mut dyn Host) -> Vec<(String, Vec<String
         let Some(scripts) = state.scripts.get(&id) else {
             continue;
         };
-        let (dying, hurt) = (
-            f.motion.dying || f.hp <= 0,
-            f.hp < f.max_hp && !f.invincible,
-        );
+        let (dying, hurt) = (f.dead(), f.hp < f.max_hp && !f.invincible);
         let defeated = dying || f.defeated;
         let alarmed = std::mem::take(&mut host.world().fighters[id].ai.alarmed);
         // (Its gun empty with nothing to reload it.)
         let dry = host.world().has_empty_weapon(id);
         let fired = state.fired.entry(id).or_default();
+        // (Its die script runs at each death: brought back to life, it may
+        // die again. Hurt and defeated run once.)
+        if !dying {
+            fired.remove("die");
+        }
         for (event, now) in [
             ("hurt", hurt),
             ("combat", combat),
