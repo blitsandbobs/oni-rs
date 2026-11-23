@@ -18,7 +18,6 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::ai::melee::profile::Profile;
-use crate::ai::{Brain, Spar};
 use crate::anim::collection::AnimCollection;
 use crate::anim::input::key;
 use crate::audio::mixer::{Clip, Law, Mixer, Play, Side, Voice};
@@ -598,7 +597,7 @@ impl ApplicationHandler for App {
                             !self.spar,
                         );
                         if self.spar && !world.fight(opponent, 0) {
-                            world.fighters[opponent].ai.brain = Some(Brain::Spar(Spar::new(0, 1)));
+                            eprintln!("--spar: {} has no melee AI", opponent_kind.name);
                         }
                     }
                     let audio = open_audio(&mut world, self.sound_law, settings.volume);

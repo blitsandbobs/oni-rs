@@ -16,6 +16,27 @@ local function down(id) local s = state_of(id); return s == FALLEN_BACK or s == 
 step(20)
 local px, py, pz = pos()
 
+-- A Ninja's flying kick: it runs in, jumps, and kicks in the air when the
+-- kick will land (Lua `technique` asks for a profile technique by name).
+-- (Along the room's long side: a run-jump flies ~58 units, and the AI won't
+-- jump at a wall. First, in the empty room: where the others stand — the
+-- duels' dummies lie where they fall — changes what it picks.)
+local nd = spawn(px + 15, py + 5, pz + 10, 90, "ninja_med_1")
+local na = spawn(px - 20, py + 5, pz + 10, 90, "ninja_med_1")
+step(20)
+team(nd, "konoko") -- an enemy of the (Syndicate) attacker: friends' blows pass through
+spar(na, nd)
+technique(na, "Jump Kick/Circle Rt")
+local hp1, flew = hp(nd), false
+for _ = 1, 200 do
+    step(1)
+    if type_of(na) == 12 and anim_of(na):find("jump") then flew = true end
+    if flew and hp(nd) < hp1 then break end
+end
+print(string.format("ninja flying kick: kicked in the air=%s, dummy hp %d -> %d", tostring(flew), hp1, hp(nd)))
+assert(flew, "the ninja kicked in mid-air")
+assert(hp(nd) < hp1, "the flying kick landed")
+
 local function duel(class, x)
     -- A passive dummy, its back to an AI fighter starting 20 units behind it.
     local d = spawn(px + x, py + 5, pz + 4, 0, class)
@@ -48,25 +69,6 @@ end
 print(string.format("striker AI knocked down at t=%s, up at t=%s", tostring(t_down), tostring(t_up)))
 assert(t_down and t_up, "the AI got back up by itself")
 assert(t_up - t_down >= 96, "it lay dazed for at least its class's minimum")
--- A Ninja's flying kick: it runs in, jumps, and kicks in the air when the
--- kick will land (Lua `technique` asks for a profile technique by name).
--- (Along the room's long side: a run-jump flies ~58 units, and the AI won't
--- jump at a wall.)
-local nd = spawn(px + 15, py + 5, pz + 10, 90, "ninja_med_1")
-local na = spawn(px - 20, py + 5, pz + 10, 90, "ninja_med_1")
-step(20)
-team(nd, "konoko") -- an enemy of the (Syndicate) attacker: friends' blows pass through
-spar(na, nd)
-technique(na, "Jump Kick/Circle Rt")
-local hp1, flew = hp(nd), false
-for _ = 1, 200 do
-    step(1)
-    if type_of(na) == 12 and anim_of(na):find("jump") then flew = true end
-    if flew and hp(nd) < hp1 then break end
-end
-print(string.format("ninja flying kick: kicked in the air=%s, dummy hp %d -> %d", tostring(flew), hp1, hp(nd)))
-assert(flew, "the ninja kicked in mid-air")
-assert(hp(nd) < hp1, "the flying kick landed")
 -- Difficulty scales the AI's chances to notice, dodge and block (the game
 -- settings' multipliers; normal is 1).
 local n, d, b = difficulty("hard")

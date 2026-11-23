@@ -104,8 +104,6 @@ const AUTO_FACE_ARC: f32 = std::f32::consts::FRAC_PI_2;
 /// A corpse slides at most this fast, and comes to rest after this many
 /// ticks on the ground.
 const CORPSE_MAX_SLIDE: f32 = 0.5;
-/// A knocked-down training dummy lies this long before getting up.
-const DUMMY_DAZE_TICKS: u16 = 90;
 
 fn is_landing(t: u16) -> bool {
     matches!(
@@ -307,8 +305,6 @@ pub struct Fighter {
     /// The floor's height last tick (`deferred_maximum_height`): a floor up to
     /// 6 above it may still be stepped onto.
     pub deferred_max: f32,
-    /// Ticks spent lying on the ground (for the dummy's get-up stand-in).
-    down_ticks: u16,
     /// Its AI: brain, senses, and what they are busy with.
     pub ai: AiState,
     /// The fighter this one is throwing (until its throw clip ends): the pair
@@ -564,7 +560,6 @@ impl Fighter {
             talk: Default::default(),
             aim: Default::default(),
             deferred_max: feet.y,
-            down_ticks: 0,
             throwing: None,
             thrown_by: None,
             thrown_potency: 1.0,
@@ -1521,9 +1516,8 @@ impl Fighter {
     }
 
     /// This tick's controls for a non-player character: its AI's, if it has
-    /// one (which also turns the body); otherwise a training dummy's.
-    /// `target` is where its opponent stands, if it has a living one.
-    pub fn npc_controls(&mut self, target: Option<Vec3>) -> u32 {
+    /// one (which also turns the body); none otherwise.
+    pub fn npc_controls(&mut self) -> u32 {
         if self.motion.dying {
             return 0;
         }
@@ -1534,12 +1528,6 @@ impl Fighter {
         let m = &self.motion;
         let senses = Senses {
             feet: self.physics.feet,
-            lying: matches!(m.state, st::FALLEN_BACK | st::FALLEN_FRONT)
-                && !reaction::is_victim(m.kind),
-            reeling: reaction::is_victim(m.kind),
-            attacking: !m.current().attacks.is_empty(),
-            attacks_started: m.attacks_started,
-            target,
             now: m.now,
             nimbleness: self.class.class_combat.turning_nimbleness,
             quirks: self.quirks,
@@ -1559,7 +1547,6 @@ impl Fighter {
     fn think_turning(&mut self, senses: Senses) -> u32 {
         match self.ai.brain.as_mut() {
             Some(brain) => brain.think(&senses, &mut self.facing, &mut self.ai.avoid),
-            None if self.passive => self.dummy_controls(),
             None => {
                 // Glancing toward something it noticed: turn the body there.
                 if let Some((at, until)) = self.ai.glance {
@@ -1576,25 +1563,6 @@ impl Fighter {
                 }
                 0
             }
-        }
-    }
-
-    /// Controls for a training dummy (passive, no brain): none — except that
-    /// after lying on the ground for a while it presses forward once to get
-    /// up, standing in for the daze timer a brain would run.
-    pub fn dummy_controls(&mut self) -> u32 {
-        let lying = matches!(self.motion.state, st::FALLEN_BACK | st::FALLEN_FRONT)
-            && !reaction::is_victim(self.motion.kind);
-        if !lying {
-            self.down_ticks = 0;
-            return 0;
-        }
-        self.down_ticks += 1;
-        if self.down_ticks >= DUMMY_DAZE_TICKS {
-            self.down_ticks = 0;
-            key::FORWARD
-        } else {
-            0
         }
     }
 

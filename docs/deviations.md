@@ -231,9 +231,7 @@ our own additions. Not affected by `--faithful`.
 - Melee look-ahead on levels without nav data: danger is a floor drop beyond
   the class's fall-damage height, found by a collision probe.
 - Placed characters have no script id (found by name); the player is 0;
-  unnamed setups are `ai_<n>`. A brainless passive fighter gets up after
-  1.5 s (stands in for the daze timer); passive dummies deal no hits.
-  `Brain::Spar` remains for a class with no melee profile (none ship).
+  unnamed setups are `ai_<n>`.
 - Equally specific animation picks are seeded, so runs repeat.
 - Laser beams are simulated each tick against each body part's bounding
   sphere; the original tests them while drawing, against boxes. Contrails'

@@ -1,5 +1,6 @@
 -- Hit reactions on a training dummy with its back to the player: a behind
--- hit, a combo that knocks it down, getting back up, and death.
+-- hit, a combo that knocks it down (it stays down: a passive AI never gets
+-- up), and death.
 --
 --   cargo run --release -p oni -- \
 --     ../generated/oni/levels/01/environment.glb \
@@ -64,18 +65,12 @@ input(false, false)
 show("after combo", d)
 assert(floored, "the combo knocked the dummy down")
 
--- A knocked-down character gets up on input. The dummy stands in for the AI's
--- daze timer: after lying still briefly it presses forward and rolls up.
-local up_after = nil
-for i = 1, 400 do
-    step(1)
-    if state_of(d) == STANDING then up_after = i; break end
-end
-show("recovered", d)
-assert(up_after, "the dummy got back up")
-print("stood up after " .. up_after .. " ticks")
+-- A passive AI does nothing (`AI2cFlag_Passive`), getting up included.
+for _ = 1, 400 do step(1) end
+show("still down", d)
+assert(down(d), "the passive dummy stays down")
 
--- The player gets up the same way: knocked down, then forward pressed.
+-- A knocked-down character gets up on input: the player, forward pressed.
 knock(0, 79) -- a frontal head knockdown
 for _ = 1, 90 do step(1) end
 print(string.format("player down: type=%d state=%d", anim_type(), state()))
@@ -87,7 +82,11 @@ print(string.format("player after forward: type=%d state=%d", anim_type(), state
 assert(stood, "pressing forward gets the player up")
 facing(0)
 
--- A killing blow: it dies, goes down, and stays down.
+-- A killing blow: it dies, goes down, and stays down. (On a fresh dummy:
+-- blows pass over the one lying down.)
+step(60)
+local x, y, z = pos()
+d = spawn(x, y + 5, z + 6, 0)
 step(60)
 set_hp(d, 1)
 local died = false
@@ -100,4 +99,4 @@ step(400)
 show("dead", d)
 assert(died and hp(d) == 0, "the killing blow killed it")
 assert(down(d), "the body lies on the ground")
-print("reactions ok: behind hit, knockdown, get up, death")
+print("reactions ok: behind hit, knockdown, stays down, death")

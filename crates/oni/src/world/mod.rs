@@ -2364,12 +2364,6 @@ impl World {
                     hostile: teams[i].regards(teams[j]) == Relation::Hostile,
                 })
                 .collect();
-            let target =
-                f.ai.brain
-                    .as_ref()
-                    .and_then(|b| b.opponent())
-                    .and_then(|t| feet.iter().find(|(j, _)| *j == t && *j != i))
-                    .map(|(_, p)| *p);
             // The player's fire buttons become melee while unarmed. A film
             // plays its recorded controls.
             f.film_keys = None;
@@ -2384,14 +2378,14 @@ impl World {
                 continue;
             }
             let (held, pressed) = if i == PLAYER && ai_control {
-                (f.npc_controls(target), 0)
+                (f.npc_controls(), 0)
             } else if i == PLAYER {
                 (anim::input::fire_as_melee(controls, armed, alternate), 0)
             } else if let Some(d) = decisions[i] {
                 f.follow(&d);
                 (d.held | d.pressed, d.pressed)
             } else {
-                (f.npc_controls(target), 0)
+                (f.npc_controls(), 0)
             };
             moves.push(f.plan(held, pressed, &others));
         }

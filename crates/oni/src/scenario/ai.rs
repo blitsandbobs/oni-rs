@@ -5,7 +5,7 @@ use glam::{Vec2, Vec3};
 use super::*;
 use crate::ai::navigate::{Navigator, State};
 use crate::ai::perception::{Stimulus, Team};
-use crate::ai::{Brain, Direction, Orders, Pace, Route, Spar};
+use crate::ai::{Brain, Direction, Orders, Pace, Route};
 use crate::world::chrphys;
 use crate::world::chrphys::Env;
 
@@ -57,11 +57,11 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         if let Some(f) = host.world.fighters.get_mut(id) {
             f.passive = false;
         }
-        // The class's melee AI; the stand-in sparring partner if it has none.
+        // (With its class's melee AI: a class without one can't spar.)
         if !host.world.fight(id, target) {
-            if let Some(f) = host.world.fighters.get_mut(id) {
-                f.ai.brain = Some(Brain::Spar(Spar::new(target, id as u32 + 1)));
-            }
+            return Err(mlua::Error::runtime(format!(
+                "spar: fighter {id} has no melee AI"
+            )));
         }
         Ok(())
     })?;
