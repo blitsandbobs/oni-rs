@@ -5,6 +5,8 @@
 //!                                        or a generated/oni nearby)
 //! oni <level>/environment.glb --play [--mission] [--save-point N] [--faithful]
 //!                                        a level, played (with its scripts)
+//!     [--exec scripting/<file>.lua]      …and a script of one's own run in it
+//!                                        (its `start`), e.g. skip_to_throw.lua
 //! oni <level>/environment.glb --script scenarios/<name>.lua
 //!                                        a headless scenario (docs/lua.md)
 //! oni <scene.glb> --screenshot out.png [--eye x,y,z] [--target x,y,z]
@@ -165,6 +167,7 @@ fn main() {
     let mut mission = false;
     let mut subtitles = false;
     let mut save_point = 0i64;
+    let mut exec = None;
     let mut sound_law = audio::mixer::Law::Pc;
     let mut script_path: Option<PathBuf> = None;
     while let Some(flag) = args.next() {
@@ -178,6 +181,7 @@ fn main() {
             "--mission" => mission = true,
             "--subtitles" => subtitles = true,
             "--save-point" => save_point = args.next().and_then(|s| s.parse().ok()).unwrap_or(0),
+            "--exec" => exec = args.next().map(PathBuf::from),
             "--sound-law" => {
                 sound_law = match args.next().as_deref() {
                     Some("mac") => audio::mixer::Law::Mac,
@@ -323,6 +327,7 @@ fn main() {
                 mission,
                 subtitles,
                 save_point,
+                exec,
                 sound_law,
                 front_end: None,
                 outro: false,
@@ -443,6 +448,7 @@ fn run_game(root: Option<PathBuf>, outro: bool, display: display::Overrides) {
             mission: false,
             subtitles: false,
             save_point: 0,
+            exec: None,
             sound_law: audio::mixer::Law::Pc,
             front_end: root,
             outro,

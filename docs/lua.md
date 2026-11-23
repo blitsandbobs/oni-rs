@@ -87,9 +87,10 @@ on a fresh start (else the save point begun from). `difficulty` is
 
 **Characters:** placed characters are found by name (their placement name,
 the player's too); `chr_create`d ones by script id from `setups.json`; the
-player is also 0. Each event script runs once per life, given the
-character's name: spawn, hurt (while not invincible), defeated, die, combat,
-alarm, out of ammo ("no path" never fires). Patrol `PlayScript` waypoints
+player is also 0. Each event script runs once, given the character's name:
+spawn, hurt (while not invincible), defeated, combat, alarm, out of ammo
+("no path" never fires); die runs at each death (`chr_set_health` brings
+the dead back to life). Patrol `PlayScript` waypoints
 run their script and the patroller waits; a timer runs its script when it
 runs out.
 
@@ -108,6 +109,10 @@ again.
 give feet positions, for fixes only.
 
 **Tools:**
+- `oni <level> --play --mission --exec <file>.lua` runs a file of script
+  functions of one's own in the level and starts its `start` — to skip
+  ahead: `scripting/skip_to_throw.lua` puts Konoko at level 1's throw
+  lesson.
 - `ONI_TRACE_COMMANDS=1` prints each command with its tick (a stalled one
   repeats each tick).
 - `scripting/shakedown.sh [ticks]` runs every level from its start and its

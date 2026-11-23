@@ -191,6 +191,21 @@ fn mission_level(
     ))
 }
 
+/// Runs script file `path` in the mission (its functions, in the level
+/// scripts' Lua form) and starts its `start` function.
+fn exec_file(m: &mut Mission, path: &Path) {
+    let run = std::fs::read_to_string(path)
+        .map_err(|e| e.to_string())
+        .and_then(|code| m.exec(&code));
+    match run {
+        Err(e) => eprintln!("--exec {}: {e}", path.display()),
+        Ok(()) if !m.start("start", &[]) => {
+            eprintln!("--exec {}: no `start` function", path.display())
+        }
+        Ok(()) => eprintln!("--exec {}: started", path.display()),
+    }
+}
+
 /// The world's sound to the audio device (none: played silently).
 fn open_audio(world: &mut World, law: Law, volume: f32) -> Option<output::Output> {
     world.audio.mixer.lock().unwrap().law = law;
@@ -309,6 +324,7 @@ pub struct App {
     mission: bool,
     subtitles: bool,
     save_point: i64,
+    exec: Option<PathBuf>,
     sound_law: Law,
     /// Start at the main menu, the assets here (no level given).
     front_end: Option<PathBuf>,
@@ -342,6 +358,9 @@ pub struct PlaySetup {
     /// Where the level's scripts start it (`save_point`: 0 its start; on
     /// level 1, 1 the warehouse after the training).
     pub save_point: i64,
+    /// A script of one's own run in the mission once it has begun (its
+    /// level-script functions; `start` is started), e.g. to skip ahead.
+    pub exec: Option<PathBuf>,
     /// How volumes become loudness: the PC build's (default) or the Mac's.
     pub sound_law: Law,
     /// Start at the main menu (the converted assets' root): the player's
@@ -373,6 +392,7 @@ pub fn run(
         mission,
         subtitles,
         save_point,
+        exec,
         sound_law,
         front_end,
         outro,
@@ -395,6 +415,7 @@ pub fn run(
         mission,
         subtitles,
         save_point,
+        exec,
         sound_law,
         front_end,
         outro,
@@ -514,7 +535,10 @@ impl ApplicationHandler for App {
                 saved,
                 &mut |_| {},
             ) {
-                Ok((r, pw)) => {
+                Ok((r, mut pw)) => {
+                    if let (Some(path), Some((m, _))) = (&self.exec, pw.mission.as_mut()) {
+                        exec_file(m, path);
+                    }
                     renderer = r;
                     charview = None;
                     // (Esc brings up the main menu over it.)
