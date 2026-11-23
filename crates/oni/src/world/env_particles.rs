@@ -22,6 +22,13 @@ use crate::particles::Handle;
 use crate::world::quads::flag;
 use crate::{geom, json};
 
+/// The level's environmental particles, and whether they have started.
+#[derive(Default)]
+pub(crate) struct EnvParticles {
+    pub list: Vec<EnvParticle>,
+    pub started: bool,
+}
+
 /// The original's event names, in the particle system's event order.
 const EVENT_NAMES: [&str; 16] = [
     "update",
@@ -85,7 +92,7 @@ impl World {
     /// Creates environmental particle `k`'s particle (`EPrNewParticle`): at its
     /// place and orientation, still, owned by no one, its create event run.
     fn env_new(&mut self, k: usize) {
-        let e = &self.env_particles[k];
+        let e = &self.env_particles.list[k];
         let Some(class) = e.class else { return };
         if self
             .armory
@@ -93,7 +100,7 @@ impl World {
             .class(class)
             .has(particles::class::cflag::DECAL)
         {
-            self.env_particles[k].handle = self.env_decal(k, class);
+            self.env_particles.list[k].handle = self.env_decal(k, class);
             return;
         }
         let m = e.matrix;
@@ -117,13 +124,13 @@ impl World {
             }
         }
         let h = self.with_shots(|a, host| a.particles.created(p, time, host));
-        self.env_particles[k].handle = h;
+        self.env_particles.list[k].handle = h;
     }
 
     /// A decal instead (`EPrNewDecal`): on the wall found within 10 behind
     /// it (along its −Y), up along its Z, kept for good and never turned.
     fn env_decal(&mut self, k: usize, class: particles::ClassId) -> Option<Handle> {
-        let e = &self.env_particles[k];
+        let e = &self.env_particles.list[k];
         let (m, scale) = (e.matrix, e.decal_scale);
         let hit = self.quads.ray(
             m.w_axis.truncate(),
@@ -155,6 +162,7 @@ impl World {
     pub(super) fn object_particles_new(&mut self, setup: usize, cell: Rc<Cell<Mat4>>) {
         if self
             .env_particles
+            .list
             .iter()
             .any(|e| e.owner.as_ref().is_some_and(|o| o.0 == setup))
         {
@@ -175,18 +183,18 @@ impl World {
             };
             e.owner = Some((setup, cell.clone()));
             let held = e.not_initially;
-            self.env_particles.push(e);
+            self.env_particles.list.push(e);
             if !held {
-                self.env_new(self.env_particles.len() - 1);
+                self.env_new(self.env_particles.list.len() - 1);
             }
         }
     }
 
     /// A placed object's particles gone (`EPrArray_Delete`): hidden, killed.
     pub(super) fn object_particles_delete(&mut self, setup: usize) {
-        let mine: Vec<usize> = (0..self.env_particles.len())
+        let mine: Vec<usize> = (0..self.env_particles.list.len())
             .filter(|&k| {
-                self.env_particles[k]
+                self.env_particles.list[k]
                     .owner
                     .as_ref()
                     .is_some_and(|o| o.0 == setup)
@@ -196,7 +204,7 @@ impl World {
             self.env_kill(k);
         }
         let mut k = 0;
-        self.env_particles.retain(|_| {
+        self.env_particles.list.retain(|_| {
             k += 1;
             !mine.contains(&(k - 1))
         });
@@ -204,7 +212,7 @@ impl World {
 
     /// Kills environmental particle `k`'s particle, if it has one.
     fn env_kill(&mut self, k: usize) {
-        if let Some(h) = self.env_particles[k].handle.take() {
+        if let Some(h) = self.env_particles.list[k].handle.take() {
             self.with_shots(|a, host| a.particles.kill(h, host));
         }
     }
@@ -250,8 +258,8 @@ impl World {
     /// The level's start: every environmental particle not held back is
     /// created.
     pub(super) fn env_particles_start(&mut self) {
-        for k in 0..self.env_particles.len() {
-            let e = &self.env_particles[k];
+        for k in 0..self.env_particles.list.len() {
+            let e = &self.env_particles.list[k];
             // (Objects make their own as they are made.)
             if !e.not_initially && e.owner.is_none() && e.handle.is_none() {
                 self.env_new(k);
@@ -276,8 +284,8 @@ impl World {
                 None => return false,
             },
         };
-        let picked: Vec<usize> = (0..self.env_particles.len())
-            .filter(|&k| self.env_particles[k].tag == tag)
+        let picked: Vec<usize> = (0..self.env_particles.list.len())
+            .filter(|&k| self.env_particles.list[k].tag == tag)
             .collect();
         for k in picked {
             match (command, ev) {
@@ -285,16 +293,16 @@ impl World {
                 ("kill", _) => self.env_kill(k),
                 ("reset", _) => {
                     self.env_kill(k);
-                    if !self.env_particles[k].not_initially {
+                    if !self.env_particles.list[k].not_initially {
                         self.env_new(k);
                     }
                 }
                 (_, Some(e)) => {
-                    let Some(h) = self.env_particles[k].handle else {
+                    let Some(h) = self.env_particles.list[k].handle else {
                         continue;
                     };
                     if self.armory.particles.get(h).is_none() {
-                        self.env_particles[k].handle = None;
+                        self.env_particles.list[k].handle = None;
                         continue;
                     }
                     let time = f64::from(self.armory.particles.tick) / particles::HZ;
@@ -309,6 +317,7 @@ impl World {
     /// How many environmental particles tagged `tag` are alive.
     pub fn env_particles_alive(&self, tag: &str) -> usize {
         self.env_particles
+            .list
             .iter()
             .filter(|e| {
                 e.tag == tag

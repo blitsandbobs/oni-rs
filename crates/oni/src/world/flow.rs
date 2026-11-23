@@ -63,7 +63,8 @@ impl World {
         // (Kept between runs in play, for `--save-point`.)
         if self.progress.persist_continues {
             if let Some(c) = self.progress.saved.as_ref() {
-                self.persist
+                self.outbox
+                    .persist
                     .push(Persist::Continue(self.hud.level, c.clone()));
             }
         }

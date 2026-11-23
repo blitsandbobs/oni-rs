@@ -95,6 +95,7 @@ impl World {
     /// `at` or unplaced.
     pub fn event_sound(&mut self, event: &str, at: Option<Vec3>) {
         let Some(name) = self
+            .assets
             .game_sounds
             .events
             .get(event)
@@ -118,18 +119,19 @@ impl World {
     /// and its noise for the AI.
     pub(super) fn door_sounds(&mut self) {
         let n = self.doors.list.len();
-        self.game_sounds.door_open.resize(n, false);
+        self.assets.game_sounds.door_open.resize(n, false);
         for k in 0..n {
             let open = matches!(self.doors.list[k].state, State::Opening(_) | State::Open(_));
-            if open == self.game_sounds.door_open[k] {
+            if open == self.assets.game_sounds.door_open[k] {
                 continue;
             }
-            self.game_sounds.door_open[k] = open;
+            self.assets.game_sounds.door_open[k] = open;
             let (class, at) = (
                 self.doors.list[k].class.clone(),
                 self.doors.list[k].position,
             );
-            let Some((opens, closes, ai)) = self.game_sounds.doors.get(&class).cloned() else {
+            let Some((opens, closes, ai)) = self.assets.game_sounds.doors.get(&class).cloned()
+            else {
                 continue;
             };
             let sound = if open { opens } else { closes };
@@ -173,29 +175,29 @@ impl World {
     /// Laser `k`'s hum while active and showing; its trip sound when it
     /// trips.
     pub(super) fn laser_sounds(&mut self, k: usize, tripped: bool) {
-        let n = self.lasers.len();
-        self.game_sounds.laser_hum.resize(n, None);
-        let l = &self.lasers[k];
+        let n = self.lasers.list.len();
+        self.assets.game_sounds.laser_hum.resize(n, None);
+        let l = &self.lasers.list[k];
         let (on, at, class) = (l.active && !l.hidden, l.position, l.class.clone());
-        let Some((hum, trip)) = self.game_sounds.lasers.get(&class).cloned() else {
+        let Some((hum, trip)) = self.assets.game_sounds.lasers.get(&class).cloned() else {
             return;
         };
         if tripped && !trip.is_empty() {
             self.audio
                 .impulse_play(&trip, Some(at), None, Some(&self.quads));
         }
-        match (on, self.game_sounds.laser_hum[k]) {
+        match (on, self.assets.game_sounds.laser_hum[k]) {
             (true, None) => {
                 let h = (!hum.is_empty())
                     .then(|| self.audio.ambient_start(&hum, at, Some(&self.quads)))
                     .flatten();
-                self.game_sounds.laser_hum[k] = Some(h);
+                self.assets.game_sounds.laser_hum[k] = Some(h);
             }
             (false, Some(h)) => {
                 if let Some(h) = h {
                     self.audio.ambient_stop(h);
                 }
-                self.game_sounds.laser_hum[k] = None;
+                self.assets.game_sounds.laser_hum[k] = None;
             }
             _ => {}
         }
@@ -207,7 +209,7 @@ impl World {
     pub(super) fn conditions_tick(&mut self) {
         if self.cutscene.on || self.cutscene.letterbox {
             for k in 0..CONDITIONS.len() {
-                if let Some(Some(id)) = self.game_sounds.playing[k] {
+                if let Some(Some(id)) = self.assets.game_sounds.playing[k] {
                     self.audio.simple_volume(id, 0.0, 1.0);
                 }
             }
@@ -222,7 +224,7 @@ impl World {
             f32::from(p.inventory.invisibility),
         );
         let fade = |x: f32| 1.0 - (1.0 - CONDITION_MIN_VOLUME) * x * x;
-        let boost = self.game_sounds.boosted_health;
+        let boost = self.assets.game_sounds.boosted_health;
         let wanted = [
             (hp > 0.0 && hp < max / 5.0).then(|| fade(hp * 5.0 / max)),
             (hp > max).then(|| {
@@ -235,9 +237,10 @@ impl World {
             self.timer_critical().then_some(1.0),
         ];
         for (k, want) in wanted.into_iter().enumerate() {
-            match (want, self.game_sounds.playing[k]) {
+            match (want, self.assets.game_sounds.playing[k]) {
                 (Some(v), None) => {
                     let name = self
+                        .assets
                         .game_sounds
                         .conditions
                         .get(CONDITIONS[k])
@@ -246,14 +249,14 @@ impl World {
                     let id = (!name.is_empty())
                         .then(|| self.audio.simple_start(&name, v))
                         .flatten();
-                    self.game_sounds.playing[k] = Some(id);
+                    self.assets.game_sounds.playing[k] = Some(id);
                 }
                 (Some(v), Some(Some(id))) => self.audio.simple_volume(id, v, 1.0),
                 (None, Some(id)) => {
                     if let Some(id) = id {
                         self.audio.simple_stop(id);
                     }
-                    self.game_sounds.playing[k] = None;
+                    self.assets.game_sounds.playing[k] = None;
                 }
                 _ => {}
             }

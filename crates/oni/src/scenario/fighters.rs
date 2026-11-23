@@ -336,7 +336,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // The AI's difficulty: "easy", "normal" or "hard".
     r.def("difficulty", |_, host, level: String| {
         let d = host.classes.difficulty(&level);
-        host.world.difficulty = d;
+        host.world.ai.difficulty = d;
         Ok((d.notice, d.dodge, d.block))
     })?;
 

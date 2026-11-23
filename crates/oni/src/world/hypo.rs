@@ -52,7 +52,7 @@ impl World {
     /// Plays the hypo sound. Returns whether it was used.
     pub fn use_hypo(&mut self, who: usize) -> bool {
         let h = self.hypo;
-        let boosted_most = self.game_sounds.boosted_health;
+        let boosted_most = self.assets.game_sounds.boosted_health;
         let Some(f) = self.fighters.get_mut(who) else {
             return false;
         };
@@ -88,7 +88,7 @@ impl World {
     /// full), stopping at the boosted most; else above full, a point back
     /// every 10 ticks.
     pub(super) fn inventory_tick(&mut self, who: usize) {
-        let boosted_most = self.game_sounds.boosted_health;
+        let boosted_most = self.assets.game_sounds.boosted_health;
         let f = &mut self.fighters[who];
         if !f.alive() {
             return;

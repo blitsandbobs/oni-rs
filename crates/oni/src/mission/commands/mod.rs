@@ -253,7 +253,7 @@ pub fn events(state: &mut State, host: &mut dyn Host) -> Vec<(String, Vec<String
     let mut out = Vec::new();
 
     // A countdown run out: its script, once.
-    if let Some(script) = host.world().timer_expired.take() {
+    if let Some(script) = host.world().outbox.timer_expired.take() {
         out.push((script, Vec::new()));
     }
 
@@ -477,7 +477,7 @@ pub fn create(state: &mut State, host: &mut dyn Host, sid: i64) -> Option<(Strin
             }
         }
     }
-    if world.all_passive {
+    if world.ai.all_passive {
         world.set_passive(id, true);
     }
     state.scripts.insert(id, setup.scripts.clone());
@@ -529,7 +529,7 @@ pub fn spawn(
 pub fn spawn_placed(host: &mut dyn Host, placed: &level::Placed) -> Result<usize, String> {
     let world = host.world();
     let roll = world.roll();
-    let hard = world.difficulty.level >= 2;
+    let hard = world.ai.difficulty.level >= 2;
     let (class, default_melee) = match host.classes() {
         Some(c) => (
             c.costume(
@@ -560,7 +560,7 @@ pub fn spawn_placed(host: &mut dyn Host, placed: &level::Placed) -> Result<usize
     // above and let it settle.)
     let id = world.spawn(&kind, placed.at + Vec3::Y * 10.0, placed.facing, false);
     world.give_goals(id, Some(placed), melee);
-    if world.all_passive {
+    if world.ai.all_passive {
         world.set_passive(id, true);
     }
     Ok(id)

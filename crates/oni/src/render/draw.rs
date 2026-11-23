@@ -9,6 +9,7 @@ use std::rc::Rc;
 use glam::{Mat4, Vec3};
 
 use crate::world::decal::Mesh;
+use crate::world::lasers::Beam;
 
 /// The fog (`gl_fog_*`): linear in screen depth between
 /// its start and end (−1 near, 1 far), toward its colour.
@@ -150,7 +151,7 @@ pub struct Scene {
     pub broken_glass: HashSet<u32>,
     /// Laser beams to draw this frame (from, to, colour): thin glowing
     /// strips facing the camera.
-    pub beams: Vec<(Vec3, Vec3, [f32; 3])>,
+    pub beams: Vec<Beam>,
     /// Particles to draw this frame (glowing sprites).
     pub sprites: Vec<Sprite>,
     /// This frame's magic effects (shields, invisibility).

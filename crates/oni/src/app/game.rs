@@ -336,7 +336,7 @@ fn read_continues(path: &Path) -> serde_json::Value {
 }
 
 /// What the game asks to keep between runs: the simulation queues it
-/// (`World::persist`); whoever runs it writes it ([`persist`]).
+/// (`World::outbox.persist`); whoever runs it writes it ([`persist`]).
 #[derive(Clone, Debug)]
 pub enum Persist {
     /// `level`'s continue for its save point.

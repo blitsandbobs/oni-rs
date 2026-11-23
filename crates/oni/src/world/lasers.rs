@@ -16,6 +16,21 @@ use super::chrphys::Env;
 use super::consoles::Event;
 use super::{chrphys, World, PLAYER};
 
+/// The level's laser triggers, and their beams out this tick.
+#[derive(Default)]
+pub struct Lasers {
+    pub list: Vec<Laser>,
+    pub beams: Vec<Beam>,
+}
+
+/// A laser beam drawn this tick.
+#[derive(Clone, Copy, Debug)]
+pub struct Beam {
+    pub from: Vec3,
+    pub to: Vec3,
+    pub color: [f32; 3],
+}
+
 /// How far a beam reaches.
 pub const BEAM_LENGTH: f32 = 500.0;
 /// A drawn beam stops this short of what it hits.
@@ -289,17 +304,17 @@ impl World {
     /// out once per track frame) and trips if it meets the player's body
     /// first — firing the event list once, until a beam misses again.
     pub(super) fn lasers_tick(&mut self) {
-        self.beams.clear();
-        for k in 0..self.lasers.len() {
-            self.lasers[k].tick();
+        self.lasers.beams.clear();
+        for k in 0..self.lasers.list.len() {
+            self.lasers.list[k].tick();
             self.laser_sounds(k, false);
-            if !self.lasers[k].beaming() {
+            if !self.lasers.list[k].beaming() {
                 continue;
             }
-            for e in 0..self.lasers[k].emitters.len() {
-                let (from, dir, frame) = self.lasers[k].beam(e);
+            for e in 0..self.lasers.list[k].emitters.len() {
+                let (from, dir, frame) = self.lasers.list[k].beam(e);
                 let env = Env::new(&self.quads, &self.doors.boxes);
-                let reach = self.lasers[k].reach(frame, || {
+                let reach = self.lasers.list[k].reach(frame, || {
                     let len = BEAM_LENGTH;
                     chrphys::level_ray(&env, from, dir * len).map_or(len, |h| h.fraction * len)
                 });
@@ -310,8 +325,12 @@ impl World {
                         .min_by(f32::total_cmp)
                 });
                 let len = hit.unwrap_or(reach);
-                let l = &mut self.lasers[k];
-                self.beams.push((from, from + dir * drawn(len), l.color));
+                let l = &mut self.lasers.list[k];
+                self.lasers.beams.push(Beam {
+                    from,
+                    to: from + dir * drawn(len),
+                    color: l.color,
+                });
                 if hit.is_some() {
                     if !l.triggered {
                         l.triggered = true;
@@ -336,6 +355,7 @@ impl World {
         let every = id == ALL && !matches!(what, "activate" | "deactivate");
         for l in self
             .lasers
+            .list
             .iter_mut()
             .filter(|l| every || i64::from(l.id) == id)
         {

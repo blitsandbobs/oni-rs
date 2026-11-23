@@ -23,7 +23,7 @@ pub(super) fn dispatch(
                 return done(v.clone());
             }
             match w.as_str() {
-                "difficulty" => done(Value::Integer(host.world().difficulty.level)),
+                "difficulty" => done(Value::Integer(host.world().ai.difficulty.level)),
                 "did_kill_griffen" => done(Value::Integer(did_kill_griffin(host) as i64)),
                 "chr_has_lsi" | "chr_has_empty_weapon" => done(Value::Integer(0)),
                 _ => nil(),
@@ -106,7 +106,7 @@ pub(super) fn dispatch(
                     _ => {}
                 }
                 if k == "ai2_boss_battle" {
-                    host.world().boss_battle = v != 0.0;
+                    host.world().ai.boss_battle = v != 0.0;
                 }
                 let cam = &mut host.world().camera;
                 match k.as_str() {

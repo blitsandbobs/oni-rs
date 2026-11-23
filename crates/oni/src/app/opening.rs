@@ -41,7 +41,7 @@ pub fn open_world(
     if o.faithful {
         world.set_quirks(Quirks::FAITHFUL);
     }
-    world.difficulty = classes.difficulty(o.difficulty);
+    world.ai.difficulty = classes.difficulty(o.difficulty);
     progress(30);
     world.nav = Navigation::load(o.level_dir).ok().map(Rc::new);
     if world.nav.is_none() {

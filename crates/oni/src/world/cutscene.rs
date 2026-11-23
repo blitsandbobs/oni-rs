@@ -143,10 +143,10 @@ mod tests {
     fn a_cutscene_letterboxes_and_takes_input_until_it_ends() {
         let mut w = World::new();
         w.begin_cutscene(CutsceneKeeps::default());
-        assert!(w.cutscene.on && w.cutscene.letterbox && !w.input.enabled && w.all_passive);
+        assert!(w.cutscene.on && w.cutscene.letterbox && !w.input.enabled && w.ai.all_passive);
         assert!(!w.camera.jello);
         w.end_cutscene();
-        assert!(!w.cutscene.on && !w.cutscene.letterbox && w.input.enabled && !w.all_passive);
+        assert!(!w.cutscene.on && !w.cutscene.letterbox && w.input.enabled && !w.ai.all_passive);
         assert!(w.camera.jello);
     }
 }

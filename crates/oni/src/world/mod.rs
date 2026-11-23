@@ -48,7 +48,6 @@ use doors::Doors;
 use fighter::{Fighter, Opponent};
 use glass::Glass;
 use impacts::{ClassSounds, Impacts};
-use lasers::Laser;
 use neutral::behavior;
 use neutral::behavior::Behavior;
 use quads::Quads;
@@ -192,25 +191,10 @@ pub struct World {
     pub fighters: Vec<Fighter>,
     /// Reproduce the original's known bugs (`--faithful`)?
     pub quirks: Quirks,
-    /// Who is fighting whom (attack slots).
-    pub fights: Fights,
-    /// How sharp the AI is.
-    pub difficulty: Difficulty,
     /// The level's navigation data (rooms, portals, grids), if it has any.
     pub nav: Option<Rc<Navigation>>,
-    /// The rooms' pathfinding obstructions (`world/obstructions.rs`), and
-    /// this tick's snapshot of what decides whether they block.
-    pub obstructions: Obstructions,
-    obstruction_tick: Option<(u64, Rc<obstructions::Snapshot>)>,
-    /// What agents see of each other during the goals' pass (`run_agents`).
-    agent_view: Option<AgentView>,
-    /// What it asks to keep between runs, for whoever runs it to write
-    /// (`game::persist`); and whether the cheat codes may work (told by
-    /// whoever opens a level).
-    pub persist: Vec<Persist>,
+    /// Whether the cheat codes may work (told by whoever opens a level).
     pub cheats_permitted: bool,
-    /// Noises made since the last perception pass.
-    pub sounds: Vec<Sound>,
     /// The level's folder (`levels/NN`), if known.
     pub level_dir: PathBuf,
     /// The level's consoles.
@@ -222,17 +206,8 @@ pub struct World {
     pub corpses: corpses::Corpses,
     /// The frame clock.
     pub clock: cutscene::Clock,
-    /// A boss battle on (`ai2_boss_battle`): bosses go after bosses.
-    pub boss_battle: bool,
     /// The cheat codes typed and their toggles.
     pub cheats: cheats::Cheats,
-    /// The magic effects' textures: shield, super shield, invisibility.
-    pub magic_textures: [Option<PathBuf>; 3],
-    pub(crate) neutral_runs: HashMap<usize, neutral::Run>,
-    /// The level's laser triggers, and their beams out this tick (from, to,
-    /// colour — for drawing).
-    pub lasers: Vec<Laser>,
-    pub beams: Vec<(Vec3, Vec3, [f32; 3])>,
     /// The level's doors (`world/doors.rs`).
     pub doors: Doors,
     /// The game camera (`world/camera.rs`), and what it sees through.
@@ -249,19 +224,13 @@ pub struct World {
     pub pause_volume: f32,
     /// The game settings' hypo values (`world/hypo.rs`).
     pub hypo: hypo::HypoSettings,
-    /// The lens flares' fades (`world/lens.rs`): each's state and opacity.
-    pub lens: HashMap<Handle, (lens::LensState, f32)>,
     /// The countdown timer (`world/timer.rs`), and the script of one just
     /// run out (the mission runs it).
     pub timer: Option<timer::Timer>,
-    pub timer_expired: Option<String>,
     /// The fog (`world/fog.rs`).
     pub fog: fog::FogState,
     /// The level's placed objects (`world/objects.rs`).
     pub placed: objects::Placed,
-    /// Script functions the world asks to run (consoles' events), with
-    /// their argument.
-    pub script_events: Vec<(String, Vec<String>)>,
     /// The player's input gates (`world/input.rs`).
     pub input: input::InputGate,
     /// The player's name (its level placement's).
@@ -277,34 +246,89 @@ pub struct World {
     pub glass: Glass,
     /// The level's turrets.
     pub turrets: Vec<turrets::Turret>,
-    /// Every AI made passive (`ai2_allpassive`): turrets hold fire too.
-    pub all_passive: bool,
     /// Sound.
     pub audio: Audio,
+    /// The level's quads (decals are laid on them; `levels/NN/quads.bin`).
+    pub quads: Quads,
+    /// The cutscene on, if any (`world/cutscene.rs`).
+    pub cutscene: cutscene::Cutscene,
+    /// What the AI shares: fights, noises, obstructions, the agents' view.
+    pub ai: SharedAi,
+    /// The data loaded once for effects and sound (`common/`, the level's).
+    pub(crate) assets: Assets,
+    /// What the world hands its caller: script calls, a timer's script,
+    /// what to keep between runs.
+    pub outbox: Outbox,
+    /// The level's laser triggers and their beams.
+    pub lasers: lasers::Lasers,
+    /// The level's environmental particles.
+    pub(crate) env_particles: env_particles::EnvParticles,
+    /// The particles' own sounds.
+    particle_audio: particle_sounds::ParticleAudio,
+    /// The lens flares' fades (`world/lens.rs`).
+    pub lens: HashMap<Handle, lens::LensFade>,
+}
+
+/// What the AI shares across characters.
+#[derive(Default)]
+pub struct SharedAi {
+    /// Who is fighting whom (attack slots).
+    pub fights: Fights,
+    /// How sharp the AI is.
+    pub difficulty: Difficulty,
+    /// The rooms' pathfinding obstructions (`world/obstructions.rs`), and
+    /// this tick's snapshot of what decides whether they block.
+    pub obstructions: Obstructions,
+    obstruction_tick: Option<obstructions::TickSnapshot>,
+    /// What agents see of each other during the goals' pass (`run_agents`).
+    agent_view: Option<AgentView>,
+    /// Noises made since the last perception pass.
+    pub sounds: Vec<Sound>,
+    /// A boss battle on (`ai2_boss_battle`): bosses go after bosses.
+    pub boss_battle: bool,
+    /// Every AI made passive (`ai2_allpassive`): turrets hold fire too.
+    pub all_passive: bool,
+    /// The neutral interactions under way, by character (`world/neutral/`).
+    pub(crate) neutral_runs: HashMap<usize, neutral::Run>,
+}
+
+/// The data loaded once for effects and sound.
+#[derive(Default)]
+pub(crate) struct Assets {
     /// What impacts sound like (`common/impacts.json`), and moves
     /// (`common/anim_sounds.json`).
     pub impacts: Option<Rc<Impacts>>,
     pub anim_sounds: Option<Rc<AnimSounds>>,
-    /// The level's quads (decals are laid on them; `levels/NN/quads.bin`).
-    pub quads: Quads,
+    /// The game's event and condition sounds, and the object classes'.
+    pub game_sounds: objects_sound::GameSounds,
     /// Health → colour (`game_settings.json`): melee flashes' tint.
-    health_color: Vec<(f32, u32)>,
+    pub health_color: Vec<(f32, u32)>,
     /// The textures drawn glowing (`texture_flags.json`).
-    additive_textures: HashSet<String>,
+    pub additive_textures: HashSet<String>,
     /// The animated textures, by file stem (`texanim`).
-    texture_anims: HashMap<String, TexAnim>,
-    /// Particles' ambient sounds (their audio handles), and projectiles
-    /// followed for flybys (where each was last).
-    particle_ambients: HashMap<Handle, usize>,
-    flybys: Vec<(Handle, Vec3)>,
-    /// The game's event and condition sounds, and the object classes'
-    ///.
-    pub(crate) game_sounds: objects_sound::GameSounds,
-    /// The cutscene on, if any (`world/cutscene.rs`).
-    pub cutscene: cutscene::Cutscene,
-    /// The level's environmental particles.
-    pub(crate) env_particles: Vec<env_particles::EnvParticle>,
-    env_particles_started: bool,
+    pub texture_anims: HashMap<String, TexAnim>,
+    /// The magic effects' textures: shield, super shield, invisibility.
+    pub magic_textures: [Option<PathBuf>; 3],
+}
+
+/// What the world hands whoever runs it.
+#[derive(Default)]
+pub struct Outbox {
+    /// Script functions to run (consoles' events, neutrals'), with their
+    /// arguments.
+    pub script_calls: Vec<ScriptCall>,
+    /// The script of a countdown timer just run out (the mission runs it).
+    pub timer_expired: Option<String>,
+    /// What to keep between runs, for whoever runs it to write
+    /// (`game::persist`).
+    pub persist: Vec<Persist>,
+}
+
+/// A script function to run, with its arguments.
+#[derive(Clone, Debug)]
+pub struct ScriptCall {
+    pub name: String,
+    pub args: Vec<String>,
 }
 
 /// The level parts scripts have changed, by script reference.
@@ -321,39 +345,31 @@ impl World {
     pub fn new() -> World {
         World {
             fighters: Vec::new(),
+            ai: SharedAi::default(),
+            assets: Assets::default(),
+            outbox: Outbox::default(),
+            lasers: Default::default(),
+            env_particles: Default::default(),
+            particle_audio: Default::default(),
+            lens: Default::default(),
             quirks: Quirks::FIXED,
-            fights: Default::default(),
-            difficulty: Default::default(),
             nav: None,
-            obstructions: Default::default(),
-            obstruction_tick: None,
-            agent_view: None,
-            persist: Vec::new(),
             cheats_permitted: false,
-            sounds: Vec::new(),
             level_ai: Default::default(),
             player_name: "player".into(),
             level_dir: Default::default(),
             consoles: Vec::new(),
             neutrals: Default::default(),
             corpses: Default::default(),
-            magic_textures: Default::default(),
             cheats: Default::default(),
-            boss_battle: false,
-            neutral_runs: Default::default(),
             doors: Default::default(),
-            lasers: Vec::new(),
-            beams: Vec::new(),
             camera: Default::default(),
             hud: Default::default(),
             hypo: Default::default(),
-            lens: Default::default(),
             timer: None,
-            timer_expired: None,
             pause_volume: 1.0,
             fog: Default::default(),
             placed: Default::default(),
-            script_events: Vec::new(),
             now: 0,
             rng: 0x9E37_79B9,
             armory: Armory::default(),
@@ -365,19 +381,8 @@ impl World {
             input: Default::default(),
             cutscene: Default::default(),
             turrets: Vec::new(),
-            all_passive: false,
             audio: Audio::empty(),
-            impacts: None,
-            anim_sounds: None,
             quads: Default::default(),
-            health_color: Vec::new(),
-            additive_textures: Default::default(),
-            texture_anims: Default::default(),
-            particle_ambients: Default::default(),
-            flybys: Vec::new(),
-            game_sounds: Default::default(),
-            env_particles: Vec::new(),
-            env_particles_started: false,
         }
     }
 
@@ -426,7 +431,7 @@ impl World {
             .as_ref()
             .and_then(|n| n.room_at(self.fighters[id].feet()))
         {
-            self.obstructions.flush(room);
+            self.ai.obstructions.flush(room);
         }
         id
     }
@@ -552,7 +557,7 @@ impl World {
             self.corpses.max = self.corpses.max.max(corpses::FIXED_MAX);
         }
         self.doors = Doors::load(level_dir);
-        self.lasers = lasers::load(level_dir);
+        self.lasers.list = lasers::load(level_dir);
         self.placed.setups = objects::load(level_dir);
         self.placed.list.clear();
         let level = level_dir
@@ -618,7 +623,8 @@ impl World {
     /// A level quad's material (its texture's).
     pub(crate) fn quad_material(&self, q: u32) -> Option<u16> {
         let quad = self.quads.quads.get(q as usize)?;
-        self.impacts
+        self.assets
+            .impacts
             .as_ref()?
             .texture_material(self.quads.textures.get(quad.texture as usize)?)
     }
@@ -749,8 +755,8 @@ impl World {
             f.apply_reaction();
         }
         // The level's environmental particles come at its start.
-        if !self.env_particles_started {
-            self.env_particles_started = true;
+        if !self.env_particles.started {
+            self.env_particles.started = true;
             self.env_particles_start();
         }
         // Turrets, then guns and shots: the player's buttons, the AIs' triggers.
@@ -1067,6 +1073,7 @@ impl World {
         let kind = oni_schema::name(&oni_schema::ANIM_TYPES, c.anim_type).unwrap_or("");
         let damage = c.attacks.iter().map(|a| a.damage).max().unwrap_or(0);
         let mut play: Vec<String> = self
+            .assets
             .anim_sounds
             .as_ref()
             .and_then(|s| {
@@ -1114,6 +1121,6 @@ mod tests {
             w.step(0);
         }
         assert_eq!(w.now, 3);
-        assert!(w.persist.is_empty());
+        assert!(w.outbox.persist.is_empty());
     }
 }

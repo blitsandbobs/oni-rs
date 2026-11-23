@@ -1286,7 +1286,7 @@ impl State {
                 }
                 None => {
                     pw.world.step(controls);
-                    game::persist(std::mem::take(&mut pw.world.persist));
+                    game::persist(std::mem::take(&mut pw.world.outbox.persist));
                 }
             }
         }

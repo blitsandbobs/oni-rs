@@ -15,6 +15,7 @@ use wgpu::util::DeviceExt;
 use crate::anim::skel;
 use crate::anim::skel::Character;
 use crate::json;
+use crate::world::lasers::Beam;
 use crate::world::quads::Quads;
 use billboard::Particle;
 use gamma::GammaPass;
@@ -2146,7 +2147,12 @@ impl Renderer {
         let forward = right.cross(up).normalize_or_zero();
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
-        for &(a, b, color) in &self.scene.beams {
+        for &Beam {
+            from: a,
+            to: b,
+            color,
+        } in &self.scene.beams
+        {
             let side = (b - a).cross(forward).try_normalize().unwrap_or(up) * BEAM_WIDTH;
             let base = vertices.len() as u32;
             for p in [a - side, a + side, b + side, b - side] {

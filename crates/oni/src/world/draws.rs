@@ -162,7 +162,7 @@ impl World {
                 positions: mesh,
                 alpha: ((u32::from(alpha) * shown * 2) >> 8).min(255) as f32 / 255.0,
                 texture: textures.join(format!("{texture}.png")),
-                additive: self.additive_textures.contains(texture),
+                additive: self.assets.additive_textures.contains(texture),
             })
         };
         let decals = &self.armory.particles.decals;
@@ -194,7 +194,7 @@ impl World {
     pub fn particle_texture(&self, p: &particles::Particle) -> PathBuf {
         let sys = &self.armory.particles;
         let c = sys.class(p.class);
-        match self.texture_anims.get(&c.instance) {
+        match self.assets.texture_anims.get(&c.instance) {
             Some(a) => {
                 let time = if c.has(cflag::TEXTURE_TIME) {
                     sys.tick.wrapping_sub(p.texture_time)
@@ -581,6 +581,7 @@ impl World {
         // (The laser triggers' emitter eyes are drawn as objects too.)
         let eyes = self
             .lasers
+            .list
             .iter()
             .flat_map(|l| l.eye_draws())
             .map(|(p, m)| (p, m, None));
@@ -677,7 +678,7 @@ impl World {
                 } else {
                     (MagicKind::Shield, 0)
                 };
-                if let Some(texture) = self.magic_textures[tex].clone() {
+                if let Some(texture) = self.assets.magic_textures[tex].clone() {
                     let mut alpha = [0.0; PARTS];
                     for (a, p) in alpha.iter_mut().zip(f.effects.shield_parts) {
                         *a = f32::from(p) / 255.0;
@@ -693,7 +694,7 @@ impl World {
                 }
             }
             if f.effects.invis_active {
-                if let Some(texture) = self.magic_textures[2].clone() {
+                if let Some(texture) = self.assets.magic_textures[2].clone() {
                     let a = ((1.0 - f.effects.invis_alpha) * 255.0 * INVIS_AURA).round() / 255.0;
                     out.push(MagicDraw {
                         model,

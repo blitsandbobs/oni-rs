@@ -56,7 +56,7 @@ impl World {
             f.ai.perception = None;
             f.physics.feet = Vec3::new(0.0, -100_000.0, 0.0);
         }
-        self.fights.leave(id);
+        self.ai.fights.leave(id);
     }
 
     /// Puts fighter `id` at `at` (feet), facing `facing` if given.
@@ -95,7 +95,7 @@ impl World {
     /// Every AI passive or not (`ai2_allpassive`, a cutscene): those there
     /// now, and — while on — those spawned later.
     pub fn set_all_passive(&mut self, on: bool) {
-        self.all_passive = on;
+        self.ai.all_passive = on;
         for id in self.non_players() {
             self.set_passive(id, on);
         }

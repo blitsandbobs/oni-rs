@@ -17,6 +17,12 @@ use crate::nav::dynamic::{Blocking, DoorSource, Mode, Obstruction, Obstructions,
 use crate::nav::{grid, plan, LocalProbe, Navigation, Square};
 use crate::world::doors;
 
+/// The snapshot taken this tick, and the tick.
+pub(super) struct TickSnapshot {
+    tick: u64,
+    snap: Rc<Snapshot>,
+}
+
 /// What decides whether a stamp blocks, all but who asks: taken once a
 /// tick (`World::tick_snapshot`), or fresh.
 #[derive(Clone, Debug, Default)]
@@ -135,11 +141,14 @@ impl World {
     /// This tick's snapshot (taken at its first use in the tick).
     pub(super) fn tick_snapshot(&mut self) -> Rc<Snapshot> {
         let now = self.now as u64;
-        if let Some((_, s)) = self.obstruction_tick.as_ref().filter(|(t, _)| *t == now) {
-            return s.clone();
+        if let Some(t) = self.ai.obstruction_tick.as_ref().filter(|t| t.tick == now) {
+            return t.snap.clone();
         }
         let s = Rc::new(self.snapshot());
-        self.obstruction_tick = Some((now, s.clone()));
+        self.ai.obstruction_tick = Some(TickSnapshot {
+            tick: now,
+            snap: s.clone(),
+        });
         s
     }
 
@@ -196,6 +205,7 @@ impl World {
         let cell = nav.rooms[room].grid.as_ref()?.cell_of(p.x, p.z)?;
         let snap = self.snapshot();
         let stamps = self
+            .ai
             .obstructions
             .room(&nav, room, self.now as u64, &snap.sources)?;
         let o = stamps.at(cell)?;
@@ -215,7 +225,7 @@ impl World {
         let snap = self.tick_snapshot();
         let through = self.paths_through(id);
         let view = local_view(
-            &self.obstructions,
+            &self.ai.obstructions,
             &nav,
             self.now as u64,
             &snap,
@@ -252,6 +262,7 @@ impl World {
         let snap = self.snapshot();
         let now = self.now as u64;
         let Some(o) = self
+            .ai
             .obstructions
             .room(&nav, room, now, &snap.sources)
             .and_then(|s| s.at(cell))
@@ -272,7 +283,7 @@ impl World {
             _ => {}
         }
         let view = view_in(
-            &self.obstructions,
+            &self.ai.obstructions,
             &nav,
             now,
             &snap,
@@ -355,7 +366,7 @@ impl World {
         let through = self.paths_through(i);
         let now = self.now as u64;
         move |room: usize| {
-            let stamps = self.obstructions.room(nav, room, now, &snap.sources)?;
+            let stamps = self.ai.obstructions.room(nav, room, now, &snap.sources)?;
             Some(Blocking::new(stamps, |o| {
                 snap.blocks(i, Mode::Directed, &|j| through.contains(&j), o)
             }))

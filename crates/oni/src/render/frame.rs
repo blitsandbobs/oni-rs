@@ -29,7 +29,7 @@ impl WorldFrame {
         let bones: Vec<Vec<Mat4>> = world.fighters.iter().map(|f| f.bones()).collect();
         renderer.scene = Scene {
             door_motion: world.doors.motions(),
-            beams: world.beams.clone(),
+            beams: world.lasers.beams.clone(),
             sprites: world.sprites(),
             decals: if decals {
                 world.decal_draws(eye)

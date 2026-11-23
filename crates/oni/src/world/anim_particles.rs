@@ -227,7 +227,7 @@ impl World {
         if self.fighters[thrown].final_flash {
             return true;
         }
-        let Some(impacts) = self.impacts.clone() else {
+        let Some(impacts) = self.assets.impacts.clone() else {
             return true;
         };
         let f = &self.fighters[who];

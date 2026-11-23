@@ -45,7 +45,7 @@ impl World {
         ai1: Option<usize>,
         ai2: Option<usize>,
     ) {
-        let Some(impacts) = self.impacts.clone() else {
+        let Some(impacts) = self.assets.impacts.clone() else {
             return;
         };
         let at = data.position;
@@ -96,7 +96,7 @@ impl World {
     /// A character's health as a colour (`ONrCharacter_GetHealthShade`):
     /// along the game's ramp.
     pub(crate) fn health_shade(&self, hp: i32, max: i32) -> u32 {
-        let ramp = &self.health_color;
+        let ramp = &self.assets.health_color;
         let (Some(first), Some(last)) = (ramp.first(), ramp.last()) else {
             return 0xFFFF_FFFF;
         };
@@ -140,7 +140,7 @@ impl World {
         if result != 1 {
             self.anim_particles_pulse(a, attack_parts);
         }
-        let Some(impacts) = self.impacts.clone() else {
+        let Some(impacts) = self.assets.impacts.clone() else {
             return;
         };
         let (fa, fb) = (&self.fighters[a], &self.fighters[b]);
@@ -439,13 +439,13 @@ impl World {
         let f = &self.fighters[b];
         let m = f.ai.brain.as_ref()?.melee()?;
         let p = &m.profile;
-        let n = self.fights.attackers(m.target).len().max(1) as f32;
+        let n = self.ai.fights.attackers(m.target).len().max(1) as f32;
         let skill = if n >= 4.0 {
             p.block_group
         } else {
             p.block_skill + (p.block_group - p.block_skill) * (n - 1.0) / 3.0
         };
-        Some(skill * self.difficulty.block)
+        Some(skill * self.ai.difficulty.block)
     }
 
     /// Applies one landed attack from fighter `a` to fighter `b`; `parts`:
@@ -483,8 +483,8 @@ impl World {
         let stun = fb.reel(&attack, &s);
         fb.take_damage(s.damage, s.dir * s.shove);
         self.tell_victim(a, b, s.damage);
-        self.fights.damage(a, s.damage, true);
-        self.fights.damage(b, s.damage, false);
+        self.ai.fights.damage(a, s.damage, true);
+        self.ai.fights.damage(b, s.damage, false);
         let fb = &mut self.fighters[b];
         if stun.as_stagger {
             fb.motion.stagger_stun = stun.ticks;

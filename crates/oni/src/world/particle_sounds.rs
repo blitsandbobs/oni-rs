@@ -2,13 +2,30 @@
 //! ambient sounds, their impact effects (bullets, shells, explosions on a
 //! surface), and projectiles whizzing past the listener.
 
+use std::collections::HashMap;
+
 use crate::particles::effect::{Cause, Data};
 use glam::Vec3;
 
 use super::World;
 use crate::particles;
-use crate::particles::SoundEvent;
+use crate::particles::{Handle, SoundEvent};
 use crate::world::quads::{flag, Quads};
+
+/// The particles' own sounds: each ambient one (its audio handle), and the
+/// projectiles followed for flybys.
+#[derive(Default)]
+pub(super) struct ParticleAudio {
+    ambients: HashMap<Handle, usize>,
+    flybys: Vec<Flyby>,
+}
+
+/// A projectile followed for its flyby: where it was last.
+#[derive(Clone, Copy)]
+struct Flyby {
+    particle: Handle,
+    at: Vec3,
+}
 
 /// Projectiles followed for flybys at once.
 const FLYBYS: usize = 24;
@@ -39,11 +56,11 @@ impl World {
                 }
                 SoundEvent::AmbientStart { particle, name, at } => {
                     if let Some(a) = self.audio.ambient_start(&name, at, Some(&self.quads)) {
-                        self.particle_ambients.insert(particle, a);
+                        self.particle_audio.ambients.insert(particle, a);
                     }
                 }
                 SoundEvent::AmbientStop { particle } => {
-                    if let Some(a) = self.particle_ambients.remove(&particle) {
+                    if let Some(a) = self.particle_audio.ambients.remove(&particle) {
                         self.audio.ambient_stop(a);
                     }
                 }
@@ -57,7 +74,7 @@ impl World {
                     owner,
                     flags,
                 } => {
-                    let Some(impacts) = self.impacts.clone() else {
+                    let Some(impacts) = self.assets.impacts.clone() else {
                         continue;
                     };
                     let Some(impact) = impacts.impact(&impact) else {
@@ -110,10 +127,10 @@ impl World {
                     }
                 }
                 SoundEvent::Flyby { particle } => {
-                    if self.flybys.len() < FLYBYS {
+                    if self.particle_audio.flybys.len() < FLYBYS {
                         if let Some(p) = self.armory.particles.get(particle) {
                             let at = self.armory.particles.world_position(p);
-                            self.flybys.push((particle, at));
+                            self.particle_audio.flybys.push(Flyby { particle, at });
                         }
                     }
                 }
@@ -121,7 +138,8 @@ impl World {
         }
         // Ambient sounds follow their particles (stopped if one went).
         let follow: Vec<(particles::Handle, usize)> = self
-            .particle_ambients
+            .particle_audio
+            .ambients
             .iter()
             .map(|(h, a)| (*h, *a))
             .collect();
@@ -134,7 +152,7 @@ impl World {
             {
                 Some(at) => self.audio.ambient_move(a, at),
                 None => {
-                    self.particle_ambients.remove(&h);
+                    self.particle_audio.ambients.remove(&h);
                     self.audio.ambient_stop(a);
                 }
             }
@@ -143,15 +161,18 @@ impl World {
         // tick whizzes there.
         let ear = self.audio.ear();
         let mut k = 0;
-        while k < self.flybys.len() {
-            let (h, prev) = self.flybys[k];
+        while k < self.particle_audio.flybys.len() {
+            let Flyby {
+                particle: h,
+                at: prev,
+            } = self.particle_audio.flybys[k];
             let Some(p) = self.armory.particles.get(h) else {
-                self.flybys.swap_remove(k);
+                self.particle_audio.flybys.swap_remove(k);
                 continue;
             };
             let at = self.armory.particles.world_position(p);
             let sound = self.armory.particles.classes.list[p.class].flyby.clone();
-            self.flybys[k].1 = at;
+            self.particle_audio.flybys[k].at = at;
             if let (Some(point), Some(s)) = (flyby_point(prev, at, ear), sound) {
                 self.audio
                     .impulse_play(&s, Some(point), None, Some(&self.quads));
@@ -169,7 +190,7 @@ impl World {
     /// The material a shot struck on fighter `who` at `point`: its shield's,
     /// else the closest body part's.
     fn struck_material(&self, who: usize, point: Vec3) -> Option<u16> {
-        let impacts = self.impacts.as_ref()?;
+        let impacts = self.assets.impacts.as_ref()?;
         let f = self.fighters.get(who)?;
         // (A boss's or a super shield: "Super_Shield".)
         if f.boss_shield || f.has_super_shield() {

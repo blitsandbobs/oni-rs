@@ -252,7 +252,7 @@ pub(super) fn dispatch(
                 Some(v) => fighter(host, Some(v)).unwrap_or(0),
                 None => 0,
             };
-            if !host.world().all_passive {
+            if !host.world().ai.all_passive {
                 host.world().trip_alarm(group as u32, cause);
             }
             nil()

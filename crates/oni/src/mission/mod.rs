@@ -36,7 +36,7 @@ pub fn game_tick(host: &mut dyn Host, mission: Option<&mut Mission>, controls: u
         m.tick(host);
     }
     // (What the tick asked to keep between runs, written.)
-    game::persist(std::mem::take(&mut host.world().persist));
+    game::persist(std::mem::take(&mut host.world().outbox.persist));
 }
 
 /// What the mission needs from whoever runs it.
@@ -214,7 +214,7 @@ impl Mission {
             let world = host.world();
             world.player_name = p.name.clone();
             world.teleport(0, p.at + Vec3::Y * 2.0, Some(p.facing));
-            let scale = world.difficulty.player_hp;
+            let scale = world.ai.difficulty.player_hp;
             if let Some(f) = world.player_mut() {
                 f.max_hp = ((f.max_hp + p.hp_offset) as f32 * scale) as i32;
                 f.hp = f.max_hp;
@@ -317,7 +317,8 @@ impl Mission {
             st.messages.retain(|x| *x != m);
         }
         let mut events = std::mem::take(&mut self.state.pending_events);
-        events.append(&mut host.world().script_events);
+        let calls = std::mem::take(&mut host.world().outbox.script_calls);
+        events.extend(calls.into_iter().map(|c| (c.name, c.args)));
         events.extend(commands::events(&mut self.state, host));
         for (name, arg) in events {
             let args: Vec<&str> = arg.iter().map(String::as_str).collect();

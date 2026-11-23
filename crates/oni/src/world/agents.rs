@@ -92,8 +92,9 @@ impl World {
         if !matches!(self.fighters[i].ai.brain, Some(Brain::Agent(_))) {
             return;
         }
-        let in_pass = self.agent_view.is_some();
+        let in_pass = self.ai.agent_view.is_some();
         let mut view = self
+            .ai
             .agent_view
             .take()
             .unwrap_or_else(|| self.agent_view_now());
@@ -110,7 +111,7 @@ impl World {
             .filter(|&j| agent.paths_through(j, j == 0))
             .collect();
         let local = nav.as_deref().map(|n| {
-            obstructions::local_view(&self.obstructions, n, self.now as u64, &snap, i, through)
+            obstructions::local_view(&self.ai.obstructions, n, self.now as u64, &snap, i, through)
         });
         let blockage = Blockage {
             from: self.fighters[i].sight_points().pelvis,
@@ -169,7 +170,7 @@ impl World {
                 probe: &probe_fn,
                 blockage: &blockage_fn,
                 others: view.others(me_team),
-                fights: &mut self.fights,
+                fights: &mut self.ai.fights,
                 melee_profile,
                 daze,
                 quirks,
@@ -182,7 +183,7 @@ impl World {
         }
         self.fighters[i].ai.brain = Some(Brain::Agent(agent));
         if in_pass {
-            self.agent_view = Some(view);
+            self.ai.agent_view = Some(view);
         }
     }
 
@@ -201,19 +202,19 @@ impl World {
         // (What each sees of the others is made once for the pass; each
         // agent's own entry again after its update, which changes only its
         // own body; the guns again after one drops or takes a gun.)
-        self.agent_view = Some(self.agent_view_now());
+        self.ai.agent_view = Some(self.agent_view_now());
         for i in 0..self.fighters.len() {
             let guns_changed = self.run_agent(i);
-            if let Some(mut v) = self.agent_view.take() {
+            if let Some(mut v) = self.ai.agent_view.take() {
                 v.refresh(&self.fighters, i);
                 if guns_changed {
                     v.spreads = self.spreads();
                     v.projectiles = self.projectiles();
                 }
-                self.agent_view = Some(v);
+                self.ai.agent_view = Some(v);
             }
         }
-        self.agent_view = None;
+        self.ai.agent_view = None;
     }
 
     /// Agent `i`'s step and what it asks of its body. Returns whether it
@@ -340,7 +341,7 @@ impl World {
     ) {
         let level = self.level_ai.clone();
         let player_team = self.player().map_or(Team::Konoko, |p| p.team());
-        let enemy_hp = self.difficulty.enemy_hp;
+        let enemy_hp = self.ai.difficulty.enemy_hp;
         let Some(f) = self.fighters.get_mut(id) else {
             return;
         };
@@ -434,7 +435,14 @@ impl World {
             };
             let nav = self.nav.as_deref();
             let local = nav.map(|n| {
-                obstructions::local_view(&self.obstructions, n, self.now as u64, &snap, i, through)
+                obstructions::local_view(
+                    &self.ai.obstructions,
+                    n,
+                    self.now as u64,
+                    &snap,
+                    i,
+                    through,
+                )
             });
             let env = Env::new(&self.quads, &self.doors.boxes);
             let mut me = view(&self.fighters, nav, &env, i, target);
@@ -444,10 +452,10 @@ impl World {
                 *out = Some(m.think(
                     &me,
                     &them,
-                    &mut self.fights,
+                    &mut self.ai.fights,
                     self.now,
                     &positions,
-                    self.difficulty,
+                    self.ai.difficulty,
                     self.quirks,
                 ));
             }

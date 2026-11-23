@@ -73,7 +73,7 @@ impl World {
                 Mode::On => {
                     t.mode = Mode::Fail;
                     t.ticks = 5 * SECOND;
-                    self.timer_expired = Some(t.script.clone());
+                    self.outbox.timer_expired = Some(t.script.clone());
                 }
                 Mode::Fail => self.timer = None,
             }

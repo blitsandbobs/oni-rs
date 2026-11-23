@@ -925,7 +925,7 @@ impl World {
     /// A loose thing met a surface hard enough (`WPiGenerateFallImpact`):
     /// the impact on its material, at the point met.
     fn fall_impact_on(&mut self, c: Contact, impact: &str) {
-        let Some(impacts) = self.impacts.clone() else {
+        let Some(impacts) = self.assets.impacts.clone() else {
             return;
         };
         let Some(impact) = impacts.impact(impact) else {
@@ -1091,14 +1091,14 @@ impl World {
         self.audio = Audio::load(common, &self.level_dir);
         self.audio.mixer = mixer;
         self.audio.realtime = realtime;
-        self.impacts = Impacts::load(common).map(Rc::new);
-        self.anim_sounds = AnimSounds::load(common).map(Rc::new);
-        self.game_sounds = super::objects_sound::GameSounds::load(common);
+        self.assets.impacts = Impacts::load(common).map(Rc::new);
+        self.assets.anim_sounds = AnimSounds::load(common).map(Rc::new);
+        self.assets.game_sounds = super::objects_sound::GameSounds::load(common);
         let gs: Option<GameSettingsFile> = json::read_some(common.join("game_settings.json"));
         self.hypo = super::hypo::HypoSettings::load(gs.as_ref());
         // The magic effects' textures (shield, super shield, invisibility).
         let texture = |t: &str| common.join("textures").join(format!("{t}.png"));
-        self.magic_textures = match &gs {
+        self.assets.magic_textures = match &gs {
             Some(gs) => {
                 let m = &gs.magic_textures;
                 [&m.shield, &m.daodan_shield, &m.invis].map(|t| Some(texture(t)))
@@ -1119,7 +1119,7 @@ impl World {
             })
             .collect();
         // The health colour ramp.
-        self.health_color = gs
+        self.assets.health_color = gs
             .iter()
             .flat_map(|gs| &gs.health_color)
             .filter_map(|p| {
@@ -1129,7 +1129,7 @@ impl World {
                 ))
             })
             .collect();
-        self.env_particles =
+        self.env_particles.list =
             super::env_particles::load(&self.level_dir, &self.armory.particles.classes.clone());
         self.quads = Quads::load(&self.level_dir.join("quads.bin")).unwrap_or_default();
         // (The doors' flat shades come from their quads.)
@@ -1158,9 +1158,9 @@ impl World {
             self.fighters[k].snap_to_floor(quads);
         }
         let flags: TextureFlagsFile = json::read_file(common.join("texture_flags.json"));
-        self.additive_textures = flags.additive.into_iter().collect();
-        self.texture_anims = texanim::load(&common.join(".."));
-        self.env_particles_started = false;
+        self.assets.additive_textures = flags.additive.into_iter().collect();
+        self.assets.texture_anims = texanim::load(&common.join(".."));
+        self.env_particles.started = false;
         let items: ItemsFile = json::read_file(self.level_dir.join("items.json"));
         for w in &items.weapons {
             let Some(class) = self.armory.classes.get(&w.class) else {
@@ -1458,7 +1458,7 @@ impl World {
     /// What the player has met, kept between runs (in play).
     fn keep_unlocks(&mut self) {
         if self.progress.persist_continues {
-            self.persist.push(Persist::Unlocks(
+            self.outbox.persist.push(Persist::Unlocks(
                 self.hud.items_seen,
                 self.hud.weapon_classes_seen.clone(),
             ));
@@ -1805,7 +1805,7 @@ impl World {
                 let hostile = player_team.is_some_and(|t| f.team().regards(t) == Relation::Hostile);
                 skill
                     * if hostile {
-                        self.difficulty.inaccuracy
+                        self.ai.difficulty.inaccuracy
                     } else {
                         1.0
                     }
@@ -1853,7 +1853,7 @@ impl World {
 
     /// The animated textures, by file stem.
     pub fn texture_anims(&self) -> &HashMap<String, TexAnim> {
-        &self.texture_anims
+        &self.assets.texture_anims
     }
 
     /// The game time (ticks) things animate by: the particles' clock.

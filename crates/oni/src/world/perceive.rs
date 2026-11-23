@@ -101,7 +101,7 @@ impl World {
         maker: Option<usize>,
         other: Option<usize>,
     ) {
-        self.sounds.push(Sound {
+        self.ai.sounds.push(Sound {
             stimulus,
             at,
             volume,
@@ -115,7 +115,7 @@ impl World {
     pub(super) fn perceive(&mut self) {
         let g = Glimpse::of(self);
         self.note_deaths(&g);
-        for s in std::mem::take(&mut self.sounds) {
+        for s in std::mem::take(&mut self.ai.sounds) {
             for i in 0..self.fighters.len() {
                 self.hear(i, &s, &g);
             }
@@ -225,7 +225,7 @@ impl World {
     /// In a boss battle, every perception knows who the bosses are (the
     /// player always is).
     fn share_boss_battle(&mut self) {
-        let bosses = self.boss_battle.then(|| {
+        let bosses = self.ai.boss_battle.then(|| {
             Rc::new(
                 self.fighters
                     .iter()
@@ -381,7 +381,7 @@ impl World {
                     .sounds
                     .anim
                     .get(kind)
-                    .and_then(|n| self.impacts.as_ref()?.impact(n));
+                    .and_then(|n| self.assets.impacts.as_ref()?.impact(n));
                 let material = f.last_floor.and_then(|q| self.quad_material(q));
                 if let (Some(impact), Some(material)) = (impact, material) {
                     let modifier = f.class.sounds.modifier;

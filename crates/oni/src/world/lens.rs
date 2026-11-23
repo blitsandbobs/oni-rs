@@ -25,6 +25,13 @@ use super::World;
 use crate::particles::{class, Handle};
 use crate::world::quads::flag;
 
+/// A lens flare's fade: its state, and how opaque it is.
+#[derive(Clone, Copy, Debug)]
+pub struct LensFade {
+    pub state: LensState,
+    pub opacity: f32,
+}
+
 /// An octree leaf's side at its smallest (`AKcMinOTDim`).
 const LEAF: f32 = 16.0;
 
@@ -159,19 +166,25 @@ impl World {
         let mut next = HashMap::with_capacity(flares.len());
         for (h, at, tol, fade) in flares {
             let seen = self.lens_visible(at, tol, &bodies);
-            let mut state = self.lens.get(&h).map_or(LensState::Unset, |s| s.0);
+            let mut state = self.lens.get(&h).map_or(LensState::Unset, |s| s.state);
             let alpha = match fade {
                 Some((fi, fo)) => state.step(seen, 1, fi, fo),
                 None => f32::from(u8::from(seen)),
             };
-            next.insert(h, (state, alpha));
+            next.insert(
+                h,
+                LensFade {
+                    state,
+                    opacity: alpha,
+                },
+            );
         }
         self.lens = next;
     }
 
     /// A lens flare's opacity share now (None: not a flare).
     pub fn lens_alpha(&self, h: Handle) -> Option<f32> {
-        self.lens.get(&h).map(|s| s.1)
+        self.lens.get(&h).map(|s| s.opacity)
     }
 }
 

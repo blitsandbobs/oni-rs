@@ -275,12 +275,12 @@ pub(super) fn dispatch(
             let world = host.world();
             world.progress.killed_griffin = Some(murder);
             if world.progress.persist_continues {
-                world.persist.push(Persist::KilledGriffin(murder));
+                world.outbox.persist.push(Persist::KilledGriffin(murder));
             }
             nil()
         }
         // → the difficulty level (0 easy, 1 normal, 2 hard).
-        "difficulty" => done(Value::Integer(host.world().difficulty.level)),
+        "difficulty" => done(Value::Integer(host.world().ai.difficulty.level)),
 
         // (Not this area's: the next's.)
         _ => super::objects::dispatch(state, host, lua, name, args),

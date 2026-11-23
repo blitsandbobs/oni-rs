@@ -105,6 +105,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         Ok(host
             .world
             .lasers
+            .list
             .iter()
             .flat_map(|l| l.eye_draws())
             .map(|(_, m)| {
@@ -340,7 +341,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // Laser trigger `id` → active, on, triggered, and how many beams are out (all
     // nil: no such laser).
     r.def("laser_state", |_, host, id: u16| {
-        let l = host.world.lasers.iter().find(|l| l.id == id);
+        let l = host.world.lasers.list.iter().find(|l| l.id == id);
         Ok((
             l.map(|l| l.active),
             l.map(|l| l.laser_on),
@@ -353,9 +354,10 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def("beams", |_, host, ()| {
         Ok(host
             .world
+            .lasers
             .beams
             .iter()
-            .map(|(a, b, _)| vec![a.x, a.y, a.z, b.x, b.y, b.z])
+            .map(|b| vec![b.from.x, b.from.y, b.from.z, b.to.x, b.to.y, b.to.z])
             .collect::<Vec<_>>())
     })?;
 

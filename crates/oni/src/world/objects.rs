@@ -260,7 +260,7 @@ impl World {
         });
         // (The stamps name objects by index, which has just shifted.)
         if !gone.is_empty() {
-            self.obstructions.clear();
+            self.ai.obstructions.clear();
         }
     }
 

@@ -49,7 +49,7 @@ impl World {
             hp: p.hp,
             hypo_remaining: p.inventory.hypo_remaining,
             max_hp: p.max_hp,
-            boosted: self.game_sounds.boosted_health,
+            boosted: self.assets.game_sounds.boosted_health,
             health_shade: self.health_shade(p.hp, p.max_hp),
             shadow_shade: self.health_shade(self.hud.health_shadow().round() as i32, p.max_hp),
             hits: p.hits,

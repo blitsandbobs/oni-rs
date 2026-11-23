@@ -14,7 +14,7 @@ use std::rc::Rc;
 use glam::Vec3;
 
 use super::voices::{speech, Line as Speech};
-use super::{World, PLAYER};
+use super::{ScriptCall, World, PLAYER};
 use crate::ai::goals::Goal;
 use crate::ai::perception::{Alert, Relation, Stimulus, Strength};
 use crate::ai::Brain;
@@ -316,7 +316,13 @@ impl World {
     /// Whether `target`'s Action would be taken by fighter `i`, already
     /// running up to it (`AI2rNeutral_CheckActionAcceptance`).
     fn neutral_accepts(&self, i: usize, target: usize) -> bool {
-        if !self.in_neutral(i) || self.neutral_runs.get(&i).is_none_or(|r| r.target != target) {
+        if !self.in_neutral(i)
+            || self
+                .ai
+                .neutral_runs
+                .get(&i)
+                .is_none_or(|r| r.target != target)
+        {
             return false;
         }
         let delta = self.fighters[i].feet() - self.fighters[target].feet();
@@ -365,7 +371,7 @@ impl World {
         if !already {
             self.neutral_start(i, who);
         }
-        if let Some(r) = self.neutral_runs.get_mut(&i) {
+        if let Some(r) = self.ai.neutral_runs.get_mut(&i) {
             r.accepted = true;
         }
         eprintln!("neutral: {} talks to fighter {who}", self.fighter_name(i));
@@ -408,7 +414,7 @@ impl World {
             receive_delay: 0,
         };
         let sound = run.behavior.trigger_sound.clone();
-        self.neutral_runs.insert(i, run);
+        self.ai.neutral_runs.insert(i, run);
         self.neutral_say(i, &sound, speech::CALL);
     }
 
@@ -441,7 +447,7 @@ impl World {
     ) -> bool {
         let Some(other) = self.fighters.get(who).and_then(|f| f.talk.with) else {
             // (Not yet talking: nothing to stop beyond the run itself.)
-            if let Some(r) = self.neutral_runs.get(&who) {
+            if let Some(r) = self.ai.neutral_runs.get(&who) {
                 if !force && r.initiated_give && !r.completed_give {
                     return false;
                 }
@@ -451,14 +457,14 @@ impl World {
         let dead = !self.fighters[who].alive() || !self.fighters[other].alive();
         let ai = if dead {
             None
-        } else if self.neutral_runs.contains_key(&who) {
+        } else if self.ai.neutral_runs.contains_key(&who) {
             Some(who)
-        } else if self.neutral_runs.contains_key(&other) {
+        } else if self.ai.neutral_runs.contains_key(&other) {
             Some(other)
         } else {
             None
         };
-        if let Some(r) = ai.and_then(|a| self.neutral_runs.get(&a)) {
+        if let Some(r) = ai.and_then(|a| self.ai.neutral_runs.get(&a)) {
             if r.initiated_give && !r.completed_give && !force {
                 return false;
             }
@@ -468,12 +474,15 @@ impl World {
         }
         if !abort {
             if let Some(script) = ai
-                .and_then(|a| self.neutral_runs.get(&a))
+                .and_then(|a| self.ai.neutral_runs.get(&a))
                 .map(|r| r.behavior.end_script.clone())
                 .filter(|s| !s.is_empty())
             {
                 let name = self.fighter_name(who);
-                self.script_events.push((script, vec![name]));
+                self.outbox.script_calls.push(ScriptCall {
+                    name: script,
+                    args: vec![name],
+                });
             }
         }
         for c in [who, other] {
@@ -502,7 +511,7 @@ impl World {
         if !(abort && self.in_neutral(c)) {
             return;
         }
-        let Some(r) = self.neutral_runs.get_mut(&c) else {
+        let Some(r) = self.ai.neutral_runs.get_mut(&c) else {
             return;
         };
         let (sound, kind) = if hostile {
@@ -636,7 +645,8 @@ impl World {
                 }
             }
         }
-        self.neutral_runs
+        self.ai
+            .neutral_runs
             .retain(|&i, _| self.fighters.get(i).is_some_and(|f| f.alive()));
         for i in self.non_players() {
             let f = &self.fighters[i];
@@ -645,7 +655,7 @@ impl World {
             }
             self.neutral_exited(i);
             if !self.in_neutral(i) {
-                self.neutral_runs.remove(&i);
+                self.ai.neutral_runs.remove(&i);
                 if self.neutral_trigger(i, player, true) {
                     self.neutral_start(i, player);
                 } else if self.fighters[i].talk.settings.disable_timer > 0 {
@@ -653,7 +663,7 @@ impl World {
                 }
                 continue;
             }
-            if self.neutral_runs.contains_key(&i) {
+            if self.ai.neutral_runs.contains_key(&i) {
                 self.neutral_update(i);
                 self.neutral_exited(i);
             }
@@ -669,11 +679,12 @@ impl World {
         };
         if let Some(hostile) = exit {
             let aborting = self
+                .ai
                 .neutral_runs
                 .get(&i)
                 .is_some_and(|r| r.line.is_none_or(|l| l < r.behavior.lines.len()));
             self.neutral_stop(i, true, aborting, hostile, false);
-            self.neutral_runs.remove(&i);
+            self.ai.neutral_runs.remove(&i);
         }
     }
 
@@ -710,7 +721,7 @@ impl World {
 
     /// One tick of fighter `i`'s interaction (`AI2rNeutral_Update`).
     fn neutral_update(&mut self, i: usize) {
-        let Some(mut r) = self.neutral_runs.remove(&i) else {
+        let Some(mut r) = self.ai.neutral_runs.remove(&i) else {
             return;
         };
         let t = r.target;
@@ -723,18 +734,18 @@ impl World {
             // (Giving: enemies are ignored.)
         } else if now > r.last_enemy_check + ENEMY_CHECK_FRAMES {
             if self.neutral_enemies(i, t) {
-                self.neutral_runs.insert(i, r);
+                self.ai.neutral_runs.insert(i, r);
                 if self.neutral_stop(i, false, true, true, true) {
                     return;
                 }
-                r = self.neutral_runs.remove(&i).expect("still running");
+                r = self.ai.neutral_runs.remove(&i).expect("still running");
             }
             r.last_enemy_check = now;
         }
         if r.line.is_none() {
             let keep = self.neutral_approach(i, &mut r);
             if keep {
-                self.neutral_runs.insert(i, r);
+                self.ai.neutral_runs.insert(i, r);
             }
             return;
         }
@@ -744,12 +755,12 @@ impl World {
             let s = &mut self.fighters[i].talk.settings;
             s.completed = true;
             s.disable_resume = true;
-            self.neutral_runs.insert(i, r);
+            self.ai.neutral_runs.insert(i, r);
             self.with_agent(i, |a, cx| a.return_to_job(true, true, cx));
             return;
         }
         self.neutral_line(i, &mut r, n);
-        self.neutral_runs.insert(i, r);
+        self.ai.neutral_runs.insert(i, r);
     }
 
     /// Before the conversation: running up to the player, hailing, giving

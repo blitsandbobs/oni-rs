@@ -25,7 +25,11 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         let l = &host.world.lens;
         // (And how many are drawn — after the fog's fading too.)
         let drawn = host.world.sprites().iter().filter(|s| s.no_depth).count();
-        Ok((l.len(), l.values().filter(|v| v.1 > 0.0).count(), drawn))
+        Ok((
+            l.len(),
+            l.values().filter(|v| v.opacity > 0.0).count(),
+            drawn,
+        ))
     })?;
 
     // flares_behind_characters(on): the option (#58) for this run's frames —
@@ -45,7 +49,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .iter()
             .filter_map(|(h, v)| {
                 sys.get(*h)
-                    .map(|p| (sys.world_position(p).distance(at), v.1))
+                    .map(|p| (sys.world_position(p).distance(at), v.opacity))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|v| v.1))

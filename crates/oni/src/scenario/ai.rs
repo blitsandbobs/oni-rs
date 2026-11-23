@@ -215,7 +215,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         t.set("items_given", f.talk.settings.items_given)?;
         t.set("completed", f.talk.settings.completed)?;
         t.set("resume_at", f.talk.settings.resume_at)?;
-        if let Some(r) = w.neutral_runs.get(&id) {
+        if let Some(r) = w.ai.neutral_runs.get(&id) {
             t.set("line", r.line)?;
             t.set("accepted", r.accepted)?;
         }

@@ -18,7 +18,7 @@ use crate::anim::reaction;
 use crate::anim::types::{st, ty};
 use crate::json;
 
-use super::World;
+use super::{ScriptCall, World};
 
 /// Something an event list does (`Oni_Event`).
 #[derive(Clone, Debug, PartialEq)]
@@ -236,7 +236,10 @@ impl World {
         let who = user.map_or_else(|| "none".to_string(), |u| self.name_of(u));
         for e in events {
             match e {
-                Event::Script(s) => self.script_events.push((s.clone(), vec![who.clone()])),
+                Event::Script(s) => self.outbox.script_calls.push(ScriptCall {
+                    name: s.clone(),
+                    args: vec![who.clone()],
+                }),
                 Event::ActivateConsole(id) | Event::DeactivateConsole(id) => {
                     let on = matches!(e, Event::ActivateConsole(_));
                     for k in self

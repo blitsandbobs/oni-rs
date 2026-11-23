@@ -386,7 +386,7 @@ impl World {
             // Firing.
             if t.chamber > 0 {
                 t.chamber -= 1;
-            } else if t.fire && !self.all_passive {
+            } else if t.fire && !self.ai.all_passive {
                 t.fire = false;
                 let Some(a) = t.class.attachments.iter().find(|a| a.shooter == 0) else {
                     continue;
@@ -507,6 +507,6 @@ impl World {
         self.turrets
             .first()
             .map_or(1.0, |t| t.class.skill.gun_inaccuracy)
-            * self.difficulty.inaccuracy
+            * self.ai.difficulty.inaccuracy
     }
 }
