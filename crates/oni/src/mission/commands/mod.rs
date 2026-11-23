@@ -102,7 +102,7 @@ fn fighter(host: &mut dyn Host, v: Option<&Value>) -> Option<usize> {
     let player = world.player_name.clone();
     world.fighters.iter().enumerate().position(|(i, f)| {
         !f.gone
-            && match &f.brain {
+            && match &f.ai.brain {
                 Some(Brain::Agent(a)) => a.name == name,
                 _ => i == PLAYER && !player.is_empty() && player == name,
             }
@@ -264,7 +264,7 @@ pub fn events(state: &mut State, host: &mut dyn Host) -> Vec<(String, Vec<String
         let f = &world.fighters[id];
         // (An AI's, by its name; the player's — its die script loses the
         // level — by its placement's.)
-        let (combat, name) = match &f.brain {
+        let (combat, name) = match &f.ai.brain {
             Some(Brain::Agent(a)) => (matches!(a.goal, Goal::Combat(_)), a.name.clone()),
             _ if id == PLAYER => (false, world.player_name.clone()),
             _ => continue,
@@ -277,7 +277,7 @@ pub fn events(state: &mut State, host: &mut dyn Host) -> Vec<(String, Vec<String
             f.hp < f.max_hp && !f.invincible,
         );
         let defeated = dying || f.defeated;
-        let alarmed = std::mem::take(&mut host.world().fighters[id].alarmed);
+        let alarmed = std::mem::take(&mut host.world().fighters[id].ai.alarmed);
         // (Its gun empty with nothing to reload it.)
         let dry = host.world().has_empty_weapon(id);
         let fired = state.fired.entry(id).or_default();
@@ -409,11 +409,12 @@ fn script_move(
     const WITHIN: f32 = 0.75 * 4.0; // AI2cMoveToPoint_DefaultDistance
     let world = host.world();
     let alert = world.fighters[id]
+        .ai
         .perception
         .as_ref()
         .map_or(Alert::Lull, |p| p.alert);
     let here = (at - world.fighters[id].feet()).with_y(0.0).length() <= WITHIN;
-    match world.fighters[id].brain.as_mut() {
+    match world.fighters[id].ai.brain.as_mut() {
         Some(Brain::Steer(s)) => {
             s.nav = (!here).then(|| Navigator::new(at, WITHIN, s.mode.pace(alert, false)));
             s.face = face;
@@ -461,10 +462,10 @@ pub fn create(state: &mut State, host: &mut dyn Host, sid: i64) -> Option<(Strin
     let f = &mut world.fighters[id];
     f.script_id = Some(setup.script_id);
     let name = setup.name.clone().unwrap_or_else(|| format!("ai_{id}"));
-    if let Some(Brain::Agent(a)) = f.brain.as_mut() {
+    if let Some(Brain::Agent(a)) = f.ai.brain.as_mut() {
         a.name = name.clone();
     }
-    if let Some(p) = f.perception.as_mut() {
+    if let Some(p) = f.ai.perception.as_mut() {
         p.team = setup.team;
     }
     if let Some(w) = setup.weapon.as_deref() {

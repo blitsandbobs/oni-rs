@@ -410,7 +410,7 @@ impl<'a> ShotHost<'a> {
                 _ => {}
             }
         }
-        if let (Some((a, feet, team)), Some(p)) = (attacker, f.perception.as_mut()) {
+        if let (Some((a, feet, team)), Some(p)) = (attacker, f.ai.perception.as_mut()) {
             p.perceive(
                 Some(a),
                 team,
@@ -1708,7 +1708,7 @@ impl World {
         let mut out = vec![0u32; self.fighters.len()];
         let mut varients = Vec::new();
         for (i, f) in self.fighters.iter_mut().enumerate() {
-            let Some(Brain::Agent(a)) = f.brain.as_ref() else {
+            let Some(Brain::Agent(a)) = f.ai.brain.as_ref() else {
                 f.aim.ai = None;
                 continue;
             };
@@ -1792,7 +1792,7 @@ impl World {
                     return 0.0;
                 }
                 let Some(w) = f.hand else { return 0.0 };
-                let extra = match f.brain.as_ref() {
+                let extra = match f.ai.brain.as_ref() {
                     Some(Brain::Agent(a)) => a.extra_spread,
                     _ => 0.0,
                 };
@@ -2656,7 +2656,7 @@ impl World {
                             .filter(|_| !f.player)
                             .map_or(0.0, |s| s.recoil_compensation);
                         f.aim.recoil_speed += recoil * (1.0 - compensation);
-                        if let Some(Brain::Agent(a)) = f.brain.as_mut() {
+                        if let Some(Brain::Agent(a)) = f.ai.brain.as_mut() {
                             a.fired();
                         }
                         let kind = oni_type(&self.armory.weapons[w].class.recoil_anim);

@@ -61,11 +61,9 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // The fighter id of the live scripted character called `name` (its
     // `chr_create` name; case matters), or nil.
     r.def("named", |_, host, name: String| {
-        Ok(host
-            .world
-            .fighters
-            .iter()
-            .position(|f| !f.gone && matches!(&f.brain, Some(Brain::Agent(a)) if a.name == name)))
+        Ok(host.world.fighters.iter().position(|f| {
+            !f.gone && matches!(&f.ai.brain, Some(Brain::Agent(a)) if a.name == name)
+        }))
     })?;
 
     // Plays a level film on fighter `id` (mode "", "fromhere", "interp");

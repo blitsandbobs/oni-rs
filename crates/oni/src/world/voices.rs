@@ -209,7 +209,7 @@ impl World {
             return false;
         };
         // (Not its taunt line while it taunts over a body it checked.)
-        if kind == vocal::TAUNT && f.brain.as_ref().is_some_and(|b| b.body_taunted()) {
+        if kind == vocal::TAUNT && f.ai.brain.as_ref().is_some_and(|b| b.body_taunted()) {
             return false;
         }
         if !force && (self.audio.chance() * 100.0) as u8 >= chance {
@@ -244,10 +244,10 @@ impl World {
         if damage == 0 {
             return;
         }
-        let casual = f.brain.as_ref().is_some_and(|b| b.casual());
+        let casual = f.ai.brain.as_ref().is_some_and(|b| b.casual());
         if casual {
             // (A casual AI always cries out; its alert is said.)
-            if let Some(c) = self.fighters[who].perception.as_mut() {
+            if let Some(c) = self.fighters[who].ai.perception.as_mut() {
                 c.said_alert = true;
             }
         } else if f.pain.total == 0 {
@@ -369,6 +369,7 @@ impl World {
                 }
             }
             let asked: Vec<usize> = self.fighters[who]
+                .ai
                 .perception
                 .as_mut()
                 .map(|p| p.vocal_tick())

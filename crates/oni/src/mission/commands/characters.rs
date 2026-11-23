@@ -168,7 +168,7 @@ pub(super) fn dispatch(
             };
             if let Some(p) = fighter(host, a(0))
                 .and_then(|id| host.world().fighters.get_mut(id))
-                .and_then(|f| f.perception.as_mut())
+                .and_then(|f| f.ai.perception.as_mut())
             {
                 p.team = Team::from_name(ours);
             }

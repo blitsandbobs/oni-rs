@@ -115,7 +115,12 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // boss_of(id) → a boss's mode now ("ShootBeam", "Regenerate", …) or nil.
     r.def("boss_of", |_, host, id: usize| {
         Ok(
-            match host.world.fighters.get(id).and_then(|f| f.brain.as_ref()) {
+            match host
+                .world
+                .fighters
+                .get(id)
+                .and_then(|f| f.ai.brain.as_ref())
+            {
                 Some(Brain::Agent(a)) => a.boss_mode().map(|m| format!("{m:?}")),
                 _ => None,
             },
@@ -182,7 +187,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         let Some(f) = host.world.fighters.get(id) else {
             return Ok((0, 0, 0, 0, 0));
         };
-        let (r, s) = f.avoid.count();
+        let (r, s) = f.ai.avoid.count();
         Ok((f.collisions.0, f.collisions.1, f.collisions.2, r, s))
     })?;
 

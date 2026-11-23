@@ -21,7 +21,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             let pace = Pace::from_name(pace.as_deref());
             if let Some(f) = host.world.fighters.get_mut(id) {
                 let route = Route::new(pts, pace, looping.unwrap_or(false));
-                f.brain = Some(Brain::Route(route));
+                f.ai.brain = Some(Brain::Route(route));
             }
             Ok(())
         },
@@ -42,7 +42,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             let pace = Pace::from_name(pace.as_deref());
             let face = face.map(f32::to_radians);
             if let Some(f) = host.world.fighters.get_mut(id) {
-                f.brain = Some(Brain::Hold(Orders {
+                f.ai.brain = Some(Brain::Hold(Orders {
                     direction,
                     pace,
                     face,
@@ -60,7 +60,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         // The class's melee AI; the stand-in sparring partner if it has none.
         if !host.world.fight(id, target) {
             if let Some(f) = host.world.fighters.get_mut(id) {
-                f.brain = Some(Brain::Spar(Spar::new(target, id as u32 + 1)));
+                f.ai.brain = Some(Brain::Spar(Spar::new(target, id as u32 + 1)));
             }
         }
         Ok(())
@@ -69,16 +69,25 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // Whether fighter `id` has finished its `patrol()` route (true too when it has
     // none).
     r.def("route_done", |_, host, id: usize| {
-        Ok(host.world.fighters.get(id).is_some_and(|f| match &f.brain {
-            Some(Brain::Route(r)) => r.finished(),
-            _ => true,
-        }))
+        Ok(host
+            .world
+            .fighters
+            .get(id)
+            .is_some_and(|f| match &f.ai.brain {
+                Some(Brain::Route(r)) => r.finished(),
+                _ => true,
+            }))
     })?;
 
     // Agent `id`'s dodge → dx, dz (the way it dodges; nil: not dodging), weight
     // (how strongly), projectiles (how many of the dangers are projectiles).
     r.def("dodge_of", |_, host, id: usize| {
-        let (d, projectiles) = match host.world.fighters.get(id).and_then(|f| f.brain.as_ref()) {
+        let (d, projectiles) = match host
+            .world
+            .fighters
+            .get(id)
+            .and_then(|f| f.ai.brain.as_ref())
+        {
             Some(Brain::Agent(a)) => (a.dodging(), a.projectile_dodges()),
             _ => (None, 0),
         };
@@ -96,7 +105,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .world
             .fighters
             .get_mut(id)
-            .and_then(|f| f.brain.as_mut())
+            .and_then(|f| f.ai.brain.as_mut())
         {
             a.class.gun_pickup_percent = percent;
         }
@@ -112,7 +121,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
                 .world
                 .fighters
                 .get_mut(id)
-                .and_then(|f| f.brain.as_mut())
+                .and_then(|f| f.ai.brain.as_mut())
             {
                 a.class.gun_running_pickup_percent = percent;
             }
@@ -135,7 +144,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
                 .world
                 .fighters
                 .get_mut(id)
-                .and_then(|f| f.brain.as_mut())
+                .and_then(|f| f.ai.brain.as_mut())
             {
                 match (x, y, z) {
                     (Some(x), Some(y), Some(z)) => a.look_at(Vec3::new(x, y, z)),
@@ -158,7 +167,12 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // Where an agent's eyes look (degrees; nil: along its body).
     r.def("eye_of", |_, host, id: usize| {
         Ok(
-            match host.world.fighters.get(id).and_then(|f| f.brain.as_ref()) {
+            match host
+                .world
+                .fighters
+                .get(id)
+                .and_then(|f| f.ai.brain.as_ref())
+            {
                 Some(Brain::Agent(a)) => a.eye.map(|e| e.to_degrees().rem_euclid(360.0)),
                 _ => None,
             },
@@ -169,7 +183,12 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // "other" for a test brain, "none" without one.
     r.def("goal_of", |_, host, id: usize| {
         Ok(
-            match host.world.fighters.get(id).and_then(|f| f.brain.as_ref()) {
+            match host
+                .world
+                .fighters
+                .get(id)
+                .and_then(|f| f.ai.brain.as_ref())
+            {
                 Some(Brain::Agent(a)) => a.describe(),
                 Some(_) => "other".to_string(),
                 None => "none".to_string(),
@@ -259,11 +278,11 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
                 let at = Vec3::new(x, y, z);
                 // (Already walking somewhere: a new order, which may keep
                 // the path, as `AI2rPath_GoToPoint`.)
-                match f.brain.as_mut() {
+                match f.ai.brain.as_mut() {
                     Some(Brain::GoTo(n)) => n.new_goal(at, 3.0, pace),
                     _ => {
                         let n = Navigator::new(at, 3.0, pace);
-                        f.brain = Some(Brain::GoTo(Box::new(n)));
+                        f.ai.brain = Some(Brain::GoTo(Box::new(n)));
                     }
                 }
             }
@@ -275,7 +294,12 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // radius, next}, …} (next: the one it heads for); empty without a path.
     r.def("nav_path", |lua, host, id: usize| {
         let t = lua.create_table()?;
-        let nav = match host.world.fighters.get(id).and_then(|f| f.brain.as_ref()) {
+        let nav = match host
+            .world
+            .fighters
+            .get(id)
+            .and_then(|f| f.ai.brain.as_ref())
+        {
             Some(Brain::GoTo(n)) => Some(&**n),
             Some(Brain::Agent(a)) => a.nav.as_ref(),
             _ => None,
@@ -302,7 +326,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .world
             .fighters
             .get(id)
-            .and_then(|f| f.brain.as_ref())
+            .and_then(|f| f.ai.brain.as_ref())
             .and_then(|b| b.navigator());
         Ok(match n.and_then(|n| n.global.as_ref().map(|g| (n, g))) {
             Some((n, g)) => (Some(n.leg), Some(g.legs()), Some(n.planned.0)),
@@ -313,7 +337,12 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // Fighter `id`'s navigation → "planning", "following", "arrived", "failed:
     // …", or "none".
     r.def("nav_state", |_, host, id: usize| {
-        let nav = match host.world.fighters.get(id).and_then(|f| f.brain.as_ref()) {
+        let nav = match host
+            .world
+            .fighters
+            .get(id)
+            .and_then(|f| f.ai.brain.as_ref())
+        {
             Some(Brain::GoTo(n)) => Some(&**n),
             Some(Brain::Agent(a)) => a.nav.as_ref(),
             _ => None,
@@ -356,7 +385,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .world
             .fighters
             .get(id)
-            .and_then(|f| f.melee_profile.as_ref())
+            .and_then(|f| f.ai.melee_profile.as_ref())
             .filter(|p| p.plan.get().is_some())
             .map(|p| p.class.clone()))
     })?;
@@ -377,7 +406,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .world
             .fighters
             .get(id)
-            .and_then(|f| f.perception.as_ref())
+            .and_then(|f| f.ai.perception.as_ref())
             .map(|p| p.alert.name()))
     })?;
 
@@ -388,7 +417,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .world
             .fighters
             .get(id)
-            .and_then(|f| f.perception.as_ref())
+            .and_then(|f| f.ai.perception.as_ref())
             .and_then(|p| p.about(other))
             .map(|c| c.strength.name()))
     })?;
@@ -400,7 +429,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .world
             .fighters
             .get_mut(id)
-            .and_then(|f| f.perception.as_mut())
+            .and_then(|f| f.ai.perception.as_mut())
         {
             p.team = Team::from_name(&name);
         }
@@ -432,7 +461,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .world
             .fighters
             .get_mut(id)
-            .and_then(|f| f.brain.as_mut())
+            .and_then(|f| f.ai.brain.as_mut())
             .and_then(|b| b.melee_mut())
         {
             m.force = Some(name);

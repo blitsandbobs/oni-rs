@@ -223,9 +223,10 @@ pub struct Fighter {
     pub hp: i32,
     /// Its full health.
     pub max_hp: i32,
-    /// Takes no damage (`chr_invincible`); the player also by the cheat.
+    /// Takes no damage (`chr_invincible`).
     pub invincible: bool,
-    pub cheat_invincible: bool,
+    /// The cheats on it (copied from the world's each tick).
+    pub cheats: CheatFlags,
     /// A boss (its placement's flag; `ONcCharacterFlag_Boss`).
     pub boss: bool,
     /// A boss shield on (`chr_boss_shield`; `ONcCharacterFlag_BossShield`):
@@ -264,20 +265,9 @@ pub struct Fighter {
     pub film_keys: Option<u32>,
     /// Using a console (its controls are the console's meanwhile).
     pub console: Option<consoles::Use>,
-    /// An alarm it answers went off (its alarm script is due).
-    pub alarmed: bool,
-    /// The alarm groups it answers (bits).
-    pub alarm_groups: u32,
     /// Unstoppable (a script's order): blows don't stun it, knock it about
     /// or make it react, and it blocks without block stun.
     pub unstoppable: bool,
-    /// The player made unstoppable by the cheat (`ONgPlayerUnstoppable`).
-    pub cheat_unstoppable: bool,
-    /// The player made knockdown resistant by the cheat
-    /// (`ONgPlayerKnockdownResistant`: `behemoth`).
-    pub cheat_knockdown_resistant: bool,
-    /// Posed with a big head (`ONgBigHead`: the `bighead` cheat).
-    pub big_head: bool,
     /// A script took its class's shadow away (`chr_shadow`).
     pub no_shadow: bool,
     /// Its body parts' matrices, shared with what rides them (effects
@@ -319,8 +309,8 @@ pub struct Fighter {
     pub deferred_max: f32,
     /// Ticks spent lying on the ground (for the dummy's get-up stand-in).
     down_ticks: u16,
-    /// The AI driving this (non-player) character, if any.
-    pub brain: Option<Brain>,
+    /// Its AI: brain, senses, and what they are busy with.
+    pub ai: AiState,
     /// The fighter this one is throwing (until its throw clip ends): the pair
     /// pass through each other and can't hit each other meanwhile.
     pub throwing: Option<usize>,
@@ -329,8 +319,6 @@ pub struct Fighter {
     /// How hard its thrower hits (`ONiCharacter_GetAttackPotency`): the
     /// throw's own wound is scaled by it.
     pub thrown_potency: f32,
-    /// Its melee AI profile: its class's, or its placement's own.
-    pub melee_profile: Option<Rc<Profile>>,
     /// Its movement last tick (world).
     pub velocity: Vec3,
     /// What its movement met last tick: walls, objects, characters
@@ -340,8 +328,6 @@ pub struct Fighter {
     /// where it began, the share of a lift built up so far, and where the
     /// lifter stands this tick.
     pub lift: Lift,
-    /// Its AI movement's collision records (`ai/avoid.rs`).
-    pub avoid: Avoid,
     /// Collision off (`chr_nocollision`): it moves as its animation does,
     /// through everything, with no pull to the ground.
     pub no_collision: bool,
@@ -368,13 +354,6 @@ pub struct Fighter {
     /// What it is saying, and how it cries out.
     pub speech: Speech,
     pub pain: PainState,
-    /// What it sees, hears and remembers (AI characters).
-    pub perception: Option<Perception>,
-    /// Glancing toward a point until a tick (no brain to steer it).
-    pub glance: Option<(Vec3, u64)>,
-    /// Startled: the facing it started from and the turn it makes over the
-    /// startle clip (nothing else happens meanwhile).
-    pub startling: Option<(f32, f32)>,
     /// The gun in its hand and the one holstered (indices into the world's
     /// weapons).
     pub hand: Option<usize>,
@@ -412,6 +391,45 @@ pub struct Fighter {
     /// An item it is bending to pick up, and whether the pickup clip has
     /// started.
     pub pickup: Option<(world::Item, bool, u16)>,
+}
+
+/// A fighter's AI. The player has none — except a brain while the AI
+/// moves her (`ai2_takecontrol`).
+#[derive(Default)]
+pub struct AiState {
+    /// What drives it: a melee brain, a goal-driven agent, a scripted
+    /// steer; none: the player, or a training dummy.
+    pub brain: Option<Brain>,
+    /// What it sees, hears and remembers (AI characters).
+    pub perception: Option<Perception>,
+    /// Its melee AI profile: its class's, or its placement's own.
+    pub melee_profile: Option<Rc<Profile>>,
+    /// Its AI movement's collision records (`ai/avoid.rs`).
+    pub avoid: Avoid,
+    /// Glancing toward a point until a tick (no brain to steer it).
+    pub glance: Option<(Vec3, u64)>,
+    /// Startled: the facing it started from and the turn it makes over the
+    /// startle clip (nothing else happens meanwhile).
+    pub startling: Option<(f32, f32)>,
+    /// An alarm it answers went off (its alarm script is due).
+    pub alarmed: bool,
+    /// The alarm groups it answers (bits).
+    pub alarm_groups: u32,
+}
+
+/// The cheats as they apply to one fighter, copied from the world's
+/// [`crate::world::cheats::Cheats`] each tick: the first three only ever on
+/// the player (`ONgPlayer*`), the big head on everyone.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CheatFlags {
+    /// Takes no damage (`chr_invincible`'s cheat twin).
+    pub invincible: bool,
+    /// Blows don't stun it (`ONgPlayerUnstoppable`).
+    pub unstoppable: bool,
+    /// Not knocked down (`ONgPlayerKnockdownResistant`: `behemoth`).
+    pub knockdown_resistant: bool,
+    /// Posed with a big head (`ONgBigHead`: the `bighead` cheat).
+    pub big_head: bool,
 }
 
 /// A clip playing as an overlay: which, and its frame.
@@ -504,7 +522,8 @@ impl Fighter {
             hp: tuning.max_hit_points,
             max_hp: tuning.max_hit_points,
             invincible: false,
-            cheat_invincible: false,
+            cheats: CheatFlags::default(),
+            ai: AiState::default(),
             boss: false,
             boss_shield: false,
             scale: 1.0,
@@ -515,15 +534,10 @@ impl Fighter {
             teleport_dest: None,
             super_handles: None,
             super_running: false,
-            cheat_unstoppable: false,
-            cheat_knockdown_resistant: false,
-            big_head: false,
             gone: false,
             film: None,
             film_keys: None,
             console: None,
-            alarmed: false,
-            alarm_groups: 0,
             unstoppable: false,
             no_shadow: false,
             part_cells: Vec::new(),
@@ -543,15 +557,12 @@ impl Fighter {
             aim: Default::default(),
             deferred_max: feet.y,
             down_ticks: 0,
-            brain: None,
             throwing: None,
             thrown_by: None,
             thrown_potency: 1.0,
-            melee_profile: None,
             velocity: Vec3::ZERO,
             collisions: (0, 0, 0),
             lift: Lift::default(),
-            avoid: Default::default(),
             no_collision: false,
             env_anim: None,
             env_anim_no_rotation: false,
@@ -563,9 +574,6 @@ impl Fighter {
             hurts: Vec::new(),
             speech: Default::default(),
             pain: Default::default(),
-            perception: None,
-            glance: None,
-            startling: None,
             hand: None,
             holster: None,
             magic: None,
@@ -801,7 +809,7 @@ impl Fighter {
 
     /// Its team (the player's is Konoko).
     pub fn team(&self) -> Team {
-        match &self.perception {
+        match &self.ai.perception {
             Some(p) => p.team,
             None if self.player => Team::Konoko,
             None => Team::Syndicate,
@@ -844,7 +852,7 @@ impl Fighter {
             let rotation = self.motion.clip_of(clip).final_rotation;
             let want = angle::yaw_of(d);
             let delta = angle::wrap_pi(want - self.facing.facing - rotation);
-            self.startling = Some((self.facing.facing, delta));
+            self.ai.startling = Some((self.facing.facing, delta));
             eprintln!("perception: startled ({kind})");
         }
     }
@@ -852,7 +860,7 @@ impl Fighter {
     /// While startled: turn by the startle's share for this frame. Returns
     /// whether it is still startled.
     pub fn startle_turn(&mut self) -> bool {
-        let Some((start, delta)) = self.startling else {
+        let Some((start, delta)) = self.ai.startling else {
             return false;
         };
         let startle = matches!(
@@ -860,7 +868,7 @@ impl Fighter {
             Some("startleForward" | "startleLeft" | "startleBack" | "startleRight")
         );
         if !startle {
-            self.startling = None;
+            self.ai.startling = None;
             return false;
         }
         let t = f32::from(self.motion.frame) / f32::from(self.motion.length().max(1));
@@ -1543,14 +1551,14 @@ impl Fighter {
     }
 
     fn think_turning(&mut self, senses: Senses) -> u32 {
-        match self.brain.as_mut() {
-            Some(brain) => brain.think(&senses, &mut self.facing, &mut self.avoid),
+        match self.ai.brain.as_mut() {
+            Some(brain) => brain.think(&senses, &mut self.facing, &mut self.ai.avoid),
             None if self.passive => self.dummy_controls(),
             None => {
                 // Glancing toward something it noticed: turn the body there.
-                if let Some((at, until)) = self.glance {
+                if let Some((at, until)) = self.ai.glance {
                     if self.motion.now >= until {
-                        self.glance = None;
+                        self.ai.glance = None;
                     } else {
                         let d = at - self.feet();
                         let want = angle::yaw_of(d);
@@ -1936,7 +1944,7 @@ impl Fighter {
             }
         }
         let alive = self.alive();
-        key.push(u32::from(alive) | u32::from(self.big_head) << 1);
+        key.push(u32::from(alive) | u32::from(self.cheats.big_head) << 1);
         if alive {
             let screen =
                 |s: Option<&aim::Screen>| s.map_or(0, |s| s as *const aim::Screen as usize as u64);
@@ -2007,7 +2015,7 @@ impl Fighter {
             .enumerate()
             .map(|(i, m)| {
                 // A big head (`ONrCharacter_BuildMatricies`).
-                if self.big_head && i == part::HEAD {
+                if self.cheats.big_head && i == part::HEAD {
                     self.placement * m * Mat4::from_scale(Vec3::splat(BIG_HEAD))
                 } else {
                     self.placement * m
@@ -2077,18 +2085,18 @@ impl Fighter {
 
     /// Takes no damage (`ONrCharacter_IsInvincible`).
     pub fn is_invincible(&self) -> bool {
-        self.invincible || self.cheat_invincible
+        self.invincible || self.cheats.invincible
     }
 
     /// Neither reacts nor is shoved (`ONrCharacter_IsUnstoppable`).
     pub fn is_unstoppable(&self) -> bool {
-        self.unstoppable || self.cheat_unstoppable
+        self.unstoppable || self.cheats.unstoppable
     }
 
     /// Shrugs off light hits, can't be thrown
     /// (`ONrCharacter_IsKnockdownResistant`): its class, or the cheat.
     pub fn knockdown_resistant(&self) -> bool {
-        self.motion.tuning.knockdown_resistant || self.cheat_knockdown_resistant
+        self.motion.tuning.knockdown_resistant || self.cheats.knockdown_resistant
     }
 
     pub fn draw<'a>(&self, bones: &'a [Mat4]) -> CharDraw<'a> {

@@ -503,10 +503,10 @@ impl World {
         } else {
             f.set_scale(lo);
         }
-        f.melee_profile = class.melee.clone();
+        f.ai.melee_profile = class.melee.clone();
         f.death.delete = class.death_delete;
         if !player {
-            f.perception = Some(Perception::new(class.perception, Team::Syndicate));
+            f.ai.perception = Some(Perception::new(class.perception, Team::Syndicate));
         }
         self.fighters.push(f);
         let id = self.fighters.len() - 1;
@@ -533,18 +533,18 @@ impl World {
         let Some(f) = self.fighters.get_mut(id) else {
             return false;
         };
-        let Some(profile) = f.melee_profile.clone() else {
+        let Some(profile) = f.ai.melee_profile.clone() else {
             return false;
         };
         let m = Melee::new(profile, target, f.class.daze, id as u32 * 7919 + 1);
-        f.brain = Some(Brain::Melee(Box::new(m)));
+        f.ai.brain = Some(Brain::Melee(Box::new(m)));
         // It knows exactly where its target is (the original's "magic
         // awareness" of an ordered attack).
         let (team, now) = (
             self.fighters.get(target).map(|t| (t.team(), t.feet())),
             self.now as u64,
         );
-        if let (Some((team, feet)), Some(p)) = (team, self.fighters[id].perception.as_mut()) {
+        if let (Some((team, feet)), Some(p)) = (team, self.fighters[id].ai.perception.as_mut()) {
             p.force_target(target, team, feet, now);
         }
         true
@@ -670,7 +670,7 @@ impl World {
         for (d, &living) in alive.iter().enumerate() {
             if !living {
                 for f in &mut self.fighters {
-                    if let Some(p) = f.perception.as_mut() {
+                    if let Some(p) = f.ai.perception.as_mut() {
                         if p.about(d).is_some_and(|c| c.strength > Strength::Dead) {
                             p.died(d);
                         }
@@ -696,11 +696,15 @@ impl World {
             for i in 0..n {
                 if !alive[i]
                     || self.fighters[i].passive
-                    || self.fighters[i].perception.as_ref().is_some_and(|p| p.deaf)
+                    || self.fighters[i]
+                        .ai
+                        .perception
+                        .as_ref()
+                        .is_some_and(|p| p.deaf)
                 {
                     continue;
                 }
-                let Some(p) = self.fighters[i].perception.as_ref() else {
+                let Some(p) = self.fighters[i].ai.perception.as_ref() else {
                     continue;
                 };
                 let combat = s.stimulus.combat_sound();
@@ -730,7 +734,7 @@ impl World {
                 if !heard {
                     continue;
                 }
-                let p = self.fighters[i].perception.as_mut().expect("perceiving");
+                let p = self.fighters[i].ai.perception.as_mut().expect("perceiving");
                 match s.maker {
                     Some(m) if !ig1 => {
                         let strength = if s.stimulus as u8 >= Stimulus::SoundMelee as u8
@@ -754,7 +758,7 @@ impl World {
                     _ => {}
                 }
                 if let Some(o) = s.other.filter(|_| !ig2) {
-                    let p = self.fighters[i].perception.as_mut().expect("perceiving");
+                    let p = self.fighters[i].ai.perception.as_mut().expect("perceiving");
                     p.perceive(
                         Some(o),
                         Some(teams[o]),
@@ -778,7 +782,7 @@ impl World {
             )
         });
         for f in &mut self.fighters {
-            if let Some(p) = f.perception.as_mut() {
+            if let Some(p) = f.ai.perception.as_mut() {
                 p.boss_battle = bosses.clone();
             }
         }
@@ -787,11 +791,16 @@ impl World {
         for i in 0..n {
             if !alive[i]
                 || self.fighters[i].passive
-                || self.fighters[i].perception.as_ref().is_none_or(|p| p.blind)
+                || self.fighters[i]
+                    .ai
+                    .perception
+                    .as_ref()
+                    .is_none_or(|p| p.blind)
             {
                 continue;
             }
             let every = self.fighters[i]
+                .ai
                 .perception
                 .as_ref()
                 .map_or(59, |p| p.look_every(now));
@@ -817,7 +826,7 @@ impl World {
                 if j == i || !alive[j] || !seeable[j] {
                     continue;
                 }
-                let p = self.fighters[i].perception.as_ref().expect("perceiving");
+                let p = self.fighters[i].ai.perception.as_ref().expect("perceiving");
                 if p.ignores(i, j, teams[j], self.fighters[j].player, false) {
                     continue;
                 }
@@ -836,7 +845,7 @@ impl World {
                 } else {
                     Strength::Weak
                 };
-                let p = self.fighters[i].perception.as_mut().expect("perceiving");
+                let p = self.fighters[i].ai.perception.as_mut().expect("perceiving");
                 p.perceive(Some(j), Some(teams[j]), stimulus, strength, at, 0, now);
             }
         }
@@ -844,11 +853,11 @@ impl World {
         // Memory fades (every 60 ticks); the alert eases when not fighting
         // (an agent: only while idle or patrolling).
         for f in &mut self.fighters {
-            let calm = match &f.brain {
+            let calm = match &f.ai.brain {
                 Some(Brain::Agent(a)) => a.calming(),
                 b => b.as_ref().and_then(|b| b.melee()).is_none(),
             };
-            if let Some(p) = f.perception.as_mut() {
+            if let Some(p) = f.ai.perception.as_mut() {
                 if now.is_multiple_of(60) {
                     p.decay(now, &|w| seeable.get(w).copied().unwrap_or(true));
                 }
@@ -860,15 +869,15 @@ impl World {
 
         // Acting on it.
         for i in 0..n {
-            let notices = match self.fighters[i].perception.as_mut() {
+            let notices = match self.fighters[i].ai.perception.as_mut() {
                 Some(p) => std::mem::take(&mut p.notices),
                 None => continue,
             };
-            if matches!(self.fighters[i].brain, Some(Brain::Agent(_))) {
+            if matches!(self.fighters[i].ai.brain, Some(Brain::Agent(_))) {
                 // Goals act on it.
                 for notice in notices {
                     if let Notice::Startle(at) = notice {
-                        let fighting = matches!(&self.fighters[i].brain,
+                        let fighting = matches!(&self.fighters[i].ai.brain,
                             Some(Brain::Agent(a)) if matches!(a.goal, Goal::Combat(_)));
                         if !fighting {
                             self.fighters[i].startle(at);
@@ -884,6 +893,7 @@ impl World {
                     Notice::Combat(who) => {
                         // (A fighter without goals keeps its fight.)
                         let fighting = self.fighters[i]
+                            .ai
                             .brain
                             .as_ref()
                             .and_then(|b| b.melee())
@@ -895,15 +905,15 @@ impl World {
                     }
                     Notice::Startle(at) => self.fighters[i].startle(at),
                     Notice::Glance(at, ticks) => {
-                        self.fighters[i].glance = Some((at, now + u64::from(ticks)))
+                        self.fighters[i].ai.glance = Some((at, now + u64::from(ticks)))
                     }
                     // Without goals, a threat it would pursue it glances at.
                     Notice::Pursue(id) => {
-                        let p = self.fighters[i].perception.as_ref().expect("perceiving");
+                        let p = self.fighters[i].ai.perception.as_ref().expect("perceiving");
                         if let Some(c) = p.contact(id) {
                             if p.alert < Alert::Combat {
                                 let (at, ticks) = (c.location, c.stimulus.glance());
-                                self.fighters[i].glance = Some((at, now + u64::from(ticks)));
+                                self.fighters[i].ai.glance = Some((at, now + u64::from(ticks)));
                             }
                         }
                     }
@@ -920,7 +930,7 @@ impl World {
         // (In the goals' pass, the pass's view; else made now.)
         // (Only an agent: nothing taken — its brain nor the pass's view — for
         // any other.)
-        if !matches!(self.fighters[i].brain, Some(Brain::Agent(_))) {
+        if !matches!(self.fighters[i].ai.brain, Some(Brain::Agent(_))) {
             return;
         }
         let in_pass = self.agent_view.is_some();
@@ -931,7 +941,7 @@ impl World {
         view.ensure(&self.fighters, me_team);
         let gun = self.gun_view(i);
         let guns = self.free_guns(i);
-        let Some(Brain::Agent(mut agent)) = self.fighters[i].brain.take() else {
+        let Some(Brain::Agent(mut agent)) = self.fighters[i].ai.brain.take() else {
             return;
         };
         let level = self.level_ai.clone();
@@ -1053,8 +1063,8 @@ impl World {
                 })
             })
         };
-        let (melee_profile, daze) = (f.melee_profile.clone(), f.class.daze);
-        if let Some(perception) = f.perception.as_mut() {
+        let (melee_profile, daze) = (f.ai.melee_profile.clone(), f.class.daze);
+        if let Some(perception) = f.ai.perception.as_mut() {
             let mut cx = Ctx {
                 me: i,
                 body,
@@ -1087,7 +1097,7 @@ impl World {
             };
             run(&mut agent, &mut cx);
         }
-        self.fighters[i].brain = Some(Brain::Agent(agent));
+        self.fighters[i].ai.brain = Some(Brain::Agent(agent));
         if in_pass {
             self.agent_view = Some(view);
         }
@@ -1127,15 +1137,16 @@ impl World {
     /// dropped or went for a gun.
     fn run_agent(&mut self, i: usize) -> bool {
         let f = &self.fighters[i];
-        if !matches!(f.brain, Some(Brain::Agent(_))) || !f.alive() || f.motion.dying || f.passive {
+        if !matches!(f.ai.brain, Some(Brain::Agent(_))) || !f.alive() || f.motion.dying || f.passive
+        {
             return false;
         }
-        if f.startling.is_some() || f.film.is_some() || f.console.is_some() {
+        if f.ai.startling.is_some() || f.film.is_some() || f.console.is_some() {
             return false;
         }
         self.with_agent(i, |a, cx| a.update(cx));
         // What it asks of its body: an animation, health, the stance.
-        let asked = match self.fighters[i].brain.as_mut() {
+        let asked = match self.fighters[i].ai.brain.as_mut() {
             Some(Brain::Agent(a)) => Some((
                 a.anim_request.take(),
                 std::mem::take(&mut a.heal),
@@ -1144,7 +1155,7 @@ impl World {
             _ => None,
         };
         // A super ninja's powers: invisibility, teleports, hanging on.
-        let powers = match self.fighters[i].brain.as_mut() {
+        let powers = match self.fighters[i].ai.brain.as_mut() {
             Some(Brain::Agent(a)) => Some((
                 std::mem::take(&mut a.give_invisibility),
                 a.teleport_to.take(),
@@ -1211,7 +1222,7 @@ impl World {
             }
         }
         // A gun it bends for: its own (useless) one goes to the floor.
-        let (want, drop) = match self.fighters[i].brain.as_mut() {
+        let (want, drop) = match self.fighters[i].ai.brain.as_mut() {
             Some(Brain::Agent(a)) => (a.want_pickup.take(), std::mem::take(&mut a.drop_gun)),
             _ => (None, false),
         };
@@ -1230,14 +1241,14 @@ impl World {
             }
         }
         // A console it wants to use.
-        if let Some(Brain::Agent(a)) = self.fighters[i].brain.as_mut() {
+        if let Some(Brain::Agent(a)) = self.fighters[i].ai.brain.as_mut() {
             if let Some(c) = a.use_console.take() {
                 self.fighters[i].console = Some(consoles::Use::Stopping(c));
             }
         }
         // A panicking character cowers.
         let f = &mut self.fighters[i];
-        if let Some(Brain::Agent(a)) = &f.brain {
+        if let Some(Brain::Agent(a)) = &f.ai.brain {
             let panic = a.panicking();
             if panic != (f.motion.varient & var::PANIC != 0) {
                 f.motion.set_panic(panic);
@@ -1296,9 +1307,9 @@ impl World {
             ),
         };
         if placed.is_some() {
-            f.melee_profile = melee.or_else(|| f.melee_profile.clone());
+            f.ai.melee_profile = melee.or_else(|| f.ai.melee_profile.clone());
         }
-        if let Some(p) = f.perception.as_mut() {
+        if let Some(p) = f.ai.perception.as_mut() {
             if let Some(pl) = placed {
                 p.alert = pl.alert[0];
                 p.minimum_alert = pl.alert[1];
@@ -1318,11 +1329,11 @@ impl World {
                 f.max_hp = (f.max_hp as f32 * enemy_hp) as i32;
             }
             f.hp = f.max_hp;
-            f.alarm_groups = pl.alarm_groups;
+            f.ai.alarm_groups = pl.alarm_groups;
         }
         f.passive = false;
         agent.goal = Goal::None;
-        f.brain = Some(Brain::Agent(Box::new(agent)));
+        f.ai.brain = Some(Brain::Agent(Box::new(agent)));
         if let Some(p) = placed {
             self.arm(id, p);
         }
@@ -1592,7 +1603,7 @@ impl World {
                     && !f.gone
                     && f.feet().distance(d.position) < d.radius
                     && d.may_open(f.feet(), false);
-                let walking = matches!(&f.brain, Some(Brain::Agent(a))
+                let walking = matches!(&f.ai.brain, Some(Brain::Agent(a))
                     if a.nav.as_ref().is_some_and(|n| n.state == navigate::State::Following));
                 near && (!closed_manual || walking)
             });
@@ -1681,7 +1692,7 @@ impl World {
 
     /// The name scripts know fighter `i` by.
     pub fn name_of(&self, i: usize) -> String {
-        match self.fighters.get(i).and_then(|f| f.brain.as_ref()) {
+        match self.fighters.get(i).and_then(|f| f.ai.brain.as_ref()) {
             Some(Brain::Agent(a)) => a.name.clone(),
             _ if i == PLAYER => self.player_name.clone(),
             _ => format!("fighter{i}"),
@@ -1762,11 +1773,11 @@ impl World {
                 || f.player
                 || f.passive
                 || !f.alive()
-                || f.alarm_groups & (1 << group) == 0
+                || f.ai.alarm_groups & (1 << group) == 0
             {
                 continue;
             }
-            let Some(p) = f.perception.as_mut() else {
+            let Some(p) = f.ai.perception.as_mut() else {
                 continue;
             };
             if p.ignores(i, cause, team, player, false) {
@@ -1781,7 +1792,7 @@ impl World {
                 0,
                 now,
             );
-            f.alarmed = true;
+            f.ai.alarmed = true;
         }
         eprintln!("alarm {group} tripped");
     }
@@ -1862,7 +1873,7 @@ impl World {
                 if f.motion.frame >= fire {
                     f.console = None;
                     self.activate_console(c, Some(i));
-                    if matches!(self.fighters[i].brain, Some(Brain::Agent(_))) {
+                    if matches!(self.fighters[i].ai.brain, Some(Brain::Agent(_))) {
                         self.with_agent(i, |a, cx| a.console_used(cx));
                     }
                 }
@@ -1909,8 +1920,8 @@ impl World {
     pub fn remove(&mut self, id: usize) {
         if let Some(f) = self.fighters.get_mut(id) {
             f.gone = true;
-            f.brain = None;
-            f.perception = None;
+            f.ai.brain = None;
+            f.ai.perception = None;
             f.physics.feet = Vec3::new(0.0, -100_000.0, 0.0);
         }
         self.fights.leave(id);
@@ -1944,7 +1955,7 @@ impl World {
 
     /// What fighter `id` is doing becomes its job.
     pub fn make_job(&mut self, id: usize) {
-        if let Some(Brain::Agent(a)) = self.fighters.get_mut(id).and_then(|f| f.brain.as_mut()) {
+        if let Some(Brain::Agent(a)) = self.fighters.get_mut(id).and_then(|f| f.ai.brain.as_mut()) {
             a.make_job();
         }
     }
@@ -1968,7 +1979,7 @@ impl World {
         }
         if on
             && matches!(
-                self.fighters.get(id).and_then(|f| f.brain.as_ref()),
+                self.fighters.get(id).and_then(|f| f.ai.brain.as_ref()),
                 Some(Brain::Agent(_))
             )
         {
@@ -2018,7 +2029,7 @@ impl World {
         if let Some(p) = self
             .fighters
             .get_mut(id)
-            .and_then(|f| f.perception.as_mut())
+            .and_then(|f| f.ai.perception.as_mut())
         {
             if force {
                 p.force_target(target, team, feet, now);
@@ -2036,7 +2047,7 @@ impl World {
             }
         }
         if matches!(
-            self.fighters.get(id).and_then(|f| f.brain.as_ref()),
+            self.fighters.get(id).and_then(|f| f.ai.brain.as_ref()),
             Some(Brain::Agent(_))
         ) {
             self.with_agent(id, |a, cx| a.notice(Notice::Combat(target), cx));
@@ -2050,7 +2061,7 @@ impl World {
     /// not).
     fn track_looks(&mut self) {
         for i in 0..self.fighters.len() {
-            let Some(who) = (match &self.fighters[i].brain {
+            let Some(who) = (match &self.fighters[i].ai.brain {
                 Some(Brain::Agent(a)) => a.looking_at_char(),
                 _ => None,
             }) else {
@@ -2064,7 +2075,7 @@ impl World {
             else {
                 continue;
             };
-            if let Some(Brain::Agent(a)) = self.fighters[i].brain.as_mut() {
+            if let Some(Brain::Agent(a)) = self.fighters[i].ai.brain.as_mut() {
                 a.look_at_char(who, at);
             }
         }
@@ -2076,7 +2087,7 @@ impl World {
         let positions: Vec<Vec3> = self.fighters.iter().map(|f| f.feet()).collect();
         let mut outs = vec![None; n];
         for (i, out) in outs.iter_mut().enumerate() {
-            let target = match self.fighters[i].brain.as_ref().and_then(|b| b.melee()) {
+            let target = match self.fighters[i].ai.brain.as_ref().and_then(|b| b.melee()) {
                 Some(m) if m.target < n && m.target != i => m.target,
                 _ => continue,
             };
@@ -2086,7 +2097,7 @@ impl World {
             }
             let snap = self.tick_snapshot();
             let through = self.paths_through(i);
-            let Some(mut brain) = self.fighters[i].brain.take() else {
+            let Some(mut brain) = self.fighters[i].ai.brain.take() else {
                 continue;
             };
             let nav = self.nav.as_deref();
@@ -2108,7 +2119,7 @@ impl World {
                     self.quirks,
                 ));
             }
-            self.fighters[i].brain = Some(brain);
+            self.fighters[i].ai.brain = Some(brain);
         }
         outs
     }
@@ -2277,6 +2288,7 @@ impl World {
         for (i, d) in decisions.iter().enumerate() {
             let order = d.and_then(|d| d.throw.map(|t| (t, d.throw_victim)));
             let Some(target) = self.fighters[i]
+                .ai
                 .brain
                 .as_ref()
                 .and_then(|b| b.melee())
@@ -2352,12 +2364,12 @@ impl World {
                     hostile: teams[i].regards(teams[j]) == Relation::Hostile,
                 })
                 .collect();
-            let target = f
-                .brain
-                .as_ref()
-                .and_then(|b| b.opponent())
-                .and_then(|t| feet.iter().find(|(j, _)| *j == t && *j != i))
-                .map(|(_, p)| *p);
+            let target =
+                f.ai.brain
+                    .as_ref()
+                    .and_then(|b| b.opponent())
+                    .and_then(|t| feet.iter().find(|(j, _)| *j == t && *j != i))
+                    .map(|(_, p)| *p);
             // The player's fire buttons become melee while unarmed. A film
             // plays its recorded controls.
             f.film_keys = None;
@@ -2423,7 +2435,7 @@ impl World {
                 f.collisions.1 = c.objects;
                 // (The AI's own movement is told what it met.)
                 if matches!(
-                    f.brain,
+                    f.ai.brain,
                     Some(Brain::Agent(_) | Brain::GoTo(_) | Brain::Route(_))
                 ) {
                     let feet = f.feet();
@@ -2434,7 +2446,7 @@ impl World {
                             (_, _, Some(k)) => With::Sphere(k),
                             _ => continue,
                         };
-                        f.avoid.notify(with, t.point, t.normal, t.d, feet);
+                        f.ai.avoid.notify(with, t.point, t.normal, t.d, feet);
                     }
                 }
                 touches.extend(
@@ -2456,7 +2468,7 @@ impl World {
         // Pushed guns (`WPiWeaponPhysics_Callback_ReceiveForce`): once they
         // have touched down, and not by an AI going for that very gun.
         for (who, w, push) in gun_pushes {
-            let wanted = matches!(&self.fighters[who].brain, Some(Brain::Agent(a)) if a.gun_wanted() == Some(w));
+            let wanted = matches!(&self.fighters[who].ai.brain, Some(Brain::Agent(a)) if a.gun_wanted() == Some(w));
             let gun = &mut self.armory.weapons[w];
             if gun.hit_ground && !wanted {
                 if let Some(b) = gun.body.as_mut() {
@@ -2944,14 +2956,19 @@ impl World {
                     f.collisions.2 += 1;
                     let ai = !through
                         && matches!(
-                            &f.brain,
+                            &f.ai.brain,
                             Some(Brain::Agent(_) | Brain::GoTo(_) | Brain::Route(_))
                         );
                     if ai {
                         let point = f.sight_points().pelvis - away * 0.5;
                         let feet = f.feet();
-                        f.avoid
-                            .notify(With::Character(other), point, away, -point.dot(away), feet);
+                        f.ai.avoid.notify(
+                            With::Character(other),
+                            point,
+                            away,
+                            -point.dot(away),
+                            feet,
+                        );
                     }
                 }
 
@@ -3011,7 +3028,7 @@ impl World {
     /// share its fight. None for anyone else (the shared rule alone decides).
     fn block_skill(&self, b: usize) -> Option<f32> {
         let f = &self.fighters[b];
-        let m = f.brain.as_ref()?.melee()?;
+        let m = f.ai.brain.as_ref()?.melee()?;
         let p = &m.profile;
         let n = self.fights.attackers(m.target).len().max(1) as f32;
         let skill = if n >= 4.0 {
@@ -3042,7 +3059,7 @@ impl World {
         let mut shove = attack.knockback * KNOCKBACK_SCALE * potency;
 
         // Hit while lying dazed: the AI gets up at once.
-        if let Some(m) = fb.brain.as_mut().and_then(|b| b.melee_mut()) {
+        if let Some(m) = fb.ai.brain.as_mut().and_then(|b| b.melee_mut()) {
             if fb.motion.state == st::FALLEN_BACK || fb.motion.state == st::FALLEN_FRONT {
                 m.daze = m.daze.min(1);
             }
@@ -3160,7 +3177,7 @@ impl World {
         fb.take_damage(damage, attack_dir * shove);
         // The victim knows who hit it.
         let now = self.now as u64;
-        if let Some(p) = fb.perception.as_mut() {
+        if let Some(p) = fb.ai.perception.as_mut() {
             if p.team.regards(attacker_team) != Relation::Friend || p.about(a).is_some() {
                 p.perceive(
                     Some(a),

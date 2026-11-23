@@ -88,7 +88,7 @@ pub(super) fn dispatch(
         // `ai2_makeignoreplayer who on`: whether the AI pays the player no attention.
         "ai2_makeignoreplayer" => {
             if let Some(p) =
-                ai(host, a(0)).and_then(|id| host.world().fighters[id].perception.as_mut())
+                ai(host, a(0)).and_then(|id| host.world().fighters[id].ai.perception.as_mut())
             {
                 p.ignore_player = truthy(a(1));
             }
@@ -98,7 +98,7 @@ pub(super) fn dispatch(
             // (The player too, while the AI moves her: `ai2_takecontrol`.)
             if let (Some(id), Some(mode)) = (fighter(host, a(0)), a(1).and_then(text)) {
                 let mode = MoveMode::from_script(&mode);
-                match host.world().fighters[id].brain.as_mut() {
+                match host.world().fighters[id].ai.brain.as_mut() {
                     Some(Brain::Agent(ag)) => ag.mode = mode,
                     Some(Brain::Steer(s)) => s.mode = mode,
                     _ if id == PLAYER => state.warn(

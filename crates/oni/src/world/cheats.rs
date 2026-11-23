@@ -306,13 +306,13 @@ impl World {
         let (big_head, behemoth) = (c.big_head, c.behemoth);
         perception::LAST_MAN_STANDING.store(c.last_man_standing, Ordering::Relaxed);
         for f in &mut self.fighters {
-            f.big_head = big_head;
+            f.cheats.big_head = big_head;
         }
         let now = self.now as u64;
         if let Some(p) = self.player_mut() {
-            p.cheat_invincible = invincible;
-            p.cheat_unstoppable = unstoppable;
-            p.cheat_knockdown_resistant = behemoth;
+            p.cheats.invincible = invincible;
+            p.cheats.unstoppable = unstoppable;
+            p.cheats.knockdown_resistant = behemoth;
             // Regeneration (`WPrInventory_Update`): a point a second, up
             // to full, while no hypo is at work.
             if regeneration

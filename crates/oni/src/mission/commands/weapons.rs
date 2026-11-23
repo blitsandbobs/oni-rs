@@ -250,10 +250,11 @@ pub(super) fn dispatch(
             for id in who {
                 let world = host.world();
                 let alert = world.fighters[id]
+                    .ai
                     .perception
                     .as_ref()
                     .map_or(Alert::Lull, |p| p.alert);
-                if let Some(Brain::Agent(ag)) = world.fighters[id].brain.as_mut() {
+                if let Some(Brain::Agent(ag)) = world.fighters[id].ai.brain.as_mut() {
                     ag.script_move(player, FOLLOW_DISTANCE, None, None, alert, Some(0));
                     if let Some(n) = ag.nav.as_mut() {
                         n.follow = Some(0);

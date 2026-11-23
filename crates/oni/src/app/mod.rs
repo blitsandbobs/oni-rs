@@ -598,7 +598,7 @@ impl ApplicationHandler for App {
                             !self.spar,
                         );
                         if self.spar && !world.fight(opponent, 0) {
-                            world.fighters[opponent].brain = Some(Brain::Spar(Spar::new(0, 1)));
+                            world.fighters[opponent].ai.brain = Some(Brain::Spar(Spar::new(0, 1)));
                         }
                     }
                     let audio = open_audio(&mut world, self.sound_law, settings.volume);

@@ -63,9 +63,9 @@ pub(super) fn dispatch(
             if let Some(p) = world.player_mut() {
                 if on {
                     p.facing.facing_modifier = 0.0;
-                    p.brain = Some(Brain::Steer(Box::default()));
-                } else if matches!(p.brain, Some(Brain::Steer(_))) {
-                    p.brain = None;
+                    p.ai.brain = Some(Brain::Steer(Box::default()));
+                } else if matches!(p.ai.brain, Some(Brain::Steer(_))) {
+                    p.ai.brain = None;
                 }
             }
             nil()
@@ -122,7 +122,7 @@ pub(super) fn dispatch(
                 None => (1..host.world().fighters.len()).collect(),
             };
             for id in who {
-                if let Some(Brain::Agent(ag)) = host.world().fighters[id].brain.as_mut() {
+                if let Some(Brain::Agent(ag)) = host.world().fighters[id].ai.brain.as_mut() {
                     ag.look_at_char(0, player);
                 }
             }
@@ -137,7 +137,7 @@ pub(super) fn dispatch(
             };
             let forget = a(1).and_then(|v| fighter(host, Some(v)));
             for id in who {
-                if let Some(p) = host.world().fighters[id].perception.as_mut() {
+                if let Some(p) = host.world().fighters[id].ai.perception.as_mut() {
                     p.forget(forget);
                 }
             }
@@ -147,7 +147,7 @@ pub(super) fn dispatch(
         // nothing, or again does.
         "ai2_makeblind" | "ai2_makedeaf" => {
             if let Some(p) =
-                ai(host, a(0)).and_then(|id| host.world().fighters[id].perception.as_mut())
+                ai(host, a(0)).and_then(|id| host.world().fighters[id].ai.perception.as_mut())
             {
                 if name == "ai2_makeblind" {
                     p.blind = truthy(a(1));
@@ -176,7 +176,7 @@ pub(super) fn dispatch(
         // `medium`, `high`, `combat`; anything else lull).
         "ai2_setalert" => {
             if let (Some(id), Some(level)) = (ai(host, a(0)), a(1).and_then(text)) {
-                if let Some(p) = host.world().fighters[id].perception.as_mut() {
+                if let Some(p) = host.world().fighters[id].ai.perception.as_mut() {
                     p.alert = level::alert_named(&level);
                 }
             }

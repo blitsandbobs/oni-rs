@@ -130,7 +130,7 @@ impl World {
     /// A character's name for logs and scripts: its placement's, else
     /// "fighter N".
     fn fighter_name(&self, i: usize) -> String {
-        match self.fighters.get(i).and_then(|f| f.brain.as_ref()) {
+        match self.fighters.get(i).and_then(|f| f.ai.brain.as_ref()) {
             Some(Brain::Agent(a)) => a.name.clone(),
             _ => format!("fighter {i}"),
         }
@@ -138,13 +138,13 @@ impl World {
 
     fn is_agent(&self, i: usize) -> bool {
         matches!(
-            self.fighters.get(i).and_then(|f| f.brain.as_ref()),
+            self.fighters.get(i).and_then(|f| f.ai.brain.as_ref()),
             Some(Brain::Agent(_))
         )
     }
 
     fn in_neutral(&self, i: usize) -> bool {
-        matches!(self.fighters.get(i).and_then(|f| f.brain.as_ref()), Some(Brain::Agent(a)) if matches!(a.goal, Goal::Neutral))
+        matches!(self.fighters.get(i).and_then(|f| f.ai.brain.as_ref()), Some(Brain::Agent(a)) if matches!(a.goal, Goal::Neutral))
     }
 
     /// Gives fighter `who` neutral behaviour `id` (None: none;
@@ -184,7 +184,7 @@ impl World {
         if who == target || f.passive {
             return false;
         }
-        match &f.perception {
+        match &f.ai.perception {
             Some(p) => p.potentially_hostile(target, t.team()),
             None => f.team().regards(t.team()) == Relation::Hostile,
         }
@@ -196,7 +196,7 @@ impl World {
     /// enemy range.
     fn neutral_in_danger(&self, i: usize, with: Option<usize>) -> bool {
         let f = &self.fighters[i];
-        let Some(p) = f.perception.as_ref() else {
+        let Some(p) = f.ai.perception.as_ref() else {
             return false;
         };
         let (feet, range) = (f.feet(), f.talk.settings.enemy_range);
@@ -229,7 +229,7 @@ impl World {
         let range = self.fighters[i].talk.settings.enemy_range;
         let (me, them) = (self.fighters[i].feet(), self.fighters[target].feet());
         self.fighters.iter().filter(|f| f.alive()).any(|f| {
-            let Some(Brain::Agent(a)) = &f.brain else {
+            let Some(Brain::Agent(a)) = &f.ai.brain else {
                 return false;
             };
             let Some(t) = a.opponent().filter(|&t| t == i || t == target) else {
@@ -266,6 +266,7 @@ impl World {
             }
             s.last_check = now;
             let seen = self.fighters[i]
+                .ai
                 .perception
                 .as_ref()
                 .and_then(|p| p.about(target))
@@ -293,7 +294,7 @@ impl World {
         if !self.is_agent(i) || s.behavior.is_none() || f.talk.with.is_some() || !f.alive() {
             return false;
         }
-        if matches!(&f.brain, Some(Brain::Agent(a)) if a.panicking()) || s.disable_resume {
+        if matches!(&f.ai.brain, Some(Brain::Agent(a)) if a.panicking()) || s.disable_resume {
             return false;
         }
         if automatic && s.disable_timer > 0 {
@@ -516,7 +517,7 @@ impl World {
             self.neutral_say(c, &sound, kind);
         }
         let feet = self.fighters[c].feet();
-        if let Some(Brain::Agent(a)) = self.fighters[c].brain.as_mut() {
+        if let Some(Brain::Agent(a)) = self.fighters[c].ai.brain.as_mut() {
             a.stop_looking();
             a.neutral_halt(feet, None);
         }
@@ -662,7 +663,7 @@ impl World {
     /// Fighter `i`'s goals left its interaction (`AI2rNeutral_Exit`): it is
     /// stopped — broken off unless every line was said.
     fn neutral_exited(&mut self, i: usize) {
-        let exit = match self.fighters[i].brain.as_mut() {
+        let exit = match self.fighters[i].ai.brain.as_mut() {
             Some(Brain::Agent(a)) if !matches!(a.goal, Goal::Neutral) => a.neutral_exit.take(),
             _ => None,
         };
@@ -765,7 +766,7 @@ impl World {
         let facing = yaw(our, target);
         if close && r.accepted {
             // Turn to the player, stand, look at it.
-            if let Some(Brain::Agent(a)) = self.fighters[i].brain.as_mut() {
+            if let Some(Brain::Agent(a)) = self.fighters[i].ai.brain.as_mut() {
                 a.neutral_halt(our, Some(facing));
                 a.look_at(target);
             }
@@ -813,7 +814,7 @@ impl World {
             return false;
         }
         if close {
-            if let Some(Brain::Agent(a)) = self.fighters[i].brain.as_mut() {
+            if let Some(Brain::Agent(a)) = self.fighters[i].ai.brain.as_mut() {
                 a.look_at(target);
                 a.neutral_halt(our, None);
             }
@@ -837,16 +838,17 @@ impl World {
             return false;
         } else if now > r.last_run_to + RUN_TO_FRAMES {
             let alert = self.fighters[i]
+                .ai
                 .perception
                 .as_ref()
                 .map_or(Alert::Lull, |p| p.alert);
-            if let Some(Brain::Agent(a)) = self.fighters[i].brain.as_mut() {
+            if let Some(Brain::Agent(a)) = self.fighters[i].ai.brain.as_mut() {
                 a.script_move(target, CLOSEST_RANGE, None, None, alert, Some(r.target));
             }
             r.last_run_to = now;
         }
         // (A way it can't find ends it quietly, `AI2rNeutral_PathfindingHandler`.)
-        if matches!(&self.fighters[i].brain, Some(Brain::Agent(a)) if a.move_failed()) {
+        if matches!(&self.fighters[i].ai.brain, Some(Brain::Agent(a)) if a.move_failed()) {
             self.neutral_stop(i, true, false, false, true);
             self.with_agent(i, |a, cx| a.return_to_job(true, true, cx));
             return false;
@@ -866,11 +868,12 @@ impl World {
             self.neutral_say(speaker, &line.sound, speech::SAY);
             if line.give {
                 let alert = self.fighters[i]
+                    .ai
                     .perception
                     .as_ref()
                     .map_or(Alert::Lull, |p| p.alert);
                 let to = self.fighters[t].feet();
-                if let Some(Brain::Agent(a)) = self.fighters[i].brain.as_mut() {
+                if let Some(Brain::Agent(a)) = self.fighters[i].ai.brain.as_mut() {
                     a.neutral_walk();
                     a.script_move(to, GIVE_ITEM_DIST, None, None, alert, Some(t));
                 }
@@ -951,7 +954,7 @@ impl World {
         }
         // Keep looking at each other.
         let at = self.fighters[t].sight_points().pelvis;
-        if let Some(Brain::Agent(a)) = self.fighters[i].brain.as_mut() {
+        if let Some(Brain::Agent(a)) = self.fighters[i].ai.brain.as_mut() {
             a.look_at(at);
         }
         if !block {

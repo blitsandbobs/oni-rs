@@ -173,7 +173,7 @@ impl World {
     /// (`AI2rTryToPathfindThrough`): whom it goes to or follows, its
     /// combat (or melee) target, the player while it talks to them.
     pub(super) fn paths_through(&self, asker: usize) -> Vec<usize> {
-        let Some(b) = self.fighters.get(asker).and_then(|f| f.brain.as_ref()) else {
+        let Some(b) = self.fighters.get(asker).and_then(|f| f.ai.brain.as_ref()) else {
             return Vec::new();
         };
         (0..self.fighters.len())
@@ -307,7 +307,12 @@ impl World {
         let Some(nav) = self.nav.clone() else { return };
         let now = self.now as u64;
         for i in 0..self.fighters.len() {
-            let Some(n) = self.fighters[i].brain.as_ref().and_then(|b| b.navigator()) else {
+            let Some(n) = self.fighters[i]
+                .ai
+                .brain
+                .as_ref()
+                .and_then(|b| b.navigator())
+            else {
                 continue;
             };
             if n.retarget && !self.keep_path(&nav, i) {
@@ -316,7 +321,12 @@ impl World {
                     n.state = navigate::State::Planning;
                 }
             }
-            let Some(n) = self.fighters[i].brain.as_ref().and_then(|b| b.navigator()) else {
+            let Some(n) = self.fighters[i]
+                .ai
+                .brain
+                .as_ref()
+                .and_then(|b| b.navigator())
+            else {
                 continue;
             };
             if n.wants_plan(now) {
@@ -329,6 +339,7 @@ impl World {
 
     fn navigator_of(&mut self, i: usize) -> Option<&mut Navigator> {
         self.fighters[i]
+            .ai
             .brain
             .as_mut()
             .and_then(|b| b.navigator_mut())
@@ -355,7 +366,12 @@ impl World {
     fn plan_whole(&mut self, nav: &nav::Navigation, i: usize) {
         let now = self.now as u64;
         let from = self.fighters[i].feet();
-        let Some(n) = self.fighters[i].brain.as_ref().and_then(|b| b.navigator()) else {
+        let Some(n) = self.fighters[i]
+            .ai
+            .brain
+            .as_ref()
+            .and_then(|b| b.navigator())
+        else {
             return;
         };
         let (careful, follow, mut goal) = (n.careful, n.follow, n.goal);
@@ -390,7 +406,12 @@ impl World {
     fn plan_leg(&mut self, nav: &nav::Navigation, i: usize) {
         let now = self.now as u64;
         let from = self.fighters[i].feet();
-        let Some(n) = self.fighters[i].brain.as_ref().and_then(|b| b.navigator()) else {
+        let Some(n) = self.fighters[i]
+            .ai
+            .brain
+            .as_ref()
+            .and_then(|b| b.navigator())
+        else {
             return;
         };
         let (Some(g), k, careful) = (n.global.clone(), n.leg, n.careful) else {
@@ -423,7 +444,12 @@ impl World {
         const MAX_REUSE_DIST: f32 = 20.0; // AI2cNewPath_MaxReuseDist
         let now = self.now as u64;
         let feet = self.fighters[i].feet();
-        let Some(n) = self.fighters[i].brain.as_ref().and_then(|b| b.navigator()) else {
+        let Some(n) = self.fighters[i]
+            .ai
+            .brain
+            .as_ref()
+            .and_then(|b| b.navigator())
+        else {
             return false;
         };
         let Some(mut g) = n.global.clone() else {

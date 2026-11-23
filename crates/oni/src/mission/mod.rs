@@ -327,14 +327,14 @@ impl Mission {
         }
         // Patrol scripts (`patrolscriptNNNN`, with the character's name).
         for id in 0..host.world().fighters.len() {
-            let Some(Brain::Agent(a)) = host.world().fighters[id].brain.as_mut() else {
+            let Some(Brain::Agent(a)) = host.world().fighters[id].ai.brain.as_mut() else {
                 continue;
             };
             let (asked, who) = (std::mem::take(&mut a.scripts), a.name.clone());
             for name in asked {
                 if !self.start_for(&name, &[&who], Some(id)) {
                     eprintln!("script: no patrol script {name}");
-                    if let Some(Brain::Agent(a)) = host.world().fighters[id].brain.as_mut() {
+                    if let Some(Brain::Agent(a)) = host.world().fighters[id].ai.brain.as_mut() {
                         a.script_done();
                     }
                 }
@@ -419,7 +419,7 @@ impl Mission {
                 .world()
                 .fighters
                 .get_mut(id)
-                .and_then(|f| f.brain.as_mut())
+                .and_then(|f| f.ai.brain.as_mut())
             {
                 a.script_done();
             }
