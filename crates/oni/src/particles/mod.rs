@@ -205,22 +205,25 @@ pub enum SoundEvent {
     },
     /// … or stops it (it plays out).
     AmbientStop { particle: Handle },
-    /// An impact effect: by name and
-    /// weight, where, how fast, what it hit, whose.
-    /// (With the particle's orientation and flags, for the effect's
-    /// particles.)
-    Impact {
-        impact: Rc<str>,
-        modifier: u32,
-        at: Vec3,
-        velocity: Option<Vec3>,
-        orientation: Option<Mat3>,
-        hit: Option<Collision>,
-        owner: u32,
-        flags: u32,
-    },
+    /// An impact effect.
+    Impact(ImpactSound),
     /// A projectile with a flyby sound is out.
     Flyby { particle: Handle },
+}
+
+/// A particle's impact effect: by name and weight, where, how fast, what
+/// it hit, whose — with the particle's orientation and flags, for the
+/// effect's particles.
+#[derive(Clone, Debug)]
+pub struct ImpactSound {
+    pub impact: Rc<str>,
+    pub modifier: u32,
+    pub at: Vec3,
+    pub velocity: Option<Vec3>,
+    pub orientation: Option<Mat3>,
+    pub hit: Option<Collision>,
+    pub owner: u32,
+    pub flags: u32,
 }
 
 /// A character hit along a ray.

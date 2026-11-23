@@ -4,13 +4,15 @@
 
 use std::collections::HashMap;
 
-use crate::particles::effect::{Cause, Data};
 use glam::Vec3;
 
-use super::World;
 use crate::particles;
-use crate::particles::{Handle, SoundEvent};
+use crate::particles::effect::{Cause, Data};
+use crate::particles::{Collision, Handle, ImpactSound, SoundEvent};
 use crate::world::quads::{flag, Quads};
+
+use super::impacts::Impacts;
+use super::World;
 
 /// The particles' own sounds: each ambient one (its audio handle), and the
 /// projectiles followed for flybys.
@@ -64,68 +66,7 @@ impl World {
                         self.audio.ambient_stop(a);
                     }
                 }
-                SoundEvent::Impact {
-                    impact,
-                    modifier,
-                    at,
-                    velocity,
-                    orientation,
-                    hit,
-                    owner,
-                    flags,
-                } => {
-                    let Some(impacts) = self.assets.impacts.clone() else {
-                        continue;
-                    };
-                    let Some(impact) = impacts.impact(&impact) else {
-                        continue;
-                    };
-                    let material = match hit {
-                        Some(k) if k.env && k.id > 0 => impacts.material("Glass"),
-                        Some(k) if k.env => k.quad.and_then(|q| self.quad_material(q)),
-                        // (A placed object: its texture's material.)
-                        Some(k) if k.id & particles::OBJECT_HIT != 0 => {
-                            let k = (k.id & !particles::OBJECT_HIT) as usize;
-                            self.object_spheres_index(k)
-                                .and_then(|s| self.placed.setups[s].texture.as_deref())
-                                .and_then(|t| impacts.texture_material(t))
-                        }
-                        Some(k) => self.struck_material(k.id as usize, k.point),
-                        None => None,
-                    }
-                    .or_else(|| impacts.material("Default"));
-                    if let Some(material) = material {
-                        let who = particles::owner::character(owner);
-                        let mut data = Data::new(self.armory.particles.tick, at);
-                        data.owner = owner;
-                        data.parent_velocity = velocity;
-                        data.parent_orientation = orientation;
-                        data.parent_flags = flags;
-                        // (A particle's impact lays decals at their class's
-                        // size.)
-                        data.decal_scale = [1.0, 1.0];
-                        data.cause = match hit {
-                            Some(k) if k.env => Cause::HitWall(self.struck_quad(k.point, k.normal)),
-                            Some(_) => Cause::HitPhysics,
-                            None if flags & particles::pflag::CUTSCENE_KILLED != 0 => {
-                                Cause::CutsceneKilled
-                            }
-                            None => Cause::None,
-                        };
-                        if let Some(k) = hit {
-                            data.normal = k.normal;
-                            // (What it struck, for effects that ride it.)
-                            if !k.env {
-                                data.struck = k.part.and_then(|p| {
-                                    self.fighters
-                                        .get_mut(k.id as usize)?
-                                        .part_matrix(p as usize)
-                                });
-                            }
-                        }
-                        self.impact_effect(impact, material, modifier as u8, data, 1.0, who, None);
-                    }
-                }
+                SoundEvent::Impact(s) => self.play_impact(s),
                 SoundEvent::Flyby { particle } => {
                     if self.particle_audio.flybys.len() < FLYBYS {
                         if let Some(p) = self.armory.particles.get(particle) {
@@ -136,7 +77,70 @@ impl World {
                 }
             }
         }
-        // Ambient sounds follow their particles (stopped if one went).
+        self.follow_ambients();
+        self.whiz_flybys();
+    }
+
+    /// A particle's impact effect, on the material of what it struck.
+    fn play_impact(&mut self, s: ImpactSound) {
+        let Some(impacts) = self.assets.impacts.clone() else {
+            return;
+        };
+        let Some(impact) = impacts.impact(&s.impact) else {
+            return;
+        };
+        let Some(material) = self.impact_material(&impacts, s.hit.as_ref()) else {
+            return;
+        };
+        let who = particles::owner::character(s.owner);
+        let mut data = Data::new(self.armory.particles.tick, s.at);
+        data.owner = s.owner;
+        data.parent_velocity = s.velocity;
+        data.parent_orientation = s.orientation;
+        data.parent_flags = s.flags;
+        // (A particle's impact lays decals at their class's size.)
+        data.decal_scale = [1.0, 1.0];
+        data.cause = match s.hit {
+            Some(k) if k.env => Cause::HitWall(self.struck_quad(k.point, k.normal)),
+            Some(_) => Cause::HitPhysics,
+            None if s.flags & particles::pflag::CUTSCENE_KILLED != 0 => Cause::CutsceneKilled,
+            None => Cause::None,
+        };
+        if let Some(k) = s.hit {
+            data.normal = k.normal;
+            // (What it struck, for effects that ride it.)
+            if !k.env {
+                data.struck = k.part.and_then(|p| {
+                    self.fighters
+                        .get_mut(k.id as usize)?
+                        .part_matrix(p as usize)
+                });
+            }
+        }
+        self.impact_effect(impact, material, s.modifier as u8, data, 1.0, who, None);
+    }
+
+    /// The material a particle struck: glass, a level quad's, a placed
+    /// object's texture's, a character's — else the default.
+    fn impact_material(&self, impacts: &Impacts, hit: Option<&Collision>) -> Option<u16> {
+        match hit {
+            Some(k) if k.env && k.id > 0 => impacts.material("Glass"),
+            Some(k) if k.env => k.quad.and_then(|q| self.quad_material(q)),
+            // (A placed object: its texture's material.)
+            Some(k) if k.id & particles::OBJECT_HIT != 0 => {
+                let k = (k.id & !particles::OBJECT_HIT) as usize;
+                self.object_spheres_index(k)
+                    .and_then(|s| self.placed.setups[s].texture.as_deref())
+                    .and_then(|t| impacts.texture_material(t))
+            }
+            Some(k) => self.struck_material(k.id as usize, k.point),
+            None => None,
+        }
+        .or_else(|| impacts.material("Default"))
+    }
+
+    /// Ambient sounds follow their particles (stopped if one went).
+    fn follow_ambients(&mut self) {
         let follow: Vec<(particles::Handle, usize)> = self
             .particle_audio
             .ambients
@@ -157,8 +161,11 @@ impl World {
                 }
             }
         }
-        // A projectile crossing its closest approach to the listener this
-        // tick whizzes there.
+    }
+
+    /// A projectile crossing its closest approach to the listener this
+    /// tick whizzes there.
+    fn whiz_flybys(&mut self) {
         let ear = self.audio.ear();
         let mut k = 0;
         while k < self.particle_audio.flybys.len() {

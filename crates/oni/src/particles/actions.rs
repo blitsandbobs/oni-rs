@@ -947,16 +947,17 @@ impl System {
                 let orientation = has_o.then(|| self.world_orientation(p));
                 let owner = p.owner;
                 let flags = p.flags;
-                self.sounds.push(super::SoundEvent::Impact {
-                    impact: impact.clone(),
-                    modifier,
-                    at,
-                    velocity,
-                    orientation,
-                    hit,
-                    owner,
-                    flags,
-                });
+                self.sounds
+                    .push(super::SoundEvent::Impact(super::ImpactSound {
+                        impact: impact.clone(),
+                        modifier,
+                        at,
+                        velocity,
+                        orientation,
+                        hit,
+                        owner,
+                        flags,
+                    }));
             }
             // A colour between two by a blend (`P3iAction_ColorInterpolate`,
             // `IMrShade_Interpolate`): the lock lights' red and green.
