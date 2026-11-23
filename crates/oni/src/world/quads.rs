@@ -125,6 +125,32 @@ thread_local! {
 }
 
 impl Grid {
+    /// The cell (x or z, by `axis`) holding coordinate `v`, kept on the grid.
+    fn cell_of(&self, v: f32, axis: usize) -> usize {
+        (((v - self.origin[axis]) / CELL).floor().max(0.0) as usize).min(self.size[axis] - 1)
+    }
+
+    /// The cells (by index) within half a unit of `p` — and, across a
+    /// corner since the last sample (`prev`, updated), the two beside it.
+    fn cells_near(&self, p: Vec3, prev: &mut Option<(usize, usize)>) -> Vec<usize> {
+        let (cx, cz) = (self.cell_of(p.x, 0), self.cell_of(p.z, 1));
+        let mut cells: Vec<(usize, usize)> = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)]
+            .iter()
+            .map(|(dx, dz)| (self.cell_of(p.x + dx, 0), self.cell_of(p.z + dz, 1)))
+            .collect();
+        if let Some((px, pz)) = *prev {
+            if px != cx && pz != cz {
+                cells.push((cx, pz));
+                cells.push((px, cz));
+            }
+        }
+        *prev = Some((cx, cz));
+        cells
+            .into_iter()
+            .map(|(x, z)| z * self.size[0] + x)
+            .collect()
+    }
+
     fn build(quads: &[Quad]) -> Grid {
         if quads.is_empty() {
             return Grid::default();
@@ -267,14 +293,7 @@ impl Quads {
         // A quad spans every cell it overlaps: a stamp per quad keeps the
         // first sighting (sorting the repeats away was most of a tick).
         SEEN.with_borrow_mut(|(stamps, now)| {
-            if stamps.len() < self.quads.len() {
-                stamps.resize(self.quads.len(), 0);
-            }
-            *now = now.wrapping_add(1);
-            if *now == 0 {
-                stamps.fill(0);
-                *now = 1;
-            }
+            fresh_stamps(stamps, now, self.quads.len());
             for z in z0..=z1 {
                 for x in x0..=x1 {
                     for &k in &self.grid.cells[z * self.grid.size[0] + x] {
@@ -348,41 +367,27 @@ impl Quads {
     /// cell under its box, which for a long slanting ray is most of the
     /// level — and the walk stops once no cell left can hold a nearer hit.
     fn ray_walk(&self, start: Vec3, vector: Vec3, skip: u32, any: bool) -> Option<Hit> {
-        let end = start + vector;
-        // (A quick reject on the boxes, wide enough never to change the
-        // answer.)
-        let (lo, hi) = (
-            start.min(end) - Vec3::splat(0.25),
-            start.max(end) + Vec3::splat(0.25),
-        );
-        let test = |k: u32| -> Option<Hit> {
-            let q = &self.quads[k as usize];
-            if q.flags & skip != 0 || !(q.min.cmple(hi).all() && q.max.cmpge(lo).all()) {
-                return None;
-            }
-            let point = self.quad_line(q, start, end)?;
-            let d = point - start;
-            Some(Hit {
-                quad: k,
-                point,
-                distance: d.x.abs() + d.y.abs() + d.z.abs(),
-            })
-        };
-        let key = |h: &Hit| (round_256(h.distance), h.quad);
+        let ray = Ray::new(start, vector, skip, any);
         if self.grid.cells.is_empty() {
-            let mut hits = self.candidates(lo, hi, false).into_iter().filter_map(test);
+            let mut hits = self
+                .candidates(ray.lo, ray.hi, false)
+                .into_iter()
+                .filter_map(|k| ray.test(self, k));
             return if any {
                 hits.next()
             } else {
-                hits.min_by_key(key)
+                hits.min_by_key(hit_key)
             };
         }
-        // Sampled every half cell, a step crosses at most one cell edge each
-        // way; each sample takes the cells within half a unit of it, so a hit
-        // on an edge or a corner crossed is never missed.
-        let g = &self.grid;
-        let cell_of =
-            |v: f32, o: f32, n: usize| (((v - o) / CELL).floor().max(0.0) as usize).min(n - 1);
+        self.grid_walk(&ray)
+    }
+
+    /// [`ray_walk`](Self::ray_walk) on the grid. Sampled every half cell, a
+    /// step crosses at most one cell edge each way; each sample takes the
+    /// cells within half a unit of it, so a hit on an edge or a corner
+    /// crossed is never missed.
+    fn grid_walk(&self, ray: &Ray) -> Option<Hit> {
+        let vector = ray.vector;
         let flat = Vec3::new(vector.x, 0.0, vector.z).length();
         let steps = (flat / (CELL * 0.5)).ceil().max(1.0) as usize;
         let manhattan = vector.x.abs() + vector.y.abs() + vector.z.abs();
@@ -390,47 +395,17 @@ impl Quads {
         let mut prev: Option<(usize, usize)> = None;
         let mut best: Option<Hit> = None;
         SEEN.with_borrow_mut(|(stamps, now)| {
-            if stamps.len() < self.quads.len() {
-                stamps.resize(self.quads.len(), 0);
-            }
-            *now = now.wrapping_add(1);
-            if *now == 0 {
-                stamps.fill(0);
-                *now = 1;
-            }
+            fresh_stamps(stamps, now, self.quads.len());
             for i in 0..=steps {
                 // Whatever is still to come lies at least this far along.
                 let t_before = i.saturating_sub(1) as f32 / steps as f32;
                 if let Some(b) = &best {
-                    if round_256(t_before * manhattan) > key(b).0 {
+                    if round_256(t_before * manhattan) > hit_key(b).0 {
                         break;
                     }
                 }
-                let p = start + vector * (i as f32 / steps as f32);
-                let (cx, cz) = (
-                    cell_of(p.x, g.origin[0], g.size[0]),
-                    cell_of(p.z, g.origin[1], g.size[1]),
-                );
-                let mut cells: Vec<(usize, usize)> =
-                    [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)]
-                        .iter()
-                        .map(|(dx, dz)| {
-                            (
-                                cell_of(p.x + dx, g.origin[0], g.size[0]),
-                                cell_of(p.z + dz, g.origin[1], g.size[1]),
-                            )
-                        })
-                        .collect();
-                // (Across a corner since the last sample: the two cells beside it.)
-                if let Some((px, pz)) = prev {
-                    if px != cx && pz != cz {
-                        cells.push((cx, pz));
-                        cells.push((px, cz));
-                    }
-                }
-                prev = Some((cx, cz));
-                for (x, z) in cells {
-                    let c = z * g.size[0] + x;
+                let p = ray.start + vector * (i as f32 / steps as f32);
+                for c in self.grid.cells_near(p, &mut prev) {
                     // (A straight line never comes back to a cell it has
                     // left: only the last few can be met again.)
                     let recent = seen_cells.len().saturating_sub(12);
@@ -438,18 +413,18 @@ impl Quads {
                         continue;
                     }
                     seen_cells.push(c);
-                    for &k in &g.cells[c] {
+                    for &k in &self.grid.cells[c] {
                         let s = &mut stamps[k as usize];
                         if *s == *now {
                             continue;
                         }
                         *s = *now;
-                        if let Some(h) = test(k) {
-                            if any {
+                        if let Some(h) = ray.test(self, k) {
+                            if ray.any {
                                 best = Some(h);
                                 return;
                             }
-                            if best.as_ref().is_none_or(|b| key(&h) < key(b)) {
+                            if best.as_ref().is_none_or(|b| hit_key(&h) < hit_key(b)) {
                                 best = Some(h);
                             }
                         }
@@ -716,6 +691,67 @@ fn axes(projection: u32) -> (usize, usize) {
 }
 
 /// `MUrUnsignedSmallFloat_ShiftLeft_To_Uns_Round(d, 8)`.
+/// A ray walked through the quads: from `start` along `vector`, skipping
+/// quads with any of `skip`; `any`: the first hit found will do. `lo`–`hi`
+/// is its box, a quick reject wide enough never to change the answer.
+struct Ray {
+    start: Vec3,
+    vector: Vec3,
+    end: Vec3,
+    lo: Vec3,
+    hi: Vec3,
+    skip: u32,
+    any: bool,
+}
+
+impl Ray {
+    fn new(start: Vec3, vector: Vec3, skip: u32, any: bool) -> Ray {
+        let end = start + vector;
+        Ray {
+            start,
+            vector,
+            end,
+            lo: start.min(end) - Vec3::splat(0.25),
+            hi: start.max(end) + Vec3::splat(0.25),
+            skip,
+            any,
+        }
+    }
+
+    /// Where it hits quad `k`, if it does.
+    fn test(&self, quads: &Quads, k: u32) -> Option<Hit> {
+        let q = &quads.quads[k as usize];
+        if q.flags & self.skip != 0 || !(q.min.cmple(self.hi).all() && q.max.cmpge(self.lo).all()) {
+            return None;
+        }
+        let point = quads.quad_line(q, self.start, self.end)?;
+        let d = point - self.start;
+        Some(Hit {
+            quad: k,
+            point,
+            distance: d.x.abs() + d.y.abs() + d.z.abs(),
+        })
+    }
+}
+
+/// How hits are ranked: nearest (in 1/256ths), then by quad.
+fn hit_key(h: &Hit) -> (u32, u32) {
+    (round_256(h.distance), h.quad)
+}
+
+/// A new query's stamp in the per-quad stamps (for `n` quads): every quad
+/// unseen by it.
+fn fresh_stamps(stamps: &mut Vec<u32>, now: &mut u32, n: usize) {
+    if stamps.len() < n {
+        stamps.resize(n, 0);
+    }
+    *now = now.wrapping_add(1);
+    if *now == 0 {
+        stamps.fill(0);
+        *now = 1;
+    }
+}
+
 fn round_256(d: f32) -> u32 {
     (d * 256.0).round_ties_even() as u32
 }
