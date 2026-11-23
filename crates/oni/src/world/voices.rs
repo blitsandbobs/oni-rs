@@ -356,12 +356,12 @@ impl World {
     /// hurts and deaths, the AI's lines, pain and speech.
     pub(super) fn voices_tick(&mut self) {
         for who in 0..self.fighters.len() {
-            if let Some(clip) = self.fighters[who].started.take() {
+            if let Some(clip) = self.fighters[who].events.started.take() {
                 if let Some(kind) = self.fighters[who].motion.clip_of(clip).vocalization {
                     self.vocalize(who, kind, false);
                 }
             }
-            for (damage, least, killed) in std::mem::take(&mut self.fighters[who].hurts) {
+            for (damage, least, killed) in std::mem::take(&mut self.fighters[who].events.hurts) {
                 if killed {
                     self.death_cry(who);
                 } else {

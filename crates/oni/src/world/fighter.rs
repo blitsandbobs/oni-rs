@@ -337,20 +337,10 @@ pub struct Fighter {
     /// The environment animation leaves out its clip's turn (`norotation`):
     /// the body is drawn unturned (facing 0) where the clip puts it.
     pub env_anim_no_rotation: bool,
-    /// A noise it made this tick (kind, volume), for the world to spread.
-    pub noise: Option<(Stimulus, f32)>,
-    /// A footstep (or landing, or fall) this tick: its impact kind and
-    /// where — the world plays its impact effect.
-    pub step: Option<(usize, Vec3)>,
+    /// What happened to it this tick, for the world to play out.
+    pub events: TickEvents,
     /// The level quad it last stood on (the floor's material).
     pub last_floor: Option<u32>,
-    /// The clip and frame it played this tick (its animation sounds).
-    pub played: Option<(usize, u16)>,
-    /// A clip it started this tick (its vocalization).
-    pub started: Option<usize>,
-    /// Hurts this tick: damage, the least pain it calls for (0 light, 1
-    /// medium, 2 heavy), and whether it killed.
-    pub hurts: Vec<(u32, u32, bool)>,
     /// What it is saying, and how it cries out.
     pub speech: Speech,
     pub pain: PainState,
@@ -391,6 +381,24 @@ pub struct Fighter {
     /// An item it is bending to pick up, and whether the pickup clip has
     /// started.
     pub pickup: Option<(world::Item, bool, u16)>,
+}
+
+/// What happened to a fighter this tick: it sets them as it moves and is
+/// hit, the world takes them to make the sounds, effects and noises.
+#[derive(Default)]
+pub struct TickEvents {
+    /// A noise it made (kind, volume), for the world to spread.
+    pub noise: Option<(Stimulus, f32)>,
+    /// A footstep (or landing, or fall): its impact kind and where — the
+    /// world plays its impact effect.
+    pub step: Option<(usize, Vec3)>,
+    /// The clip and frame it played (its animation sounds).
+    pub played: Option<(usize, u16)>,
+    /// A clip it started (its vocalization).
+    pub started: Option<usize>,
+    /// Hurts: damage, the least pain it calls for (0 light, 1 medium, 2
+    /// heavy), and whether it killed.
+    pub hurts: Vec<(u32, u32, bool)>,
 }
 
 /// A fighter's AI. The player has none — except a brain while the AI
@@ -566,12 +574,8 @@ impl Fighter {
             no_collision: false,
             env_anim: None,
             env_anim_no_rotation: false,
-            noise: None,
-            step: None,
             last_floor: None,
-            played: None,
-            started: None,
-            hurts: Vec::new(),
+            events: TickEvents::default(),
             speech: Default::default(),
             pain: Default::default(),
             hand: None,
@@ -751,7 +755,7 @@ impl Fighter {
         // Noises: rolling or sliding (faint) and taunting (interesting), at
         // the clip's half-way point. (Crouched walking is silent.)
         if self.motion.frame == self.motion.length() / 2 {
-            self.noise = match self.motion.kind {
+            self.events.noise = match self.motion.kind {
                 ty::CROUCH_FORWARD
                 | ty::CROUCH_BACK
                 | ty::CROUCH_LEFT
@@ -762,7 +766,7 @@ impl Fighter {
             };
         }
 
-        self.played = Some(played);
+        self.events.played = Some(played);
 
         // Footfalls (on the ground): an impact effect of the kind its clip
         // makes — the sound, and the noise the AI hears (// *Impact effects*) — at the foot that came down.
@@ -788,7 +792,7 @@ impl Fighter {
                     Some(p) => Vec3::new(p.x, feet.y + 0.5, p.z),
                     None => feet,
                 };
-                self.step = Some((kind, at));
+                self.events.step = Some((kind, at));
             }
         }
 
@@ -985,7 +989,7 @@ impl Fighter {
         self.replace();
         if std::mem::take(&mut self.motion.new_clip) {
             self.hit_set.clear();
-            self.started = Some(self.motion.clip);
+            self.events.started = Some(self.motion.clip);
         }
         contacts
     }
@@ -1411,7 +1415,9 @@ impl Fighter {
                 | ty::KNOCKDOWN_FOOT_BEHIND => 1,
                 _ => 0,
             };
-            self.hurts.push((damage as u32, least, self.hp <= damage));
+            self.events
+                .hurts
+                .push((damage as u32, least, self.hp <= damage));
         }
         self.hp = (self.hp - damage).max(0);
         // A hurt eats into the hypo still to come, two and a half times over

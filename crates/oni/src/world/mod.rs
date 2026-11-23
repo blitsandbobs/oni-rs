@@ -2526,13 +2526,13 @@ impl World {
     fn fighter_sounds(&mut self) {
         // The sounds of the moves played this tick.
         for i in 0..self.fighters.len() {
-            if let Some((clip, frame)) = self.fighters[i].played.take() {
+            if let Some((clip, frame)) = self.fighters[i].events.played.take() {
                 self.anim_sound(i, clip, frame, true);
             }
         }
         // Footsteps, landings, falls this tick: their impact effects.
         for i in 0..self.fighters.len() {
-            if let Some((kind, at)) = self.fighters[i].step.take() {
+            if let Some((kind, at)) = self.fighters[i].events.step.take() {
                 let f = &self.fighters[i];
                 let impact = f
                     .class
@@ -2550,7 +2550,7 @@ impl World {
         }
         // Noises made this tick.
         for i in 0..self.fighters.len() {
-            if let Some((stimulus, volume)) = self.fighters[i].noise.take() {
+            if let Some((stimulus, volume)) = self.fighters[i].events.noise.take() {
                 let at = self.fighters[i].feet();
                 self.sound(stimulus, at, volume, Some(i), None);
             }
