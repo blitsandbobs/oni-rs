@@ -108,7 +108,6 @@ pub struct Attachment {
 
 // (The model, and the recoil / reload clips, are for drawing the gun and
 // the overlay animations, still to come.)
-#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct WeaponClass {
     pub name: String,

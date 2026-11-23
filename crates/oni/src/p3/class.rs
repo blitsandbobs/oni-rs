@@ -526,7 +526,6 @@ impl SpriteType {
     }
 }
 
-#[allow(dead_code)]
 pub struct Class {
     pub name: String,
     pub flags: u32,
@@ -535,6 +534,7 @@ pub struct Class {
     /// A sphere radius against characters (0 = a point).
     pub collision_radius: f32,
     pub dodge_radius: f32,
+    #[allow(dead_code)] // the AI's projectile alerts are not ported yet (#107)
     pub alert_radius: f32,
     /// The impulse a projectile makes passing the listener.
     pub flyby: Option<Rc<str>>,

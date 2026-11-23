@@ -41,7 +41,6 @@ pub enum Priority {
 
 /// What was perceived. (Weapon hits come with weapons, #10; alarms with
 /// alarm consoles, #18.)
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stimulus {
     SoundIgnore,

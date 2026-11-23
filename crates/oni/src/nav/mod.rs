@@ -81,9 +81,6 @@ pub struct Portal {
     /// Ends a body can't pass close to (no neighbouring opening there).
     /// (Stair portals are obstructed at both ends.)
     pub obstructed: [bool; 2],
-    /// A door stands in it (doors themselves come with #17).
-    #[allow(dead_code)]
-    pub door: bool,
     /// Stretches along the edge (from `a`) blocked by the grids.
     pub blocked: Vec<(f32, f32)>,
     /// Blocked all the way across.
@@ -227,7 +224,6 @@ impl Navigation {
                     mid: (a + b) * 0.5,
                     width,
                     obstructed,
-                    door: is("door"),
                     blocked: Vec::new(),
                     impassable: false,
                 });

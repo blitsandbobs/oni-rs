@@ -61,7 +61,6 @@ pub const MAX_COLLISIONS: usize = 255;
 
 #[derive(Clone, Debug)]
 // (Texture and object: for materials and moving objects, still to use.)
-#[allow(dead_code)]
 pub struct Quad {
     pub points: [u32; 4],
     pub flags: u32,
@@ -97,7 +96,6 @@ pub struct Hit {
 }
 
 #[derive(Clone, Debug, Default)]
-#[allow(dead_code)]
 pub struct Quads {
     pub points: Vec<Vec3>,
     pub planes: Vec<[f32; 4]>,
