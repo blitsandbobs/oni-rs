@@ -667,10 +667,9 @@ impl Perception {
         }
     }
 
-    /// The casual alert handler (`Oni_AI2_Alert.c`;,
-    /// *Alert*): new information about `c` may glance at a non-threat, raise
-    /// the alert (startling, or starting combat at combat level) and ask to
-    /// pursue a threat.
+    /// The casual alert handler (`Oni_AI2_Alert.c`): new information about `c`
+    /// may glance at a non-threat, raise the alert (startling, or starting
+    /// combat at combat level) and ask to pursue a threat.
     fn notify(&mut self, c: &Contact, upgraded: bool, first_sighting: bool, now: u64) {
         if self.locked {
             return;

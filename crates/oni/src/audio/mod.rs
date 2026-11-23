@@ -1,4 +1,4 @@
-//! Sound (the design:).
+//! Sound.
 //!
 //! Layers, as in the original: the game's (`game`: placed ambients' earshot
 //! and muffling, the impulse gate) over the sound system's (`system`: the 16

@@ -1,6 +1,6 @@
-//! The player's options (`Oni_Persistance.c`'s game options;,
-//! *Options*), kept apart from the saved games: `settings.json` in
-//! `$ONI_SAVE_DIR`, else the platform's config folder (`install.rs`). A missing or unreadable file gives the
+//! The player's options (`Oni_Persistance.c`'s game options), kept apart from
+//! the saved games: `settings.json` in `$ONI_SAVE_DIR`, else the platform's
+//! config folder (`install.rs`). A missing or unreadable file gives the
 //! original's defaults (`ONrPersistance_Initialize`).
 
 use std::path::PathBuf;

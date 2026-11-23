@@ -302,14 +302,13 @@ impl Navigation {
         }
     }
 
-    /// The local probe (`AI2rDoLocalMovement`;,
-    /// *Local probe*): along the floor from `from` in direction `dir` up to
-    /// `dist`, square by square across rooms, stopping at the first square
-    /// at or above `stop` once on good ground (it may leave a bad area for 3
-    /// squares at its start). How far it is free, the square it stopped at
-    /// (None: it got there), and the worst square crossed. Squares
-    /// `obstructed` says are held count as walls; leaving one straight into
-    /// a real wall stops it (`PHrLocalPathWeight`).
+    /// The local probe (`AI2rDoLocalMovement`): along the floor from `from` in
+    /// direction `dir` up to `dist`, square by square across rooms, stopping at
+    /// the first square at or above `stop` once on good ground (it may leave a
+    /// bad area for 3 squares at its start). How far it is free, the square it
+    /// stopped at (None: it got there), and the worst square crossed. Squares
+    /// `obstructed` says are held count as walls; leaving one straight into a
+    /// real wall stops it (`PHrLocalPathWeight`).
     pub fn probe(
         &self,
         from: Vec3,

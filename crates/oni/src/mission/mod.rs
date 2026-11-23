@@ -1,9 +1,9 @@
-//! The **mission**: a level's own scripts, running (`docs/lua.md`,
-//! `docs/lua.md`). The converter translated the level's BSL to Lua
-//! (`levels/NN/scripts.lua`); here a Lua state runs it — `main` at the
-//! start, event functions as the level calls for them — on a cooperative
-//! scheduler (`sleep` suspends a task for N ticks, `fork` starts another),
-//! with each engine command carried out against the [`World`].
+//! The **mission**: a level's own scripts, running (`docs/lua.md`). The
+//! converter translated the level's BSL to Lua (`levels/NN/scripts.lua`); here
+//! a Lua state runs it — `main` at the start, event functions as the level
+//! calls for them — on a cooperative scheduler (`sleep` suspends a task for N
+//! ticks, `fork` starts another), with each engine command carried out against
+//! the [`World`].
 
 mod commands;
 pub use commands::spawn_placed;

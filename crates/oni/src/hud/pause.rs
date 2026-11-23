@@ -1,10 +1,10 @@
-//! The pause screen (F1; `ONrPauseScreen_Display`,, *Pause
-//! screen*): a modal page viewer with five sections — the level's
-//! objectives (the current one green, earlier ones red), the items and the
-//! weapons the player has met (unlocked for good), the diary (earlier
-//! levels' pages and this level's) and the help — each paged with Previous
-//! and Next, a section with something new flashing yellow. The game stands
-//! still while it is up; F1 again (after a second) or Close shuts it.
+//! The pause screen (F1; `ONrPauseScreen_Display`): a modal page viewer with
+//! five sections — the level's objectives (the current one green, earlier ones
+//! red), the items and the weapons the player has met (unlocked for good), the
+//! diary (earlier levels' pages and this level's) and the help — each paged
+//! with Previous and Next, a section with something new flashing yellow. The
+//! game stands still while it is up; F1 again (after a second) or Close shuts
+//! it.
 
 use std::path::Path;
 use std::time::Instant;

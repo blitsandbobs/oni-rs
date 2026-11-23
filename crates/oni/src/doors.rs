@@ -917,15 +917,14 @@ impl Doors {
     }
 
     /// Each door's portals, linked as the original links them as it builds
-    /// the graph (`OBJrDoor_MakeConnectionLink`;,
-    /// *Doors*): each connection (room by room, portal by portal) takes the
-    /// first door whose base is within half the connection's width of the
-    /// connection's base midpoint (in 3D) and that will have it. A door keeps
-    /// two slots — not two connections the same way; a nearer one (by 10 %)
-    /// or a narrower one about as near replaces a slot's; the dual of the
-    /// other slot about as near and wide too. One replaced keeps its link to
-    /// the door (the original never clears it): so a door can gate more than
-    /// two connections, and some only one way.
+    /// the graph (`OBJrDoor_MakeConnectionLink`): each connection (room by
+    /// room, portal by portal) takes the first door whose base is within half
+    /// the connection's width of the connection's base midpoint (in 3D) and
+    /// that will have it. A door keeps two slots — not two connections the same
+    /// way; a nearer one (by 10 %) or a narrower one about as near replaces a
+    /// slot's; the dual of the other slot about as near and wide too. One
+    /// replaced keeps its link to the door (the original never clears it): so a
+    /// door can gate more than two connections, and some only one way.
     pub fn portals(&mut self, nav: &crate::nav::Navigation) -> &Vec<Vec<(usize, usize)>> {
         if self.links.len() != self.list.len() {
             type Slot = Option<((usize, usize), f32, f32)>; // (connection, dist², width)

@@ -1,4 +1,4 @@
-//! Impact effects (//!): what a footstep, landing or blow
+//! Impact effects: what a footstep, landing or blow
 //! sounds like, the noise the AI hears from it, by impact type × material ×
 //! weight (`common/impacts.json`), and each character class's say in it.
 
