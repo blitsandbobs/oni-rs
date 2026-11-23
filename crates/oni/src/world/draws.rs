@@ -660,7 +660,9 @@ impl World {
         let time = self.now as u32;
         let mut out = Vec::new();
         for (f, b) in self.fighters.iter().zip(bones) {
-            let Some(model) = f.magic_model else { continue };
+            let Some(model) = f.class.magic_model else {
+                continue;
+            };
             if f.gone || (!f.effects.shield_active && !f.effects.invis_active) {
                 continue;
             }

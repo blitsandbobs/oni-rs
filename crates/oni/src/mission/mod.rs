@@ -21,7 +21,7 @@ use crate::anim::collection::AnimCollection;
 use crate::app::game;
 use crate::hud::Subtitles;
 use crate::world::classes::Classes;
-use crate::world::{CharKind, World};
+use crate::world::{CharClass, World};
 use crate::{hud, json};
 
 pub use commands::spawn_placed;
@@ -42,8 +42,8 @@ pub fn game_tick(host: &mut dyn Host, mission: Option<&mut Mission>, controls: u
 /// What the mission needs from whoever runs it.
 pub trait Host {
     fn world(&mut self) -> &mut World;
-    /// The spawnable kind for a character class (loading it if need be).
-    fn kind(&mut self, class: &str) -> Result<CharKind, String>;
+    /// Character class `class`, loading it if need be.
+    fn char_class(&mut self, class: &str) -> Result<Rc<CharClass>, String>;
     /// A melee profile by id.
     fn melee(&mut self, id: u16) -> Option<Rc<Profile>>;
     /// A clip by name from any character's animations (as a one-clip
@@ -478,8 +478,8 @@ mod tests {
         fn world(&mut self) -> &mut World {
             &mut self.world
         }
-        fn kind(&mut self, class: &str) -> Result<CharKind, String> {
-            self.classes.kind(class, |_| 0)
+        fn char_class(&mut self, class: &str) -> Result<Rc<CharClass>, String> {
+            self.classes.char_class(class, |_| 0)
         }
         fn melee(&mut self, id: u16) -> Option<std::rc::Rc<crate::ai::melee::profile::Profile>> {
             self.classes.melee_by_id(id)
@@ -550,7 +550,7 @@ mod tests {
                 classes,
             };
             host.world.load_level(dir);
-            let Ok(player) = host.kind("konoko_generic") else {
+            let Ok(player) = host.char_class("konoko_generic") else {
                 return Vec::new();
             };
             host.world.spawn(&player, glam::Vec3::ZERO, 0.0, false);
@@ -592,7 +592,7 @@ mod tests {
                 classes,
             };
             host.world.load_level(dir);
-            let Ok(player) = host.kind("konoko_generic") else {
+            let Ok(player) = host.char_class("konoko_generic") else {
                 return Vec::new();
             };
             host.world.spawn(&player, glam::Vec3::ZERO, 0.0, false);

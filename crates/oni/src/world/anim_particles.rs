@@ -104,7 +104,7 @@ impl World {
             // A hit flash starting on a thrown character who is dead: its
             // "killed" flash instead, once for that character.
             if starting
-                && self.fighters[who].class_particles[def].part == ClassPart::HitFlash
+                && self.fighters[who].class.class_particles[def].part == ClassPart::HitFlash
                 && self.killed_flash(who, k, p)
             {
                 continue;
@@ -141,7 +141,11 @@ impl World {
         let mut list = Vec::new();
         for ap in wanted.iter().take(16) {
             let f = &self.fighters[who];
-            let def = f.class_particles.iter().position(|c| c.name == ap.name);
+            let def = f
+                .class
+                .class_particles
+                .iter()
+                .position(|c| c.name == ap.name);
             let part = usize::from(ap.part);
             let mut handle = None;
             match def {
@@ -151,8 +155,9 @@ impl World {
                     f.motion.name()
                 ),
                 Some(d) => {
-                    let class_name = f.class_particles[d].class.clone();
+                    let class_name = f.class.class_particles[d].class.clone();
                     let centre = f
+                        .class
                         .character
                         .parts
                         .iter()
@@ -227,6 +232,7 @@ impl World {
         };
         let f = &self.fighters[who];
         let material = f
+            .class
             .sounds
             .part_materials
             .get(p.part)

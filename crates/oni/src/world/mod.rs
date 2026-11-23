@@ -3,10 +3,10 @@
 //! Lua harness) build a `World` and advance it a tick at a time
 //! ([`World::step`]: input, AI, moves, blows, weapons, effects).
 //!
-//! A spawnable character is a [`CharKind`]: an uploaded render model plus the
-//! shared skeleton/mesh and animation set. Spawning clones the two `Rc`s and
-//! builds a fresh physics capsule + state machine — cheap, so Lua can spawn a
-//! training dummy (or several) at runtime.
+//! A spawnable character is a [`CharClass`]: loaded once, shared by every
+//! character of that class through an `Rc`. Spawning builds a fresh physics
+//! capsule + state machine — cheap, so Lua can spawn a training dummy (or
+//! several) at runtime.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -154,12 +154,12 @@ fn route_length(nav: &Navigation, from: Vec3, to: Vec3) -> Option<f32> {
     Some(len + at.distance(to))
 }
 
-/// A spawnable character: its uploaded render model and the shared data a new
-/// instance needs. Clone-cheap (two `Rc`s + an index).
-#[derive(Clone)]
-pub struct CharKind {
-    /// The character class's name (`ONCC`).
-    pub class: Rc<str>,
+/// A character class (`ONtCharacterClass`): what every character of the
+/// class shares — its body, animations, tuning, AI settings, sounds. Loaded
+/// once ([`Classes::char_class`]); each [`Fighter`] holds it in an `Rc`.
+pub struct CharClass {
+    /// The class's name (`ONCC`).
+    pub name: Rc<str>,
     pub model: usize,
     /// Its super particles: class and body part (`ONtCharacterParticle`).
     pub super_particles: Rc<Vec<(String, usize)>>,
@@ -189,6 +189,34 @@ pub struct CharKind {
     pub sounds: Rc<ClassSounds>,
     /// The class's shadow.
     pub shadow: Option<Rc<Shadow>>,
+}
+
+#[cfg(test)]
+impl CharClass {
+    /// A class with only a body and animations (default tuning, no AI
+    /// settings, no sounds), for tests.
+    pub fn bare(character: Rc<Character>, anims: Rc<AnimCollection>) -> Rc<CharClass> {
+        Rc::new(CharClass {
+            name: Rc::from(""),
+            model: 0,
+            super_particles: Default::default(),
+            class_particles: Default::default(),
+            magic_model: None,
+            character,
+            anims,
+            tuning: ClassTuning::default(),
+            melee: None,
+            daze: (60, 100),
+            perception: Default::default(),
+            class_combat: Default::default(),
+            death_delete: 0,
+            aiming: Default::default(),
+            shooting: Default::default(),
+            targeting: Default::default(),
+            sounds: Default::default(),
+            shadow: None,
+        })
+    }
 }
 
 /// What agents see of the fighters and the guns' danger (`Ctx::others`,
@@ -452,48 +480,33 @@ impl World {
     /// Spawns a fighter of `kind` with its pelvis origin at `pos`, facing
     /// `facing_yaw` (radians). `passive`: it starts passive (a training
     /// dummy). The first fighter spawned is the player ([`PLAYER`]). Returns the new fighter's index.
-    pub fn spawn(&mut self, kind: &CharKind, pos: Vec3, facing_yaw: f32, passive: bool) -> usize {
+    pub fn spawn(
+        &mut self,
+        class: &Rc<CharClass>,
+        pos: Vec3,
+        facing_yaw: f32,
+        passive: bool,
+    ) -> usize {
         let player = self.fighters.is_empty();
-        let mut f = Fighter::new(
-            kind.model,
-            kind.character.clone(),
-            kind.anims.clone(),
-            kind.tuning,
-            pos,
-            facing_yaw,
-            passive,
-            player,
-            self.quirks,
-        );
+        let mut f = Fighter::new(class.clone(), pos, facing_yaw, passive, player, self.quirks);
         // Placed on the floor under it.
         if !self.quads.quads.is_empty() {
             f.snap_to_floor(&self.quads);
         }
-        f.class = kind.class.clone();
         // Its size, drawn from its class's range (`ONrGameState_NewCharacter`;
         // a port choice: a class of one size draws no roll, where the
         // original's `UUmRandomRangeFloat` always takes one).
-        let (lo, hi) = kind.tuning.scale;
+        let (lo, hi) = class.tuning.scale;
         if lo != hi {
             let r = self.roll();
             f.set_scale(lo + (hi - lo) * r);
         } else {
             f.set_scale(lo);
         }
-        f.magic_model = kind.magic_model;
-        f.super_particles = kind.super_particles.clone();
-        f.class_particles = kind.class_particles.clone();
-        f.melee_profile = kind.melee.clone();
-        f.daze = kind.daze;
-        f.class_combat = kind.class_combat;
-        f.death.delete = kind.death_delete;
-        f.aiming = kind.aiming.clone();
-        f.shooting = kind.shooting.clone();
-        f.targeting = kind.targeting;
-        f.sounds = kind.sounds.clone();
-        f.shadow = kind.shadow.clone();
+        f.melee_profile = class.melee.clone();
+        f.death.delete = class.death_delete;
         if !player {
-            f.perception = Some(Perception::new(kind.perception, Team::Syndicate));
+            f.perception = Some(Perception::new(class.perception, Team::Syndicate));
         }
         self.fighters.push(f);
         let id = self.fighters.len() - 1;
@@ -523,7 +536,7 @@ impl World {
         let Some(profile) = f.melee_profile.clone() else {
             return false;
         };
-        let m = Melee::new(profile, target, f.daze, id as u32 * 7919 + 1);
+        let m = Melee::new(profile, target, f.class.daze, id as u32 * 7919 + 1);
         f.brain = Some(Brain::Melee(Box::new(m)));
         // It knows exactly where its target is (the original's "magic
         // awareness" of an ordered attack).
@@ -1040,7 +1053,7 @@ impl World {
                 })
             })
         };
-        let (melee_profile, daze) = (f.melee_profile.clone(), f.daze);
+        let (melee_profile, daze) = (f.melee_profile.clone(), f.class.daze);
         if let Some(perception) = f.perception.as_mut() {
             let mut cx = Ctx {
                 me: i,
@@ -1173,7 +1186,7 @@ impl World {
                 // Straight into the teleport-out, seen.
                 f.teleport_dest = Some(t);
                 f.inventory.invisibility = 0;
-                let ch = f.character.clone();
+                let ch = f.class.character.clone();
                 f.motion.force_stand(&ch);
                 f.motion.request(&ch, Urge::Force, false, ty::TELEPORT_OUT);
             }
@@ -1185,7 +1198,7 @@ impl World {
                 f.motion.fight_mode();
             }
             if let Some((kind, force)) = anim {
-                let ch = f.character.clone();
+                let ch = f.class.character.clone();
                 let urge = if force {
                     Urge::Force
                 } else {
@@ -1248,7 +1261,7 @@ impl World {
         let Some(f) = self.fighters.get_mut(id) else {
             return;
         };
-        let class = f.class_combat;
+        let class = f.class.class_combat;
         let profile_of = |cid: u16| level.combat.get(&cid).cloned().unwrap_or_default();
         let mut agent = match placed {
             Some(p) => {
@@ -1799,7 +1812,7 @@ impl World {
             return;
         };
         let f = &mut self.fighters[i];
-        let ch = f.character.clone();
+        let ch = f.class.character.clone();
         let kind = f.motion.kind;
         if reaction::is_victim(kind) || kind == ty::BLOCK {
             f.console = None; // knocked out of it
@@ -2510,13 +2523,14 @@ impl World {
             if let Some((kind, at)) = self.fighters[i].step.take() {
                 let f = &self.fighters[i];
                 let impact = f
+                    .class
                     .sounds
                     .anim
                     .get(kind)
                     .and_then(|n| self.impacts.as_ref()?.impact(n));
                 let material = f.last_floor.and_then(|q| self.quad_material(q));
                 if let (Some(impact), Some(material)) = (impact, material) {
-                    let modifier = f.sounds.modifier;
+                    let modifier = f.class.sounds.modifier;
                     let data = effect::Data::new(self.armory.particles.tick, at);
                     self.impact_effect(impact, material, modifier, data, 1.0, Some(i), None);
                 }
@@ -2568,7 +2582,7 @@ impl World {
             .as_ref()
             .and_then(|s| {
                 s.sound(
-                    f.sounds.variant.as_deref(),
+                    f.class.sounds.variant.as_deref(),
                     f.motion
                         .coll
                         .entries
@@ -2718,6 +2732,7 @@ impl World {
         let (fa, fb) = (&self.fighters[a], &self.fighters[b]);
         let struck = impacts::primary_part(struck_parts);
         let material = fb
+            .class
             .sounds
             .part_materials
             .get(struck)
@@ -2727,7 +2742,12 @@ impl World {
             .or_else(|| impacts.material("Character"));
         let mut modifier = impacts::ANY;
         let special = (result != 1)
-            .then(|| fa.sounds.attacks.get(&fa.motion.current().attack_name))
+            .then(|| {
+                fa.class
+                    .sounds
+                    .attacks
+                    .get(&fa.motion.current().attack_name)
+            })
             .flatten()
             .and_then(|(name, m)| Some((impacts.impact(name)?, *m)));
         let impact = match special {
@@ -2737,7 +2757,7 @@ impl World {
             }
             None => (attack_parts != 0)
                 .then(|| {
-                    fa.sounds.part_impacts[result]
+                    fa.class.sounds.part_impacts[result]
                         .get(impacts::primary_part(attack_parts))
                         .cloned()
                         .flatten()

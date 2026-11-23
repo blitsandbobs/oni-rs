@@ -6,7 +6,7 @@
 //! A class names a body model, its own skin (one texture per body part —
 //! several classes share a body with differently coloured skins), an
 //! animation collection, and its tuning. Collections are shared between the
-//! classes that use them; each loaded class becomes a [`CharKind`] once, with
+//! classes that use them; each loaded class becomes a [`CharClass`] once, with
 //! its model uploaded for rendering.
 
 use std::collections::HashMap;
@@ -30,7 +30,7 @@ use crate::json;
 use crate::world::anim_particles::ClassPart;
 use crate::world::decal::Shadow;
 use crate::world::impacts::ClassSounds;
-use crate::world::{anim_particles, CharKind};
+use crate::world::{anim_particles, CharClass};
 
 /// The classes of one converted game, loaded on demand.
 pub struct Classes {
@@ -41,7 +41,7 @@ pub struct Classes {
     level: u16,
     entries: Vec<CharacterClass>,
     collections: HashMap<String, Rc<AnimCollection>>,
-    kinds: HashMap<String, CharKind>,
+    kinds: HashMap<String, Rc<CharClass>>,
     /// Clips loaded on their own (`clip`).
     singles: HashMap<String, Rc<AnimCollection>>,
     /// AI melee profiles by name.
@@ -71,14 +71,14 @@ impl Classes {
         })
     }
 
-    /// The spawnable kind for class `name`, loading it on first use;
+    /// Character class `name`, loading it on first use;
     /// `upload` registers its model with the renderer and returns the model
     /// index.
-    pub fn kind(
+    pub fn char_class(
         &mut self,
         name: &str,
         mut upload: impl FnMut(&Character) -> usize,
-    ) -> Result<CharKind, String> {
+    ) -> Result<Rc<CharClass>, String> {
         if let Some(k) = self.kinds.get(name) {
             return Ok(k.clone());
         }
@@ -115,8 +115,8 @@ impl Classes {
         // Its low body, which magic effects are drawn over.
         let low = self.dir.join(model).with_file_name("low.glb");
         let magic_model = skel::load_character(&low).ok().map(|c| upload(&c));
-        let kind = CharKind {
-            class: name.into(),
+        let kind = CharClass {
+            name: name.into(),
             model: upload(&character),
             magic_model,
             character: Rc::new(character),
@@ -165,6 +165,7 @@ impl Classes {
         if let Some(p) = &kind.melee {
             self.plan(p);
         }
+        let kind = Rc::new(kind);
         self.kinds.insert(name.to_string(), kind.clone());
         Ok(kind)
     }

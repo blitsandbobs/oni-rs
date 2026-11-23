@@ -189,7 +189,8 @@ impl World {
                     .total_cmp(&b.1.w_axis.truncate().distance_squared(point))
             })
             .map_or(0, |(k, _)| k);
-        f.sounds
+        f.class
+            .sounds
             .part_materials
             .get(part)
             .cloned()

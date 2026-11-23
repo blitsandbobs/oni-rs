@@ -32,7 +32,7 @@ use crate::render::{frame, gltf};
 use crate::render::{CharDraw, Gpu, OverlayDraw, Renderer};
 use crate::world::classes::Classes;
 use crate::world::doors;
-use crate::world::{CharKind, World};
+use crate::world::{CharClass, World};
 use crate::{mission, Cast, CharView};
 use display::{Display, Overrides};
 use game::{next_level, splash_texture, After, Continue, Splash};
@@ -126,7 +126,7 @@ fn mission_level(
     let mut renderer = Renderer::new(gpu, &scene, &[], format);
     progress(28);
     let mut classes = Classes::open(oni_root, level).map_err(|e| format!("classes: {e}"))?;
-    let kind = classes.kind(&set.player, |ch| renderer.add_character(gpu, ch))?;
+    let kind = classes.char_class(&set.player, |ch| renderer.add_character(gpu, ch))?;
     // (A level begun: the place last played, the level unlocked.)
     game::level_begun(level);
     let mut world = opening::open_world(
@@ -216,10 +216,10 @@ impl Host for PlayHost<'_> {
     fn world(&mut self) -> &mut World {
         self.world
     }
-    fn kind(&mut self, class: &str) -> Result<CharKind, String> {
+    fn char_class(&mut self, class: &str) -> Result<Rc<CharClass>, String> {
         let (renderer, gpu) = (&mut *self.renderer, self.gpu);
         self.classes
-            .kind(class, |ch| renderer.add_character(gpu, ch))
+            .char_class(class, |ch| renderer.add_character(gpu, ch))
     }
     fn melee(&mut self, id: u16) -> Option<Rc<Profile>> {
         self.classes.melee_by_id(id)
@@ -535,7 +535,7 @@ impl ApplicationHandler for App {
         } else if self.play {
             let kinds = self.classes.as_mut().map(|classes| {
                 let mut kind =
-                    |name: &str| classes.kind(name, |ch| renderer.add_character(&gpu, ch));
+                    |name: &str| classes.char_class(name, |ch| renderer.add_character(&gpu, ch));
                 let player = kind(&self.cast.player);
                 let opponent = match &self.cast.opponent {
                     Some(o) => kind(o),

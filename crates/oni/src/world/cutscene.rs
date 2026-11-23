@@ -88,7 +88,7 @@ impl World {
         if let Some(f) = self.player_mut() {
             f.motion.exit_fight_mode();
             if !keep.animation {
-                let ch = f.character.clone();
+                let ch = f.class.character.clone();
                 f.motion.force_stand(&ch);
             }
             if !keep.invis {

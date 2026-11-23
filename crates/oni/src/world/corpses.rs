@@ -151,7 +151,7 @@ impl World {
                 }
                 // (Its model is known: no class to look up.)
                 let class = String::new();
-                let model = Some(f.model);
+                let model = Some(f.class.model);
                 self.corpses.add(Corpse {
                     class,
                     bones,

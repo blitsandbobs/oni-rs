@@ -134,7 +134,7 @@ pub(super) fn dispatch(
             }
             let frames = int(a(2)).unwrap_or(0);
             let interp = int(a(3)).filter(|&n| n >= 0).map(|n| n as u16);
-            let ch = f.character.clone();
+            let ch = f.class.character.clone();
             let own = f
                 .motion
                 .coll

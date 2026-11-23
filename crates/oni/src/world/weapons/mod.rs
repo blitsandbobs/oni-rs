@@ -268,7 +268,7 @@ impl<'a> ShotHost<'a> {
                     && (f.inventory.shield > 0 || f.boss_shield || f.has_super_shield()) =>
             {
                 let mut spheres = [None; magic::PARTS];
-                for p in &f.character.parts {
+                for p in &f.class.character.parts {
                     if let (Some(s), Some(slot)) = (p.bound_sphere, spheres.get_mut(p.bone)) {
                         *slot = Some(s);
                     }
@@ -572,7 +572,7 @@ impl Host for ShotHost<'_> {
             if ray_sphere(from, ray, centre, pelvis * 1.8 + radius).is_none() {
                 continue;
             }
-            let character = f.character.clone();
+            let character = f.class.character.clone();
             let (scale, quirks) = (f.scale, f.quirks);
             let bones = self.bones_of(i).to_vec();
             for part in &character.parts {
@@ -829,7 +829,7 @@ impl RayBody {
     pub(super) fn new(f: &Fighter, bones: &[Mat4]) -> RayBody {
         let mut parts = Vec::new();
         let mut corners = Vec::new();
-        for part in &f.character.parts {
+        for part in &f.class.character.parts {
             let Some(m) = bones.get(part.bone) else {
                 continue;
             };
@@ -902,7 +902,8 @@ fn shot_box_sized(scale: f32, quirks: Quirks, (lo, hi): (Vec3, Vec3)) -> (Vec3, 
 }
 
 pub(super) fn ray_body(f: &Fighter, bones: &[Mat4], from: Vec3, ray: Vec3) -> Option<f32> {
-    f.character
+    f.class
+        .character
         .parts
         .iter()
         .filter_map(|part| {
@@ -958,6 +959,7 @@ impl World {
         let m = gun.matrix.get();
         let bones = f.bones();
         let pelvis = f
+            .class
             .character
             .parts
             .iter()
@@ -1596,14 +1598,23 @@ impl World {
         Some(GunView {
             matrix: gun.matrix.get(),
             ai,
-            skill: f.shooting.get(ai.skill_index).copied().unwrap_or_default(),
+            skill: f
+                .class
+                .shooting
+                .get(ai.skill_index)
+                .copied()
+                .unwrap_or_default(),
             alternate: gun.class.ai_alternate.map(|a| {
                 (
                     a,
-                    f.shooting.get(a.skill_index).copied().unwrap_or_default(),
+                    f.class
+                        .shooting
+                        .get(a.skill_index)
+                        .copied()
+                        .unwrap_or_default(),
                 )
             }),
-            params: f.targeting,
+            params: f.class.targeting,
             usable: gun.ammo > 0 || self.has_reload(who, w) || f.reloading(),
             firing: gun.firing,
             must_wait: gun.class.has(flag::AI_SINGLE_SHOT)
@@ -1786,6 +1797,7 @@ impl World {
                     _ => 0.0,
                 };
                 let skill = f
+                    .class
                     .shooting
                     .get(self.armory.weapons[w].class.ai.skill_index)
                     .map_or(0.0, |s| s.gun_inaccuracy)
@@ -1810,7 +1822,7 @@ impl World {
     /// Fighter `k`'s shadow this frame: its decal, opacity and texture.
     pub fn shadow(&self, k: usize) -> Option<(Mesh, u16, String)> {
         let f = self.fighters.get(k)?;
-        let s = f.shadow.as_ref()?;
+        let s = f.class.shadow.as_ref()?;
         if f.gone || f.no_shadow || f.death.settled {
             return None;
         }
@@ -2355,7 +2367,7 @@ impl World {
                 (Some(true), true) => ty::PICKUP_RIFLE_MID,
             };
             let f = &mut self.fighters[who];
-            let ch = f.character.clone();
+            let ch = f.class.character.clone();
             if f.motion
                 .request(&ch, Urge::Appropriate, false, kind)
                 .is_some()
@@ -2638,6 +2650,7 @@ impl World {
                     Report::Shot { recoil, volume } => {
                         let f = &mut self.fighters[who];
                         let compensation = f
+                            .class
                             .shooting
                             .get(self.armory.weapons[w].class.ai.skill_index)
                             .filter(|_| !f.player)

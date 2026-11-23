@@ -448,7 +448,7 @@ pub fn create(state: &mut State, host: &mut dyn Host, sid: i64) -> Option<(Strin
         .class
         .clone()
         .unwrap_or_else(|| "konoko_generic".into());
-    let kind = match host.kind(&class) {
+    let kind = match host.char_class(&class) {
         Ok(k) => k,
         Err(e) => {
             state.warn(format!("chr_create {sid}: {e}"));
@@ -546,7 +546,7 @@ pub fn spawn_placed(host: &mut dyn Host, placed: &level::Placed) -> Result<usize
             placed.name, placed.class
         );
     }
-    let kind = host.kind(&class)?;
+    let kind = host.char_class(&class)?;
     let melee = if default_melee {
         kind.melee.clone()
     } else {

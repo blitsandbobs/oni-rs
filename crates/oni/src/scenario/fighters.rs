@@ -152,7 +152,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         "spawn",
         |_, host, (x, y, z, facing_deg, class): (f32, f32, f32, Option<f32>, Option<String>)| {
             let class = class.unwrap_or_else(|| host.opponent.clone());
-            let kind = host.kind(&class).map_err(mlua::Error::runtime)?;
+            let kind = host.char_class(&class).map_err(mlua::Error::runtime)?;
             let yaw = facing_deg.unwrap_or(180.0).to_radians();
             let id = host.world.spawn(&kind, Vec3::new(x, y, z), yaw, true);
             Ok(id as u32)
@@ -350,7 +350,11 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
 
     // Fighter `id`'s character class name, or nil.
     r.def("class_of", |_, host, id: usize| {
-        Ok(host.world.fighters.get(id).map(|f| f.class.to_string()))
+        Ok(host
+            .world
+            .fighters
+            .get(id)
+            .map(|f| f.class.name.to_string()))
     })?;
 
     // How many fighters there are (the player included, removed ones too).

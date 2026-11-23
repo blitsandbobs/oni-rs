@@ -17,17 +17,16 @@ use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 use oni_geom::objanim::ObjectAnimation;
 
 use crate::ai::avoid::Avoid;
-use crate::ai::goals::ClassCombat;
 use crate::ai::level::Film;
 use crate::ai::melee::brain;
 use crate::ai::melee::profile::Profile;
 use crate::ai::perception::{Perception, Stimulus, Team};
-use crate::ai::{ranged, Brain, Pace, Senses, Turning};
+use crate::ai::{Brain, Pace, Senses, Turning};
 use crate::anim::collection::AnimCollection;
 use crate::anim::decide::{self, Controls};
 use crate::anim::facing::{Facing, MED_TURN, SLOW_TURN};
 use crate::anim::input::{key, Buttons};
-use crate::anim::motion::{ClassTuning, Motion, Urge};
+use crate::anim::motion::{Motion, Urge};
 use crate::anim::skel;
 use crate::anim::skel::Character;
 use crate::anim::types::{flag, st, ty, var};
@@ -35,13 +34,11 @@ use crate::anim::{aim, input, reaction, types};
 use crate::particles::Handle;
 use crate::quirks::Quirks;
 use crate::render::draw::CharDraw;
-use crate::world::anim_particles::{AnimParticles, ClassParticle};
-use crate::world::decal::Shadow;
-use crate::world::impacts::ClassSounds;
+use crate::world::anim_particles::AnimParticles;
 use crate::world::magic::Magic;
 use crate::world::quads::Quads;
 use crate::world::{chrphys, consoles, impacts};
-use crate::world::{neutral, PainState, Speech};
+use crate::world::{neutral, CharClass, PainState, Speech};
 use crate::{angle, geom, world};
 
 /// The body parts, by index (`ONcPelvis_Index` …): the bones a
@@ -204,12 +201,9 @@ pub struct Aim {
 
 /// One character instance in the world.
 pub struct Fighter {
-    /// Uploaded render-model index (see [`crate::render::Renderer::add_character`]).
-    pub model: usize,
-    /// Its low body's model (magic effects are drawn over it).
-    pub magic_model: Option<usize>,
-    /// Shared skeleton/mesh for posing, bounds, and blend capture.
-    pub character: Rc<Character>,
+    /// Its character class: body, animations, tuning, AI settings, sounds —
+    /// shared by every character of the class.
+    pub class: Rc<CharClass>,
     pub physics: chrphys::Body,
     pub motion: Motion,
     /// Body yaw slew (`facing` / `desired_facing` / modifier).
@@ -245,18 +239,14 @@ pub struct Fighter {
     /// (`super_amount`).
     pub external_super: f32,
     pub super_amount: f32,
-    /// Its class's particles (`ONCP`), the current clip's made from them,
-    /// and whether its death's "killed" flash has played (`FinalFlash`).
-    pub class_particles: Rc<Vec<ClassParticle>>,
-    /// Its character class's name (empty for a test fighter).
-    pub class: Rc<str>,
+    /// The current clip's particles (made from its class's), and whether
+    /// its death's "killed" flash has played (`FinalFlash`).
     pub anim_particles: AnimParticles,
     pub final_flash: bool,
     /// Where its teleport-out puts it, facing which way
     /// (`teleportDestination`, `teleportDestFacing`).
     pub teleport_dest: Option<(Vec3, f32)>,
-    /// Its super particles (class, body part) and those made, running.
-    pub super_particles: Rc<Vec<(String, usize)>>,
+    /// Its super particles made, and whether they are running.
     pub super_handles: Option<Vec<Handle>>,
     pub super_running: bool,
     /// Can't be killed but by an act of god (placed `unkillable`): a blow
@@ -288,8 +278,7 @@ pub struct Fighter {
     pub cheat_knockdown_resistant: bool,
     /// Posed with a big head (`ONgBigHead`: the `bighead` cheat).
     pub big_head: bool,
-    /// Its class's shadow, and whether a script took it away (`chr_shadow`).
-    pub shadow: Option<Rc<Shadow>>,
+    /// A script took its class's shadow away (`chr_shadow`).
     pub no_shadow: bool,
     /// Its body parts' matrices, shared with what rides them (effects
     /// attached where a shot struck), kept up to date while any is ridden.
@@ -340,11 +329,8 @@ pub struct Fighter {
     /// How hard its thrower hits (`ONiCharacter_GetAttackPotency`): the
     /// throw's own wound is scaled by it.
     pub thrown_potency: f32,
-    /// Its class's melee AI profile and daze range (ticks).
+    /// Its melee AI profile: its class's, or its placement's own.
     pub melee_profile: Option<Rc<Profile>>,
-    pub daze: (u32, u32),
-    /// Its class's combat timings (for goals).
-    pub class_combat: ClassCombat,
     /// Its movement last tick (world).
     pub velocity: Vec3,
     /// What its movement met last tick: walls, objects, characters
@@ -382,8 +368,6 @@ pub struct Fighter {
     /// What it is saying, and how it cries out.
     pub speech: Speech,
     pub pain: PainState,
-    /// Its class's say in its impacts.
-    pub sounds: Rc<ClassSounds>,
     /// What it sees, hears and remembers (AI characters).
     pub perception: Option<Perception>,
     /// Glancing toward a point until a tick (no brain to steer it).
@@ -418,12 +402,7 @@ pub struct Fighter {
     pub weapon_immune: bool,
     /// Its gun is empty and it has nothing to reload with (fire = punch).
     pub weapon_empty: bool,
-    /// Its class's aiming screens.
-    pub aiming: Rc<Vec<aim::Screen>>,
     ticks: u64,
-    /// Its AI's shooting skills and targeting settings.
-    pub shooting: Rc<Vec<ranged::Skill>>,
-    pub targeting: ranged::Params,
     /// Its gun's poses off (`ONcCharacterFlag_DontUseGunVarient`): an AI
     /// in a no-aim movement mode holds its gun but moves as if unarmed.
     pub no_gun_varient: bool,
@@ -489,37 +468,31 @@ pub struct Inventory {
 }
 
 impl Fighter {
-    /// Builds a fighter from a shared character + animation set, placed with its
-    /// pelvis origin at `spawn_pos` facing `facing_yaw` (radians). `level_*` is
-    /// the static collision mesh the capsule resolves against.
-    #[allow(clippy::too_many_arguments)]
+    /// Builds a fighter of `class`, placed with its pelvis origin at
+    /// `spawn_pos` facing `facing_yaw` (radians).
     pub fn new(
-        model: usize,
-        character: Rc<Character>,
-        anims: Rc<AnimCollection>,
-        tuning: ClassTuning,
+        class: Rc<CharClass>,
         spawn_pos: Vec3,
         facing_yaw: f32,
         passive: bool,
         player: bool,
         quirks: Quirks,
     ) -> Fighter {
-        let foot_offset = capsule_dims(&character);
-        let part_spheres = part_spheres(&character);
+        let tuning = class.tuning;
+        let foot_offset = capsule_dims(&class.character);
+        let part_spheres = part_spheres(&class.character);
         let feet = Vec3::new(spawn_pos.x, spawn_pos.y + foot_offset, spawn_pos.z);
         let physics = chrphys::Body {
             feet,
             grounded: false,
         };
-        let mut motion = Motion::new(anims, tuning);
+        let mut motion = Motion::new(class.anims.clone(), tuning);
         motion.idle_enabled = !passive;
         motion.feet_y = feet.y;
         let facing = Facing::new(facing_yaw);
         let placement = placed(feet, facing_yaw, 1.0, motion.height());
         Fighter {
-            model,
-            magic_model: None,
-            character,
+            class,
             physics,
             motion,
             facing,
@@ -537,9 +510,6 @@ impl Fighter {
             scale: 1.0,
             external_super: 0.0,
             super_amount: 0.0,
-            super_particles: Default::default(),
-            class_particles: Default::default(),
-            class: Rc::from(""),
             anim_particles: Default::default(),
             final_flash: false,
             teleport_dest: None,
@@ -555,7 +525,6 @@ impl Fighter {
             alarmed: false,
             alarm_groups: 0,
             unstoppable: false,
-            shadow: None,
             no_shadow: false,
             part_cells: Vec::new(),
             pose_cache: RefCell::new(None),
@@ -579,8 +548,6 @@ impl Fighter {
             thrown_by: None,
             thrown_potency: 1.0,
             melee_profile: None,
-            daze: (60, 100),
-            class_combat: Default::default(),
             velocity: Vec3::ZERO,
             collisions: (0, 0, 0),
             lift: Lift::default(),
@@ -596,7 +563,6 @@ impl Fighter {
             hurts: Vec::new(),
             speech: Default::default(),
             pain: Default::default(),
-            sounds: Rc::default(),
             perception: None,
             glance: None,
             startling: None,
@@ -616,10 +582,7 @@ impl Fighter {
             weapon_empty: false,
             overlays: [None; 3],
             pickup: None,
-            aiming: Rc::new(Vec::new()),
             ticks: 0,
-            shooting: Rc::new(Vec::new()),
-            targeting: Default::default(),
             no_gun_varient: false,
         }
     }
@@ -688,7 +651,7 @@ impl Fighter {
     /// characters walking into each other first. Returns None for a corpse
     /// (which moves itself).
     pub fn plan(&mut self, held: u32, pressed: u32, opponents: &[Opponent]) -> Option<Vec3> {
-        let ch = self.character.clone();
+        let ch = self.class.character.clone();
         self.motion.now += 1;
         if self.motion.corpse {
             self.ground_pull = None;
@@ -875,7 +838,7 @@ impl Fighter {
         };
         // Into the fight stance (the startle clips are fight-stance ones).
         self.motion.fight_mode();
-        let ch = self.character.clone();
+        let ch = self.class.character.clone();
         if let Some(clip) = self.motion.request(&ch, Urge::Force, false, ty(kind)) {
             // Over the clip the body turns to face the contact.
             let rotation = self.motion.clip_of(clip).final_rotation;
@@ -928,7 +891,7 @@ impl Fighter {
     /// business).
     fn turning(&self, danger: bool) -> Turning {
         Turning {
-            nimbleness: self.class_combat.turning_nimbleness,
+            nimbleness: self.class.class_combat.turning_nimbleness,
             danger,
         }
     }
@@ -978,7 +941,7 @@ impl Fighter {
         facing: f32,
         env: &chrphys::Env,
     ) {
-        let ch = self.character.clone();
+        let ch = self.class.character.clone();
         self.motion.thrown(&ch, coll, clip, fight);
         self.knockback = Vec3::ZERO;
         let tree = self.tree();
@@ -1225,7 +1188,7 @@ impl Fighter {
     fn extent(&self) -> (f32, f32) {
         let bones = self.bones();
         let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
-        for p in self.character.parts.iter().filter(|p| p.bone <= 10) {
+        for p in self.class.character.parts.iter().filter(|p| p.bone <= 10) {
             let (Some((c, r)), Some(m)) = (p.bound_sphere, bones.get(p.bone)) else {
                 continue;
             };
@@ -1402,7 +1365,7 @@ impl Fighter {
             return damage;
         }
         self.defeated = true;
-        let ch = self.character.clone();
+        let ch = self.class.character.clone();
         // (A knockdown — unless already reeling to the floor, not yet on
         // it.)
         let c = self.motion.current();
@@ -1476,7 +1439,7 @@ impl Fighter {
                 ty::KNOCKDOWN_HEAD
             };
             self.pending_reaction = ty::NONE;
-            let ch = self.character.clone();
+            let ch = self.class.character.clone();
             // Force it past the "dead make no moves" rule.
             self.motion.dying = false;
             self.motion.knock(&ch, kind, self.quirks);
@@ -1487,7 +1450,7 @@ impl Fighter {
 
     /// Plays the reaction or block chosen for this tick's hits.
     pub fn apply_reaction(&mut self) {
-        let ch = self.character.clone();
+        let ch = self.class.character.clone();
         let pending = std::mem::replace(&mut self.pending_reaction, ty::NONE);
         if pending != ty::NONE {
             if !self.motion.dying {
@@ -1564,7 +1527,7 @@ impl Fighter {
             attacks_started: m.attacks_started,
             target,
             now: m.now,
-            nimbleness: self.class_combat.turning_nimbleness,
+            nimbleness: self.class.class_combat.turning_nimbleness,
             quirks: self.quirks,
         };
         // (The AI turns only a body whose clip lets it: not lying, blocking,
@@ -1660,7 +1623,8 @@ impl Fighter {
         ];
         let boxes: Vec<(Vec3, Vec3)> = (0..19)
             .map(|b| {
-                self.character
+                self.class
+                    .character
                     .parts
                     .iter()
                     .find(|p| p.bone == b)
@@ -1911,7 +1875,7 @@ impl Fighter {
         {
             return None;
         }
-        aim::find(&self.aiming, c.aiming_type, c.varient)
+        aim::find(&self.class.aiming, c.aiming_type, c.varient)
     }
 
     /// Whether an overlay playing now forbids aiming.
@@ -1977,7 +1941,7 @@ impl Fighter {
             let screen =
                 |s: Option<&aim::Screen>| s.map_or(0, |s| s as *const aim::Screen as usize as u64);
             let s = screen(self.screen(self.overlay_dont_aim()));
-            let old = screen(self.aim.screen_old.and_then(|i| self.aiming.get(i)));
+            let old = screen(self.aim.screen_old.and_then(|i| self.class.aiming.get(i)));
             let since = self
                 .ticks
                 .saturating_sub(self.aim.screen_since)
@@ -2020,6 +1984,7 @@ impl Fighter {
             dont_aim |= c.has_flag(flag::DONT_AIM);
             layers.push(skel::Layer {
                 rotations: self
+                    .class
                     .character
                     .local_rotations(Some(c), f32::from(o.frame) / skel::FPS),
                 used: c.used_parts,
@@ -2030,7 +1995,8 @@ impl Fighter {
         if let Some(l) = self.aim_layer(dont_aim) {
             layers.push(l);
         }
-        self.character
+        self.class
+            .character
             .pose_layered(
                 Some(self.motion.current()),
                 self.motion.frame_time(),
@@ -2071,9 +2037,9 @@ impl Fighter {
         }
         // Within 8 ticks of the screen changing: from the old screen's pose
         // to the new one's (`TRrAimingScreen_Apply_Lerp`).
-        let layer = |s: &aim::Screen| aim::layer(&self.character, s, yaw, pitch);
+        let layer = |s: &aim::Screen| aim::layer(&self.class.character, s, yaw, pitch);
         let since = self.ticks.saturating_sub(self.aim.screen_since);
-        let old = self.aim.screen_old.and_then(|i| self.aiming.get(i));
+        let old = self.aim.screen_old.and_then(|i| self.class.aiming.get(i));
         let blending = since <= AIM_SCREEN_BLEND
             && !std::ptr::eq(
                 old.map_or(std::ptr::null(), |o| o as *const _),
@@ -2094,7 +2060,7 @@ impl Fighter {
         self.ticks += 1;
         let now = self
             .screen(self.overlay_dont_aim())
-            .and_then(|s| self.aiming.iter().position(|x| std::ptr::eq(x, s)));
+            .and_then(|s| self.class.aiming.iter().position(|x| std::ptr::eq(x, s)));
         if now != self.aim.screen {
             self.aim.screen_old = self.aim.screen;
             self.aim.screen_since = self.ticks;
@@ -2127,7 +2093,7 @@ impl Fighter {
 
     pub fn draw<'a>(&self, bones: &'a [Mat4]) -> CharDraw<'a> {
         CharDraw {
-            model: self.model,
+            model: self.class.model,
             bones,
             see_through: false,
             alpha: self.effects.body_alpha(),
@@ -2333,10 +2299,7 @@ mod tests {
             .join("../../../generated/oni/common/characters/konoko_body_high/model.glb");
         let ch = Rc::new(crate::anim::skel::load_character(&model).ok()?);
         Some(Fighter::new(
-            0,
-            ch,
-            coll,
-            ClassTuning::default(),
+            CharClass::bare(ch, coll),
             Vec3::new(0.0, y, 0.0),
             0.0,
             false,

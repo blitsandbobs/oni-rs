@@ -538,7 +538,7 @@ impl World {
         started: &mut bool,
     ) -> bool {
         let f = &mut self.fighters[who];
-        let ch = f.character.clone();
+        let ch = f.class.character.clone();
         if !once {
             if f.motion.kind == kind {
                 f.motion.lock_frames = 2;
@@ -829,7 +829,7 @@ impl World {
                 let sound = r.behavior.trigger_sound.clone();
                 self.neutral_say(i, &sound, speech::CALL);
                 let f = &mut self.fighters[i];
-                let ch = f.character.clone();
+                let ch = f.class.character.clone();
                 f.motion.request(&ch, Urge::Appropriate, false, ty::HAIL);
             }
         } else if d2 > (1.5 * r.behavior.trigger_range).powi(2) {

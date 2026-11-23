@@ -15,7 +15,7 @@ use crate::quirks::Quirks;
 use crate::render::gltf::Scene;
 use crate::render::{Gpu, Renderer};
 use crate::world::classes::Classes;
-use crate::world::{CharKind, World};
+use crate::world::{CharClass, World};
 
 /// What to open a level with.
 pub struct Opening<'a> {
@@ -23,7 +23,7 @@ pub struct Opening<'a> {
     pub faithful: bool,
     pub difficulty: &'a str,
     /// The player's kind and where they start (facing +Z).
-    pub player: &'a CharKind,
+    pub player: &'a Rc<CharClass>,
     pub at: Vec3,
 }
 
@@ -54,7 +54,7 @@ pub fn open_world(
     world.load_level(o.level_dir);
     world.attach_corpse_models(|c| {
         classes
-            .kind(c, |ch| renderer.add_character(gpu, ch))
+            .char_class(c, |ch| renderer.add_character(gpu, ch))
             .ok()
             .map(|k| k.model)
     });

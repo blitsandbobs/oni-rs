@@ -205,7 +205,7 @@ impl World {
     /// for it (unless `force`) and has one.
     pub fn vocalize(&mut self, who: usize, kind: usize, force: bool) -> bool {
         let f = &self.fighters[who];
-        let Some((chance, sound)) = f.sounds.vocalizations.get(kind).cloned() else {
+        let Some((chance, sound)) = f.class.sounds.vocalizations.get(kind).cloned() else {
             return false;
         };
         // (Not its taunt line while it taunts over a body it checked.)
@@ -240,7 +240,7 @@ impl World {
     fn pain(&mut self, who: usize, damage: u32, least: u32) {
         let now = self.now as u64;
         let f = &self.fighters[who];
-        let p = f.sounds.pain.clone();
+        let p = f.class.sounds.pain.clone();
         if damage == 0 {
             return;
         }
@@ -294,7 +294,7 @@ impl World {
         let f = &self.fighters[who];
         if f.pain.num_medium > 0 {
             self.grunt(who, 2, None);
-        } else if self.audio.chance() * 100.0 < f.sounds.pain.death_chance as f32 {
+        } else if self.audio.chance() * 100.0 < f.class.sounds.pain.death_chance as f32 {
             self.grunt(who, 3, None);
         }
     }
@@ -302,7 +302,7 @@ impl World {
     /// Plays grunt `kind` (light, medium, heavy, death) from fighter `who`'s
     /// eye, cutting off what it was saying.
     fn grunt(&mut self, who: usize, kind: usize, volume: Option<f32>) {
-        let name = self.fighters[who].sounds.pain.sounds[kind].clone();
+        let name = self.fighters[who].class.sounds.pain.sounds[kind].clone();
         if name.is_empty() {
             return;
         }
@@ -320,7 +320,7 @@ impl World {
     /// is heard.
     fn pain_tick(&mut self, who: usize) {
         let now = self.now as u64;
-        let min_timer = u64::from(self.fighters[who].sounds.pain.min_timer);
+        let min_timer = u64::from(self.fighters[who].class.sounds.pain.min_timer);
         let s = &mut self.fighters[who].pain;
         if s.decay > 0 {
             s.decay -= 1;

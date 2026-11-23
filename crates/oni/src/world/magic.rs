@@ -278,11 +278,12 @@ impl World {
         }
         // (Made the first time it has any.)
         if on && f.super_handles.is_none() {
-            let wanted: Vec<(String, usize)> = f.super_particles.iter().cloned().collect();
+            let wanted: Vec<(String, usize)> = f.class.super_particles.iter().cloned().collect();
             let centres: Vec<Option<Vec3>> = wanted
                 .iter()
                 .map(|(_, part)| {
-                    f.character
+                    f.class
+                        .character
                         .parts
                         .iter()
                         .find(|p| p.bone == *part)

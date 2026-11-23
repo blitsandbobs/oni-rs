@@ -48,7 +48,7 @@ use crate::render::frame::WorldFrame;
 use crate::render::gltf::Scene;
 use crate::render::{Gpu, Renderer};
 use crate::world::classes::Classes;
-use crate::world::{CharKind, World, PLAYER};
+use crate::world::{CharClass, World, PLAYER};
 use crate::{Cast, CharView};
 
 /// Everything a script drives: one level, a world of fighters, a camera, and a
@@ -92,8 +92,8 @@ impl Host for ScriptHost {
     fn world(&mut self) -> &mut World {
         &mut self.world
     }
-    fn kind(&mut self, class: &str) -> Result<CharKind, String> {
-        ScriptHost::kind(self, class)
+    fn char_class(&mut self, class: &str) -> Result<Rc<CharClass>, String> {
+        ScriptHost::char_class(self, class)
     }
     fn melee(&mut self, id: u16) -> Option<Rc<Profile>> {
         self.classes.melee_by_id(id)
@@ -119,7 +119,7 @@ impl ScriptHost {
         eprintln!("  GPU: {}", gpu.adapter.get_info().name);
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let mut renderer = Renderer::new(&gpu, &scene, particles, format);
-        let kind = classes.kind(&cast.player, |ch| renderer.add_character(&gpu, ch))?;
+        let kind = classes.char_class(&cast.player, |ch| renderer.add_character(&gpu, ch))?;
         // Player = fighter 0, facing +Z.
         let world = opening::open_world(
             &gpu,
@@ -160,11 +160,11 @@ impl ScriptHost {
         })
     }
 
-    /// The spawnable kind for class `name` (loaded on first use).
-    fn kind(&mut self, name: &str) -> Result<CharKind, String> {
+    /// Character class `name`, loading it on first use.
+    fn char_class(&mut self, name: &str) -> Result<Rc<CharClass>, String> {
         let (renderer, gpu) = (&mut self.renderer, &self.gpu);
         self.classes
-            .kind(name, |ch| renderer.add_character(gpu, ch))
+            .char_class(name, |ch| renderer.add_character(gpu, ch))
     }
 
     /// Advances `n` ticks: drive the player from the held controls (plus any
