@@ -498,6 +498,250 @@ impl Edges {
     }
 }
 
+/// A quad the decal is laid on, and the decal's frame there.
+struct QuadFrame {
+    q: Quad,
+    /// Its corners, its edges (each corner to the next) and the first two
+    /// edges' cross product.
+    pts: Vec<Vec3>,
+    edges: Vec<Vec3>,
+    cross: Vec3,
+    /// Its plane (turned to face the decal if two-sided: `negate`).
+    normal: Vec3,
+    d: f32,
+    negate: bool,
+    /// The decal's centre and axes on it.
+    position: Vec3,
+    fwd: Vec3,
+    up: Vec3,
+    right: Vec3,
+}
+
+impl QuadFrame {
+    /// The edge over `join`, which the decal crosses from `entry_t` to
+    /// `exit_t` along it: the decal's frame kept relative to it, to unfold
+    /// on the far side. (Depth and quads left to fill.)
+    fn edge_over(&self, join: &Join, entry_t: f32, exit_t: f32) -> Edge {
+        let vec = join.pts[1] - join.pts[0];
+        let u = vec.normalize();
+        let r = u.cross(self.normal).normalize();
+        let rel = self.position - join.pts[0];
+        Edge {
+            from_clip: join.from_clip,
+            to_clip: join.to_clip,
+            pts: join.pts,
+            code: join.code,
+            child_code: join.child_code,
+            parent_normal: self.normal,
+            entry_t,
+            exit_t,
+            decal_mid: join.pts[0] + vec * ((entry_t + exit_t) / 2.0),
+            pos_u: rel.dot(u),
+            pos_r: rel.dot(r),
+            up_u: self.up.dot(u),
+            up_r: self.up.dot(r),
+            right_u: self.right.dot(u),
+            right_r: self.right.dot(r),
+            ..Edge::default()
+        }
+    }
+}
+
+/// Where a quad meets a neighbour: the two ends of the shared stretch,
+/// whether each side's polygon is cut there (`from_clip`, `to_clip`), and
+/// which edges of each it lies on (a bit each; 0 for a cut inside it).
+struct Join {
+    pts: [Vec3; 2],
+    from_clip: bool,
+    to_clip: bool,
+    code: u32,
+    child_code: u32,
+}
+
+/// How a neighbour in the same plane (corners `a_pts`) joins the quad of
+/// `f`: along edges of both that run together and overlap, or where their
+/// edges cross (the neighbour cut then).
+fn coplanar_join(f: &QuadFrame, a_pts: &[Vec3]) -> Option<Join> {
+    let (pts, n, na) = (&f.pts, f.pts.len(), a_pts.len());
+    let (mut code, mut child_code) = (0u32, 0u32);
+    let mut clip_child = false;
+    let mut found: Vec<Vec3> = Vec::new();
+    for j in 0..na {
+        let adj_edge = a_pts[(j + 1) % na] - a_pts[j];
+        for k in 0..n {
+            if adj_edge.cross(f.edges[k]).length_squared() < COPLANAR_EDGE {
+                // Parallel: collinear and overlapping?
+                let delta = pts[k] - a_pts[j];
+                if adj_edge.cross(delta).length_squared() > COPLANAR_EDGE {
+                    continue;
+                }
+                let t_length = adj_edge.length_squared();
+                let mut qp = [pts[k], pts[(k + 1) % n]];
+                let mut qt = [delta.dot(adj_edge), (qp[1] - a_pts[j]).dot(adj_edge)];
+                if qt[0] > qt[1] {
+                    qt.swap(0, 1);
+                    qp.swap(0, 1);
+                }
+                if qt[1] < COLLINEAR_EDGE_OVERLAP || qt[0] > t_length - COLLINEAR_EDGE_OVERLAP {
+                    continue;
+                }
+                code |= 1 << k;
+                child_code |= 1 << j;
+                if found.len() < 2 {
+                    found.push(if qt[0] < 0.0 { a_pts[j] } else { qp[0] });
+                }
+                if found.len() < 2 {
+                    found.push(if qt[1] < t_length {
+                        a_pts[(j + 1) % na]
+                    } else {
+                        qp[1]
+                    });
+                }
+            } else {
+                // Crossing?
+                let c1 = adj_edge.cross(pts[k] - a_pts[j]);
+                let c2 = adj_edge.cross(pts[(k + 1) % n] - a_pts[j]);
+                if c1.dot(c2) >= 0.0 {
+                    continue;
+                }
+                let (t0, t1) = (c1.dot(f.cross), c2.dot(f.cross));
+                let at = pts[k] * (t1 / (t1 - t0)) + pts[(k + 1) % n] * (-t0 / (t1 - t0));
+                let adj_t = (at - a_pts[j]).dot(adj_edge) / adj_edge.length_squared();
+                if !(COPLANAR_ADJ_EDGE_LINEAR..=1.0 - COPLANAR_ADJ_EDGE_LINEAR).contains(&adj_t) {
+                    continue;
+                }
+                code |= 1 << k;
+                child_code |= 1 << j;
+                if found.len() < 2 {
+                    found.push(at);
+                }
+                clip_child = true;
+            }
+        }
+    }
+    if found.len() < 2 {
+        return None;
+    }
+    Some(Join {
+        pts: [found[0], found[1]],
+        from_clip: false,
+        to_clip: clip_child,
+        code,
+        child_code,
+    })
+}
+
+/// Where a polygon's corners lie against a plane: each one's distance, how
+/// many are in front, behind and on it, and which are on it (a bit each).
+struct Sides {
+    d: [f32; 4],
+    pos: u32,
+    neg: u32,
+    zero: u32,
+    on: u32,
+}
+
+impl Sides {
+    fn of(pts: &[Vec3], normal: Vec3, d: f32) -> Sides {
+        let mut s = Sides {
+            d: [0.0; 4],
+            pos: 0,
+            neg: 0,
+            zero: 0,
+            on: 0,
+        };
+        for (j, p) in pts.iter().enumerate() {
+            s.d[j] = p.dot(normal) + d;
+            if s.d[j] < -ON_PLANE {
+                s.neg += 1;
+            } else if s.d[j] > ON_PLANE {
+                s.pos += 1;
+            } else {
+                s.zero += 1;
+                s.on |= 1 << j;
+            }
+        }
+        s
+    }
+
+    /// Whether the polygon reaches the plane: cut by it, or an edge on it.
+    fn meets(&self) -> bool {
+        self.zero >= 2 || (self.pos > 0 && self.neg > 0)
+    }
+
+    /// Whether the plane cuts it (corners on both sides).
+    fn split(&self) -> bool {
+        self.pos > 0 && self.neg > 0
+    }
+}
+
+/// Where polygon `pts` meets the plane it was measured against (`s`): its
+/// corners on the plane and its edges' crossings; `code` gains the edges
+/// it meets along.
+fn plane_overlap(pts: &[Vec3], s: &Sides, code: &mut u32) -> Vec<Vec3> {
+    let (n, ds) = (pts.len(), &s.d);
+    let mut found = Vec::new();
+    let mut prev_edge = true;
+    let mut prev = 0;
+    for j in 0..=n {
+        if s.on & (1 << j) != 0 {
+            if s.on & (1 << ((j + 1) % n)) != 0 {
+                *code |= 1 << j;
+            }
+            found.push(pts[j]);
+            prev_edge = true;
+        } else {
+            let this = j % n;
+            if !prev_edge && ds[prev] * ds[this] < 0.0 {
+                *code |= 1 << prev;
+                found.push(
+                    pts[prev] * (ds[this] / (ds[this] - ds[prev]))
+                        + pts[this] * (-ds[prev] / (ds[this] - ds[prev])),
+                );
+            }
+            prev_edge = false;
+            prev = this;
+        }
+    }
+    found
+}
+
+/// Where the stretch `pts` crosses the decal's rectangle (half-sizes
+/// `scale`, in the frame of `f`): its entry and exit along the stretch
+/// (0..1), or None if it misses.
+fn span_in_decal(f: &QuadFrame, pts: [Vec3; 2], scale: [f32; 2]) -> Option<(f32, f32)> {
+    let loc: [[f32; 2]; 2] =
+        pts.map(|p| [(p - f.position).dot(f.right), (p - f.position).dot(f.up)]);
+    let delta = [loc[1][0] - loc[0][0], loc[1][1] - loc[0][1]];
+    let mut entry = [0.0f32; 2];
+    let mut exit = [0.0f32; 2];
+    for axis in 0..2 {
+        let s = scale[axis];
+        let invalid = if delta[axis] < -PARALLEL_EDGE_DELTA {
+            entry[axis] = (s - loc[0][axis]) / delta[axis];
+            exit[axis] = (-s - loc[0][axis]) / delta[axis];
+            entry[axis] >= 1.0 || exit[axis] <= 0.0
+        } else if delta[axis] > PARALLEL_EDGE_DELTA {
+            entry[axis] = (-s - loc[0][axis]) / delta[axis];
+            exit[axis] = (s - loc[0][axis]) / delta[axis];
+            entry[axis] >= 1.0 || exit[axis] <= 0.0
+        } else {
+            entry[axis] = -1e9;
+            exit[axis] = 1e9;
+            loc[0][axis] <= -s || loc[0][axis] >= s
+        };
+        if invalid {
+            return None;
+        }
+    }
+    let (entry_t, exit_t) = (entry[0].max(entry[1]), exit[0].min(exit[1]));
+    if exit_t < entry_t {
+        None
+    } else {
+        Some((entry_t, exit_t))
+    }
+}
+
 /// The decal being built.
 struct Build<'a> {
     quads: &'a Quads,
@@ -525,9 +769,9 @@ impl Build<'_> {
     /// leads to, queueing the edges it goes on over.
     fn process(&mut self, e: usize) -> bool {
         let mut adjacencies: Vec<usize> = Vec::new();
-        let (from_index, to_index, to_quad, from_quad) = {
+        let (from_index, to_index, to_quad, depth) = {
             let edge = self.edges.get(e);
-            (edge.from_index, edge.to_index, edge.to_quad, edge.from_quad)
+            (edge.from_index, edge.to_index, edge.to_quad, edge.depth)
         };
         if from_index != NONE {
             // The way in: clipped against, and kept for the seams.
@@ -536,314 +780,36 @@ impl Build<'_> {
             edge.from_clip = edge.to_clip;
             adjacencies.push(e);
         }
-        let q = self.quads.quads[to_quad].clone();
-        let pts = self.corners(&q);
-        let n = pts.len();
-        let quad_edges: Vec<Vec3> = (0..n).map(|j| pts[(j + 1) % n] - pts[j]).collect();
-        let (mut normal, mut d) = self.quads.plane(q.plane);
-        let mut negate = false;
-        if q.flags & flag::TWO_SIDED != 0 {
-            let reference = if from_quad == NONE {
-                self.p.fwd
-            } else {
-                self.edges.get(e).parent_normal
-            };
-            negate = normal.dot(reference) < -REVERSE_2_SIDED;
-            if negate {
-                normal = -normal;
-                d = -d;
-            }
-        }
-        // The decal's frame on this quad: the first as given, the rest
-        // unfolded about the edge they were reached over.
-        let (position, fwd, up, right) = if from_quad == NONE {
-            (self.p.position, self.p.fwd, self.p.up, self.p.right)
-        } else {
-            let edge = self.edges.get(e).clone();
-            let u = (edge.pts[1] - edge.pts[0]).normalize();
-            let r = u.cross(normal).normalize();
-            (
-                edge.pts[0] + u * edge.pos_u + r * edge.pos_r,
-                normal,
-                u * edge.up_u + r * edge.up_r,
-                u * edge.right_u + r * edge.right_r,
-            )
-        };
-        let quad_cross = quad_edges[0].cross(quad_edges[1]);
-
+        let f = self.frame_on(e);
+        let scale = [self.p.xscale, self.p.yscale];
         for itr in 0..self.slots.len() {
             if itr == to_index || itr == from_index {
                 continue;
             }
-            let adj_quad = self.slots[itr] as usize;
             let a = self.quad(itr).clone();
-            let na = a.corners();
-            let adj_pts: Vec<Vec3> = (0..na).map(|k| self.quads.corner(&a, k)).collect();
-            let (mut code, mut child_code) = (0u32, 0u32);
-            let (depth, from_clip, to_clip, edge_pts);
-            if a.plane & 0x7FFF_FFFF == q.plane & 0x7FFF_FFFF {
-                // Coplanar: do they touch or overlap?
-                depth = self.edges.get(e).depth;
-                let mut clip_child = false;
-                let mut found: Vec<Vec3> = Vec::new();
-                for j in 0..na {
-                    let adj_edge = adj_pts[(j + 1) % na] - adj_pts[j];
-                    for k in 0..n {
-                        if adj_edge.cross(quad_edges[k]).length_squared() < COPLANAR_EDGE {
-                            // Parallel: collinear and overlapping?
-                            let delta = pts[k] - adj_pts[j];
-                            if adj_edge.cross(delta).length_squared() > COPLANAR_EDGE {
-                                continue;
-                            }
-                            let t_length = adj_edge.length_squared();
-                            let mut qp = [pts[k], pts[(k + 1) % n]];
-                            let mut qt = [delta.dot(adj_edge), (qp[1] - adj_pts[j]).dot(adj_edge)];
-                            if qt[0] > qt[1] {
-                                qt.swap(0, 1);
-                                qp.swap(0, 1);
-                            }
-                            if qt[1] < COLLINEAR_EDGE_OVERLAP
-                                || qt[0] > t_length - COLLINEAR_EDGE_OVERLAP
-                            {
-                                continue;
-                            }
-                            code |= 1 << k;
-                            child_code |= 1 << j;
-                            if found.len() < 2 {
-                                found.push(if qt[0] < 0.0 { adj_pts[j] } else { qp[0] });
-                            }
-                            if found.len() < 2 {
-                                found.push(if qt[1] < t_length {
-                                    adj_pts[(j + 1) % na]
-                                } else {
-                                    qp[1]
-                                });
-                            }
-                        } else {
-                            // Crossing?
-                            let c1 = adj_edge.cross(pts[k] - adj_pts[j]);
-                            let c2 = adj_edge.cross(pts[(k + 1) % n] - adj_pts[j]);
-                            if c1.dot(c2) >= 0.0 {
-                                continue;
-                            }
-                            let (t0, t1) = (c1.dot(quad_cross), c2.dot(quad_cross));
-                            let at =
-                                pts[k] * (t1 / (t1 - t0)) + pts[(k + 1) % n] * (-t0 / (t1 - t0));
-                            let adj_t = (at - adj_pts[j]).dot(adj_edge) / adj_edge.length_squared();
-                            if !(COPLANAR_ADJ_EDGE_LINEAR..=1.0 - COPLANAR_ADJ_EDGE_LINEAR)
-                                .contains(&adj_t)
-                            {
-                                continue;
-                            }
-                            code |= 1 << k;
-                            child_code |= 1 << j;
-                            if found.len() < 2 {
-                                found.push(at);
-                            }
-                            clip_child = true;
-                        }
-                    }
-                }
-                if found.len() < 2 {
-                    continue;
-                }
-                from_clip = false;
-                to_clip = clip_child;
-                edge_pts = [found[0], found[1]];
+            let a_pts = self.corners(&a);
+            // A neighbour in the same plane joins at no extra depth.
+            let coplanar = a.plane & 0x7FFF_FFFF == f.q.plane & 0x7FFF_FFFF;
+            let join = if coplanar {
+                coplanar_join(&f, &a_pts)
             } else {
-                depth = self.edges.get(e).depth + 1;
-                let (mut an, mut ad) = self.quads.plane(a.plane);
-                if a.flags & flag::TWO_SIDED != 0 && normal.dot(an) < REVERSE_2_SIDED {
-                    an = -an;
-                    ad = -ad;
-                }
-                // Each side of the other's plane.
-                let mut quad_d = [0.0f32; 4];
-                let (mut q_pos, mut q_neg, mut q_zero, mut q_edge) = (0, 0, 0, 0u32);
-                for j in 0..n {
-                    quad_d[j] = pts[j].dot(an) + ad;
-                    if quad_d[j] < -ON_PLANE {
-                        q_neg += 1;
-                    } else if quad_d[j] > ON_PLANE {
-                        q_pos += 1;
-                    } else {
-                        q_zero += 1;
-                        q_edge |= 1 << j;
-                    }
-                }
-                if q_zero < 2 && (q_pos == 0 || q_neg == 0) {
-                    continue;
-                }
-                let mut adj_d = [0.0f32; 4];
-                let (mut a_pos, mut a_neg, mut a_zero, mut a_edge) = (0, 0, 0, 0u32);
-                for j in 0..na {
-                    adj_d[j] = adj_pts[j].dot(normal) + d;
-                    if adj_d[j] < -ON_PLANE {
-                        a_neg += 1;
-                    } else if adj_d[j] > ON_PLANE {
-                        a_pos += 1;
-                    } else {
-                        a_zero += 1;
-                        a_edge |= 1 << j;
-                    }
-                }
-                if a_zero < 2 && (a_pos == 0 || a_neg == 0) {
-                    continue;
-                }
-                // A surface-like join: both on the same side of each other.
-                if (a_pos == 0 || q_pos == 0) && (a_neg == 0 || q_neg == 0) {
-                    if a.flags & flag::TWO_SIDED == 0 {
-                        continue;
-                    }
-                    std::mem::swap(&mut q_pos, &mut q_neg);
-                    if (a_pos == 0 || q_pos == 0) && (a_neg == 0 || q_neg == 0) {
-                        continue;
-                    }
-                    // (The original flips the neighbour's plane once per
-                    // neighbour corner, and this quad's distances up to the
-                    // neighbour's corner count.)
-                    for v in quad_d.iter_mut().take(na) {
-                        *v = -*v;
-                    }
-                    if na % 2 == 1 {
-                        an = -an;
-                    }
-                }
-                // Facing the way the decal came closely enough?
-                let facing = self.direction.dot(an);
-                if (self.p.flags & dflag::CULL_BACK_FACING != 0 && facing < -1e-3)
-                    || facing < self.wrap_dot
-                {
-                    continue;
-                }
-                let overlap =
-                    |pts: &[Vec3], ds: &[f32; 4], edge: u32, code: &mut u32| -> Vec<Vec3> {
-                        let n = pts.len();
-                        let mut found = Vec::new();
-                        let mut prev_edge = true;
-                        let mut prev = 0;
-                        for j in 0..=n {
-                            if edge & (1 << j) != 0 {
-                                if edge & (1 << ((j + 1) % n)) != 0 {
-                                    *code |= 1 << j;
-                                }
-                                found.push(pts[j]);
-                                prev_edge = true;
-                            } else {
-                                let this = j % n;
-                                if !prev_edge && ds[prev] * ds[this] < 0.0 {
-                                    *code |= 1 << prev;
-                                    found.push(
-                                        pts[prev] * (ds[this] / (ds[this] - ds[prev]))
-                                            + pts[this] * (-ds[prev] / (ds[this] - ds[prev])),
-                                    );
-                                }
-                                prev_edge = false;
-                                prev = this;
-                            }
-                        }
-                        found
-                    };
-                let qp = overlap(&pts, &quad_d, q_edge, &mut code);
-                if qp.len() < 2 {
-                    continue;
-                }
-                let ap = overlap(&adj_pts, &adj_d, a_edge, &mut child_code);
-                if ap.len() < 2 {
-                    continue;
-                }
-                // Joins inside a quad don't need the decal to reach an edge.
-                if q_pos > 0 && q_neg > 0 {
-                    code = 0;
-                }
-                if a_pos > 0 && a_neg > 0 {
-                    child_code = 0;
-                }
-                let line = normal.cross(an);
-                let (mut qp, mut ap) = ([qp[0], qp[1]], [ap[0], ap[1]]);
-                let (mut qt, mut at) = (
-                    [qp[0].dot(line), qp[1].dot(line)],
-                    [ap[0].dot(line), ap[1].dot(line)],
-                );
-                if at[0] > at[1] {
-                    at.swap(0, 1);
-                    ap.swap(0, 1);
-                }
-                if qt[0] > qt[1] {
-                    qt.swap(0, 1);
-                    qp.swap(0, 1);
-                }
-                if at[1] - qt[0] < EDGE_OVERLAP || qt[1] - at[0] < EDGE_OVERLAP {
-                    continue;
-                }
-                from_clip = q_pos > 0 && q_neg > 0;
-                to_clip = a_pos > 0 && a_neg > 0;
-                edge_pts = [
-                    if qt[0] > at[0] { qp[0] } else { ap[0] },
-                    if qt[1] < at[1] { qp[1] } else { ap[1] },
-                ];
-            }
-
+                self.crossing_join(&f, &a, &a_pts)
+            };
+            let Some(join) = join else { continue };
+            let Some((entry_t, exit_t)) = span_in_decal(&f, join.pts, scale) else {
+                continue;
+            };
+            let depth = if coplanar { depth } else { depth + 1 };
             let Some(k) = self.edges.make(depth) else {
                 break;
             };
-            // Where the edge crosses the decal's rectangle (in its frame).
-            let loc: [[f32; 2]; 2] =
-                edge_pts.map(|p| [(p - position).dot(right), (p - position).dot(up)]);
-            let delta = [loc[1][0] - loc[0][0], loc[1][1] - loc[0][1]];
-            let scale = [self.p.xscale, self.p.yscale];
-            let mut entry = [0.0f32; 2];
-            let mut exit = [0.0f32; 2];
-            let mut invalid = false;
-            for axis in 0..2 {
-                if invalid {
-                    break;
-                }
-                let s = scale[axis];
-                if delta[axis] < -PARALLEL_EDGE_DELTA {
-                    entry[axis] = (s - loc[0][axis]) / delta[axis];
-                    exit[axis] = (-s - loc[0][axis]) / delta[axis];
-                    invalid = entry[axis] >= 1.0 || exit[axis] <= 0.0;
-                } else if delta[axis] > PARALLEL_EDGE_DELTA {
-                    entry[axis] = (-s - loc[0][axis]) / delta[axis];
-                    exit[axis] = (s - loc[0][axis]) / delta[axis];
-                    invalid = entry[axis] >= 1.0 || exit[axis] <= 0.0;
-                } else {
-                    entry[axis] = -1e9;
-                    exit[axis] = 1e9;
-                    invalid = loc[0][axis] <= -s || loc[0][axis] >= s;
-                }
-            }
-            let (entry_t, exit_t) = (entry[0].max(entry[1]), exit[0].min(exit[1]));
-            if invalid || exit_t < entry_t {
-                self.edges.remove(k);
-                continue;
-            }
-            let vec = edge_pts[1] - edge_pts[0];
-            let u = vec.normalize();
-            let r = u.cross(normal).normalize();
-            let rel = position - edge_pts[0];
             *self.edges.get(k) = Edge {
                 depth,
                 from_quad: to_quad,
                 from_index: to_index,
-                to_quad: adj_quad,
+                to_quad: self.slots[itr] as usize,
                 to_index: itr,
-                from_clip,
-                to_clip,
-                pts: edge_pts,
-                code,
-                child_code,
-                parent_normal: normal,
-                entry_t,
-                exit_t,
-                decal_mid: edge_pts[0] + vec * ((entry_t + exit_t) / 2.0),
-                pos_u: rel.dot(u),
-                pos_r: rel.dot(r),
-                up_u: up.dot(u),
-                up_r: up.dot(r),
-                right_u: right.dot(u),
-                right_r: right.dot(r),
+                ..f.edge_over(&join, entry_t, exit_t)
             };
             adjacencies.push(k);
             if adjacencies.len() >= MAX_ADJACENCIES {
@@ -851,21 +817,7 @@ impl Build<'_> {
             }
         }
 
-        let success = self.lay(
-            e,
-            &q,
-            &pts,
-            &quad_edges,
-            quad_cross,
-            normal,
-            d,
-            negate,
-            position,
-            fwd,
-            up,
-            right,
-            &mut adjacencies,
-        );
+        let success = self.lay(e, &f, &mut adjacencies);
         // Done with the edges out: all of them on failure, else those over
         // edges the decal didn't reach.
         let (ok, quad_code) = success.map_or((false, 0), |c| (true, c));
@@ -881,55 +833,157 @@ impl Build<'_> {
         ok
     }
 
+    /// The quad edge `e` leads to, and the decal's frame on it: the first
+    /// quad's as given, the rest unfolded about the edge they were reached
+    /// over. A two-sided quad's plane is turned to face the way the decal
+    /// came.
+    fn frame_on(&mut self, e: usize) -> QuadFrame {
+        let edge = self.edges.get(e).clone();
+        let q = self.quads.quads[edge.to_quad].clone();
+        let pts = self.corners(&q);
+        let n = pts.len();
+        let edges: Vec<Vec3> = (0..n).map(|j| pts[(j + 1) % n] - pts[j]).collect();
+        let (mut normal, mut d) = self.quads.plane(q.plane);
+        let first = edge.from_quad == NONE;
+        let mut negate = false;
+        if q.flags & flag::TWO_SIDED != 0 {
+            let reference = if first {
+                self.p.fwd
+            } else {
+                edge.parent_normal
+            };
+            negate = normal.dot(reference) < -REVERSE_2_SIDED;
+            if negate {
+                normal = -normal;
+                d = -d;
+            }
+        }
+        let (position, fwd, up, right) = if first {
+            (self.p.position, self.p.fwd, self.p.up, self.p.right)
+        } else {
+            let u = (edge.pts[1] - edge.pts[0]).normalize();
+            let r = u.cross(normal).normalize();
+            (
+                edge.pts[0] + u * edge.pos_u + r * edge.pos_r,
+                normal,
+                u * edge.up_u + r * edge.up_r,
+                u * edge.right_u + r * edge.right_r,
+            )
+        };
+        let cross = edges[0].cross(edges[1]);
+        QuadFrame {
+            q,
+            pts,
+            edges,
+            cross,
+            normal,
+            d,
+            negate,
+            position,
+            fwd,
+            up,
+            right,
+        }
+    }
+
+    /// How neighbour `a` (corners `a_pts`), in another plane, joins the
+    /// quad of `f`: where the two planes cut both, if they overlap there
+    /// and the neighbour faces the way the decal came closely enough.
+    fn crossing_join(&self, f: &QuadFrame, a: &Quad, a_pts: &[Vec3]) -> Option<Join> {
+        let (mut an, mut ad) = self.quads.plane(a.plane);
+        if a.flags & flag::TWO_SIDED != 0 && f.normal.dot(an) < REVERSE_2_SIDED {
+            an = -an;
+            ad = -ad;
+        }
+        // Each side of the other's plane.
+        let mut qs = Sides::of(&f.pts, an, ad);
+        if !qs.meets() {
+            return None;
+        }
+        let as_ = Sides::of(a_pts, f.normal, f.d);
+        if !as_.meets() {
+            return None;
+        }
+        // A surface-like join: both on the same side of each other.
+        let surface_like =
+            |qs: &Sides| (as_.pos == 0 || qs.pos == 0) && (as_.neg == 0 || qs.neg == 0);
+        if surface_like(&qs) {
+            if a.flags & flag::TWO_SIDED == 0 {
+                return None;
+            }
+            std::mem::swap(&mut qs.pos, &mut qs.neg);
+            if surface_like(&qs) {
+                return None;
+            }
+            // (The original flips the neighbour's plane once per neighbour
+            // corner, and this quad's distances up to the neighbour's corner
+            // count.)
+            for v in qs.d.iter_mut().take(a_pts.len()) {
+                *v = -*v;
+            }
+            if a_pts.len() % 2 == 1 {
+                an = -an;
+            }
+        }
+        // Facing the way the decal came closely enough?
+        let facing = self.direction.dot(an);
+        if (self.p.flags & dflag::CULL_BACK_FACING != 0 && facing < -1e-3) || facing < self.wrap_dot
+        {
+            return None;
+        }
+        let (mut code, mut child_code) = (0u32, 0u32);
+        let qp = plane_overlap(&f.pts, &qs, &mut code);
+        if qp.len() < 2 {
+            return None;
+        }
+        let ap = plane_overlap(a_pts, &as_, &mut child_code);
+        if ap.len() < 2 {
+            return None;
+        }
+        // Joins inside a quad don't need the decal to reach an edge.
+        if qs.split() {
+            code = 0;
+        }
+        if as_.split() {
+            child_code = 0;
+        }
+        // The two cuts, along the planes' line: where both are.
+        let line = f.normal.cross(an);
+        let (mut qp, mut ap) = ([qp[0], qp[1]], [ap[0], ap[1]]);
+        let (mut qt, mut at) = (
+            [qp[0].dot(line), qp[1].dot(line)],
+            [ap[0].dot(line), ap[1].dot(line)],
+        );
+        if at[0] > at[1] {
+            at.swap(0, 1);
+            ap.swap(0, 1);
+        }
+        if qt[0] > qt[1] {
+            qt.swap(0, 1);
+            qp.swap(0, 1);
+        }
+        if at[1] - qt[0] < EDGE_OVERLAP || qt[1] - at[0] < EDGE_OVERLAP {
+            return None;
+        }
+        Some(Join {
+            from_clip: qs.split(),
+            to_clip: as_.split(),
+            pts: [
+                if qt[0] > at[0] { qp[0] } else { ap[0] },
+                if qt[1] < at[1] { qp[1] } else { ap[1] },
+            ],
+            code,
+            child_code,
+        })
+    }
+
     /// Projects the decal onto the quad, clips it to the quad and to the
     /// joins that cut it, and adds the result. Returns the quad edges it
     /// reached, or `None` if nothing of it lies on this quad.
-    #[allow(clippy::too_many_arguments)]
-    fn lay(
-        &mut self,
-        e: usize,
-        q: &Quad,
-        pts: &[Vec3],
-        quad_edges: &[Vec3],
-        quad_cross: Vec3,
-        normal: Vec3,
-        d: f32,
-        negate: bool,
-        position: Vec3,
-        fwd: Vec3,
-        up: Vec3,
-        right: Vec3,
-        adjacencies: &mut [usize],
-    ) -> Option<u32> {
-        let (x, y) = (self.p.xscale, self.p.yscale);
-        let corners = [
-            (-x, y, [1.0, 0.0]),
-            (x, y, [0.0, 0.0]),
-            (x, -y, [0.0, 1.0]),
-            (-x, -y, [1.0, 1.0]),
-        ];
-        let fwd_dot = fwd.dot(normal);
-        if fwd_dot.abs() < 1e-3 {
-            return None;
-        }
-        let mut source = Buf::new(4);
-        for (cx, cy, uv) in corners {
-            let p = position + right * cx + up * cy;
-            source.push(p - fwd * ((p.dot(normal) + d) / fwd_dot), uv, 0, 0);
-        }
-        let shades = &q.shades[..pts.len()];
-        let mut clip_edges = 0;
-        for &k in adjacencies.iter() {
-            let edge = self.edges.get(k);
-            if !edge.from_clip {
-                continue;
-            }
-            if edge.entry_t < -EDGE_CLIP || edge.exit_t > 1.0 + EDGE_CLIP {
-                edge.from_clip = false;
-                continue;
-            }
-            clip_edges += 1;
-        }
+    fn lay(&mut self, e: usize, f: &QuadFrame, adjacencies: &mut [usize]) -> Option<u32> {
+        let source = self.project(f)?;
+        let shades = &f.q.shades[..f.pts.len()];
+        let clip_edges = self.clipping_edges(adjacencies);
         let (from_index, child_code, entered) = {
             let edge = self.edges.get(e);
             let entered = if edge.from_index == NONE {
@@ -941,11 +995,11 @@ impl Build<'_> {
         };
         let base = self.buf.len();
         let (mut remaining, quad_code, mut current) = if clip_edges == 0 {
-            let (n, c) = clip_to_polygon(pts, shades, &source, &mut self.buf);
+            let (n, c) = clip_to_polygon(&f.pts, shades, &source, &mut self.buf);
             (n, c, None)
         } else {
             let mut out = Buf::new(CLIP_BUFFER);
-            let (n, c) = clip_to_polygon(pts, shades, &source, &mut out);
+            let (n, c) = clip_to_polygon(&f.pts, shades, &source, &mut out);
             (n, c, Some(out))
         };
         if from_index != NONE && child_code != 0 && quad_code & child_code == 0 {
@@ -953,6 +1007,7 @@ impl Build<'_> {
             self.truncate(base);
             return None;
         }
+        // Clipped by each join that cuts it, the last into the decal.
         let mut clipped = 0;
         let mut itr = 0;
         while remaining > 0 && clipped < clip_edges {
@@ -972,40 +1027,80 @@ impl Build<'_> {
             } else {
                 entered
             };
+            let (a, b) = (edge.pts[0], edge.pts[1]);
             if clipped + 1 >= clip_edges {
-                remaining = clip_to_plane(
-                    0,
-                    edge.pts[0],
-                    edge.pts[1],
-                    0,
-                    0,
-                    side,
-                    &input,
-                    &mut self.buf,
-                );
+                remaining = clip_to_plane(0, a, b, 0, 0, side, &input, &mut self.buf);
             } else {
                 let mut out = Buf::new(CLIP_BUFFER);
-                remaining =
-                    clip_to_plane(0, edge.pts[0], edge.pts[1], 0, 0, side, &input, &mut out);
+                remaining = clip_to_plane(0, a, b, 0, 0, side, &input, &mut out);
                 current = Some(out);
             }
             itr += 1;
             clipped += 1;
         }
-        let count = self.buf.len() - base;
-        if count == 0 {
+        if self.buf.len() == base {
             return None;
         }
-        let plane = if negate {
-            q.plane ^ 0x8000_0000
+        self.add_triangles(base, f);
+        Some(quad_code)
+    }
+
+    /// The decal's rectangle projected along its forward onto the quad's
+    /// plane (None if it runs along the plane).
+    fn project(&self, f: &QuadFrame) -> Option<Buf> {
+        let (x, y) = (self.p.xscale, self.p.yscale);
+        let corners = [
+            (-x, y, [1.0, 0.0]),
+            (x, y, [0.0, 0.0]),
+            (x, -y, [0.0, 1.0]),
+            (-x, -y, [1.0, 1.0]),
+        ];
+        let fwd_dot = f.fwd.dot(f.normal);
+        if fwd_dot.abs() < 1e-3 {
+            return None;
+        }
+        let mut source = Buf::new(4);
+        for (cx, cy, uv) in corners {
+            let p = f.position + f.right * cx + f.up * cy;
+            source.push(p - f.fwd * ((p.dot(f.normal) + f.d) / fwd_dot), uv, 0, 0);
+        }
+        Some(source)
+    }
+
+    /// How many of `adjacencies` clip the decal on this quad (a join that
+    /// cuts the quad, within reach of the decal's span; one further out
+    /// clips nothing).
+    fn clipping_edges(&mut self, adjacencies: &[usize]) -> usize {
+        let mut clip_edges = 0;
+        for &k in adjacencies {
+            let edge = self.edges.get(k);
+            if !edge.from_clip {
+                continue;
+            }
+            if edge.entry_t < -EDGE_CLIP || edge.exit_t > 1.0 + EDGE_CLIP {
+                edge.from_clip = false;
+                continue;
+            }
+            clip_edges += 1;
+        }
+        clip_edges
+    }
+
+    /// The decal's points from `base` on lie on the quad of `f`: their
+    /// plane, shades (lit) and a fan of triangles.
+    fn add_triangles(&mut self, base: usize, f: &QuadFrame) {
+        let count = self.buf.len() - base;
+        let plane = if f.negate {
+            f.q.plane ^ 0x8000_0000
         } else {
-            q.plane
+            f.q.plane
         };
+        let shades = &f.q.shades[..f.pts.len()];
         for j in base..self.buf.len() {
             self.planes.push(plane);
             if self.lighting && self.buf.shades[j] == 0 {
                 self.buf.shades[j] =
-                    shade_at(pts, quad_edges, shades, quad_cross, self.buf.points[j]);
+                    shade_at(&f.pts, &f.edges, shades, f.cross, self.buf.points[j]);
             }
         }
         for j in 0..count.saturating_sub(2) {
@@ -1018,7 +1113,6 @@ impl Build<'_> {
                 (base + j + 2) as u16,
             ]);
         }
-        Some(quad_code)
     }
 
     fn truncate(&mut self, n: usize) {
