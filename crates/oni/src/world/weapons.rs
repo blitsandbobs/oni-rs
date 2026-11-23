@@ -1174,10 +1174,11 @@ impl World {
         }
     }
 
-    /// Fighter `who` drops what it carries, dying (`ONiCharacter_DropInventoryItems`;
-    /// not the player): its "death candy" — each clip, cell and hypo it was
-    /// given to drop, a full shield or invisibility if so — then, unless it
-    /// keeps them, its worn shield, invisibility and its LSI.
+    /// Fighter `who` drops what it carries, dying
+    /// (`ONiCharacter_DropInventoryItems`; not the player): its "death candy" —
+    /// each clip, cell and hypo it was given to drop, a full shield or
+    /// invisibility if so — then, unless it keeps them, its worn shield,
+    /// invisibility and its LSI.
     fn drop_inventory(&mut self, who: usize) {
         let f = &mut self.fighters[who];
         if f.player || f.inventory.dropped {
@@ -2273,7 +2274,7 @@ impl World {
     }
 
     /// The gun fighter `who` could reach for: the nearest free one within
-    /// reach of its feet, if its holster is empty (/// *Pickup*).
+    /// reach of its feet, if its holster is empty.
     pub fn weapon_in_reach(&self, who: usize) -> Option<usize> {
         let f = self.fighters.get(who)?;
         if f.holster.is_some() {

@@ -1,6 +1,6 @@
-//! The sound system (§5, §6, §8, §9): the
-//! 16 channels and how a sound gets one (the original's four passes), group
-//! plays, impulses, and the playing ambients' stages.
+//! The sound system: the 16 channels and how a sound gets one (the
+//! original's four passes), group plays, impulses, and the playing ambients'
+//! stages.
 
 use std::ops::Range;
 

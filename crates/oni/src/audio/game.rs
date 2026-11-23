@@ -1,6 +1,5 @@
-//! The game's sound layer (§8.2, §10):
-//! placed ambients kept in and out of earshot and muffled by walls, and the
-//! gate every impulse passes.
+//! The game's sound layer: placed ambients kept in and out of earshot and
+//! muffled by walls, and the gate every impulse passes.
 
 use glam::Vec3;
 

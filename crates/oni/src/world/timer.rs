@@ -1,7 +1,8 @@
-//! The countdown timer (//! `ONrGameState_Timer_*`): a script's `timer_start seconds script` counts
-//! down; at zero the script runs once and the display blinks 0:00.0 for five
-//! seconds; `timer_stop` ends it (a success, with its sound, while it still
-//! ran). Shown in the right ring's middle, blinking faster as it runs out.
+//! The countdown timer (`ONrGameState_Timer_*`): a script's `timer_start
+//! seconds script` counts down; at zero the script runs once and the display
+//! blinks 0:00.0 for five seconds; `timer_stop` ends it (a success, with its
+//! sound, while it still ran). Shown in the right ring's middle, blinking
+//! faster as it runs out.
 
 use super::World;
 

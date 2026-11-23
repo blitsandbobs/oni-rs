@@ -1,9 +1,10 @@
-//! Neutral characters' interactions with the player (//! the original's `Oni_AI2_Neutral.c`, `AI2rTryNeutralInteraction`,
-//! `ONiRemapKeys`): a civilian or ally with a neutral behaviour notices the
-//! player nearby, runs up hailing, and — once the player presses Action by
-//! it — says its lines, the player answering, with the animations each
-//! line asks for; on the line that gives, it walks up and hands over its
-//! items. Moving away, attacking or enemies close by break it off.
+//! Neutral characters' interactions with the player (the original's
+//! `Oni_AI2_Neutral.c`, `AI2rTryNeutralInteraction`, `ONiRemapKeys`): a
+//! civilian or ally with a neutral behaviour notices the player nearby, runs up
+//! hailing, and — once the player presses Action by it — says its lines, the
+//! player answering, with the animations each line asks for; on the line that
+//! gives, it walks up and hands over its items. Moving away, attacking or
+//! enemies close by break it off.
 //!
 //! The agent's goal machine holds only that it is in its interaction
 //! ([`Goal::Neutral`]); its progress lives here, by character.

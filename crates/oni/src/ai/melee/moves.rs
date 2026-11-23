@@ -1,7 +1,6 @@
-//! Carrying out a technique's moves (
-//! *Running moves*): attacks wait for their moment and are asked for with
-//! the keys the movement rules need; position moves step through the
-//! transition graph and run in; maneuvers move or hold keys for a while;
+//! Carrying out a technique's moves: attacks wait for their moment and are
+//! asked for with the keys the movement rules need; position moves step through
+//! the transition graph and run in; maneuvers move or hold keys for a while;
 //! evasions and throws are asked for when they fit.
 
 use std::f32::consts::PI;

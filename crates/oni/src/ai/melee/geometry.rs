@@ -1,6 +1,5 @@
-//! Hit prediction from animation reach (
-//! *Hit prediction*): would an attack clip reach a target at all
-//! ([`bounds`]), and exactly when does it land ([`intersect`])?
+//! Hit prediction from animation reach: would an attack clip reach a target at
+//! all ([`bounds`]), and exactly when does it land ([`intersect`])?
 //!
 //! Everything is in the **attacker's frame** at the attack's start: the
 //! attacker at the origin facing +Z, +X to its left, Y up (the clips' own

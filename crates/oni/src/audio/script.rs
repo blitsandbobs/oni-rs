@@ -1,6 +1,5 @@
-//! What level scripts play (§13): music
-//! and script ambients — one pool of 16 named, unplaced slots — and the one
-//! dialogue voice.
+//! What level scripts play: music and script ambients — one pool of 16
+//! named, unplaced slots — and the one dialogue voice.
 
 use super::system::Stage;
 use super::Audio;

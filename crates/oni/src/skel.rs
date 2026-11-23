@@ -174,8 +174,8 @@ pub struct Clip {
     pub body: Vec<[f32; 4]>,
 }
 
-/// Where an attack clip's striking parts reach (/// *Hit prediction*). Character-local: x left, forward ahead; angles 0 =
-/// ahead, growing toward the left.
+/// Where an attack clip's striking parts reach. Character-local: x left,
+/// forward ahead; angles 0 = ahead, growing toward the left.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reach {
     pub max_distance: f32,
