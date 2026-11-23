@@ -16,12 +16,15 @@ use oni_geom::objanim::{ObjAnimKey, ObjectAnimation};
 use oni_schema::files;
 
 use crate::ai::perception::Stimulus;
+use crate::ai::{navigate, Brain};
 use crate::nav::Navigation;
 use crate::render::gltf::Scene;
-use crate::world::chrphys::{DoorBox, Touch};
-use crate::world::consoles::Event;
-use crate::world::quads::{flag, Quads};
 use crate::{angle, geom, json};
+
+use super::chrphys::{DoorBox, Touch};
+use super::consoles::Event;
+use super::quads::{flag, Quads};
+use super::World;
 
 /// Door animations: open at this frame, closed again at the last.
 pub const OPEN_FRAME: u16 = 50;
@@ -546,6 +549,108 @@ pub fn split_leaves(scene: &mut Scene, doors: &[Door]) {
         }
     }
     scene.prims = out;
+}
+
+impl World {
+    /// One tick of every door: it opens for
+    /// anyone allowed through within its radius (an AI walking somewhere
+    /// opens a manual one too) and runs its events; its leaf blocks only
+    /// while closed.
+    pub(super) fn doors_tick(&mut self) {
+        for k in 0..self.doors.list.len() {
+            let d = &self.doors.list[k];
+            let closed_manual = d.manual && d.state == State::Closed;
+            let opener = self.fighters.iter().position(|f| {
+                let near = f.alive()
+                    && !f.gone
+                    && f.feet().distance(d.position) < d.radius
+                    && d.may_open(f.feet(), false);
+                let walking = matches!(&f.ai.brain, Some(Brain::Agent(a))
+                    if a.nav.as_ref().is_some_and(|n| n.state == navigate::State::Following));
+                near && (!closed_manual || walking)
+            });
+            let leaf0_only = self.quirks.door_first_leaf_only();
+            let d = &mut self.doors.list[k];
+            let (tick, mut opener) = if closed_manual && opener.is_some() {
+                d.open();
+                (
+                    Tick {
+                        started: true,
+                        reopen: false,
+                    },
+                    opener,
+                )
+            } else {
+                (d.tick(opener.is_some(), leaf0_only), opener)
+            };
+            let mut started = tick.started;
+            // Closing and blocked too long: it opens for whoever is in the way
+            // (`OBJrDoor_CharacterOpen`), if they may open it.
+            if tick.reopen {
+                let blocker = self.doors.list[k].blocker;
+                let feet = blocker.and_then(|b| self.fighters.get(b)).map(|f| f.feet());
+                if feet.is_some_and(|p| self.doors.list[k].may_open(p, false)) {
+                    self.doors.list[k].open();
+                    started = true;
+                    opener = blocker;
+                }
+            }
+            let d = &mut self.doors.list[k];
+            if started {
+                eprintln!("door {} ({}): opens", d.id, d.class);
+                let events = d.events.clone();
+                self.run_events(&events, opener);
+            }
+            // (Its sound and its leaf follow its state — whoever changed
+            // it: this tick, a script, the Action key.)
+            if self.doors.quads_stale(k) {
+                self.doors.mark_quads(&mut self.quads);
+            }
+        }
+        self.doors.place_boxes();
+        self.door_sounds();
+    }
+
+    /// The closed manual door fighter `i` faces in reach, and whether they
+    /// may open it (`OBJrDoor_TryDoorAction`).
+    fn door_in_reach(&self, i: usize) -> Option<(usize, bool)> {
+        let f = self.fighters.get(i)?;
+        self.doors
+            .manual_in_reach(f.sight_points().pelvis, f.facing.facing, f.feet())
+    }
+
+    /// Whether fighter `i` could open a manual door with Action now (the
+    /// autoprompt's `OBJrDoor_TryDoorAction`).
+    pub(super) fn door_prompt(&self, i: usize) -> bool {
+        self.door_in_reach(i).is_some_and(|(_, may)| may)
+    }
+
+    /// The player's Action at a manual door: the closed one in reach it
+    /// faces most (preferring one it may open). True if there was one.
+    pub(super) fn door_action(&mut self, i: usize) -> bool {
+        let Some((k, may)) = self.door_in_reach(i) else {
+            return false;
+        };
+        if may {
+            self.doors.list[k].open();
+            eprintln!("door {}: opened (Action)", self.doors.list[k].id);
+            let events = self.doors.list[k].events.clone();
+            self.run_events(&events, Some(i));
+        } else {
+            eprintln!("door {}: locked", self.doors.list[k].id);
+            let at = self.doors.list[k].position;
+            self.event_sound("doorFail", Some(at));
+        }
+        true
+    }
+
+    /// Locks / unlocks / jams / unjams door `id` (`ALL` / -1: every door).
+    pub fn door_set(&mut self, id: i64, lock: Option<bool>, jam: Option<bool>) {
+        let sounds = self.doors.set(id, lock, jam);
+        for (event, at) in sounds {
+            self.event_sound(event, Some(at));
+        }
+    }
 }
 
 #[cfg(test)]

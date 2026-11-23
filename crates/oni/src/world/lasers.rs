@@ -10,8 +10,11 @@ use std::rc::Rc;
 use glam::{Mat4, Vec3};
 use oni_schema::files::LasersFile;
 
-use crate::world::consoles::Event;
 use crate::{geom, json};
+
+use super::chrphys::Env;
+use super::consoles::Event;
+use super::{chrphys, World, PLAYER};
 
 /// How far a beam reaches.
 pub const BEAM_LENGTH: f32 = 500.0;
@@ -277,6 +280,75 @@ impl Laser {
     /// Scales its speed (`trig_speed`).
     pub fn set_speed(&mut self, factor: f32) {
         self.current_speed = self.speed * factor;
+    }
+}
+
+impl World {
+    /// One tick of every laser trigger: its
+    /// emitters move and it blinks; each beam out reaches the level (worked
+    /// out once per track frame) and trips if it meets the player's body
+    /// first — firing the event list once, until a beam misses again.
+    pub(super) fn lasers_tick(&mut self) {
+        self.beams.clear();
+        for k in 0..self.lasers.len() {
+            self.lasers[k].tick();
+            self.laser_sounds(k, false);
+            if !self.lasers[k].beaming() {
+                continue;
+            }
+            for e in 0..self.lasers[k].emitters.len() {
+                let (from, dir, frame) = self.lasers[k].beam(e);
+                let env = Env::new(&self.quads, &self.doors.boxes);
+                let reach = self.lasers[k].reach(frame, || {
+                    let len = BEAM_LENGTH;
+                    chrphys::level_ray(&env, from, dir * len).map_or(len, |h| h.fraction * len)
+                });
+                let hit = self.fighters.get(PLAYER).filter(|p| !p.gone).and_then(|p| {
+                    p.body_spheres()
+                        .iter()
+                        .filter_map(|&(_, c, r)| ray_sphere(from, dir, reach, c, r))
+                        .min_by(f32::total_cmp)
+                });
+                let len = hit.unwrap_or(reach);
+                let l = &mut self.lasers[k];
+                self.beams.push((from, from + dir * drawn(len), l.color));
+                if hit.is_some() {
+                    if !l.triggered {
+                        l.triggered = true;
+                        eprintln!("laser {}: tripped", l.id);
+                        let events = l.events.clone();
+                        self.laser_sounds(k, true);
+                        self.run_events(&events, Some(0));
+                    }
+                } else {
+                    // (Any beam missing re-arms it — with several emitters,
+                    // even while another beam is on the player.)
+                    l.triggered = false;
+                }
+            }
+        }
+    }
+
+    /// Script / event orders to laser trigger `id` (`-1`: every one, except
+    /// for activate / deactivate, as in the original): "activate",
+    /// "deactivate", "reset", "hide", "show", "speed" (by `factor`).
+    pub fn laser_set(&mut self, id: i64, what: &str, factor: f32) {
+        let every = id == ALL && !matches!(what, "activate" | "deactivate");
+        for l in self
+            .lasers
+            .iter_mut()
+            .filter(|l| every || i64::from(l.id) == id)
+        {
+            match what {
+                "activate" => l.activate(),
+                "deactivate" => l.active = false,
+                "reset" => l.reset(),
+                "hide" => l.hidden = true,
+                "show" => l.hidden = false,
+                "speed" => l.set_speed(factor),
+                _ => {}
+            }
+        }
     }
 }
 

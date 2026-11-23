@@ -10,8 +10,15 @@ use glam::{Mat3, Vec3};
 use oni_schema::files;
 use oni_schema::files::ConsolesFile;
 
+use crate::ai::perception::{Stimulus, Strength};
+use crate::ai::Brain;
 use crate::angle::wrap_pi as wrap;
+use crate::anim::motion::Urge;
+use crate::anim::reaction;
+use crate::anim::types::{st, ty};
 use crate::json;
+
+use super::World;
 
 /// Something an event list does (`Oni_Event`).
 #[derive(Clone, Debug, PartialEq)]
@@ -192,6 +199,190 @@ pub fn walk_in_step(from: Vec3, to: Vec3) -> (Vec3, bool) {
 /// How long a walk-in may take.
 pub fn walk_in_ticks() -> u64 {
     WALK_IN_TICKS
+}
+
+impl World {
+    /// Fighter `user` uses console `c` (its action frame came): if it is
+    /// active and not yet used, it fires its events.
+    pub fn activate_console(&mut self, c: usize, user: Option<usize>) {
+        let Some(k) = self.consoles.get_mut(c) else {
+            return;
+        };
+        if !k.active || k.triggered {
+            eprintln!(
+                "console {}: {}",
+                k.id,
+                if k.active { "already used" } else { "locked" }
+            );
+            let what = if k.active {
+                "console_already_used"
+            } else {
+                "console_locked"
+            };
+            self.console_sound(c, user, what);
+            return;
+        }
+        k.triggered = true;
+        self.console_sound(c, user, "console_activate");
+        let k = &mut self.consoles[c];
+        eprintln!("console {} ({}): used", k.id, k.class);
+        let events = k.events.clone();
+        self.run_events(&events, user);
+    }
+
+    /// Carries out an event list (`Oni_Event`), with `user` as its
+    /// character.
+    pub fn run_events(&mut self, events: &[Event], user: Option<usize>) {
+        let who = user.map_or_else(|| "none".to_string(), |u| self.name_of(u));
+        for e in events {
+            match e {
+                Event::Script(s) => self.script_events.push((s.clone(), vec![who.clone()])),
+                Event::ActivateConsole(id) | Event::DeactivateConsole(id) => {
+                    let on = matches!(e, Event::ActivateConsole(_));
+                    for k in self
+                        .consoles
+                        .iter_mut()
+                        .filter(|k| *id == ALL || k.id == *id)
+                    {
+                        k.active = on;
+                    }
+                }
+                Event::ActivateAlarm(id) => self.trip_alarm(u32::from(*id), user.unwrap_or(0)),
+                Event::LockDoor(id) => self.door_set(i64::from(*id), Some(true), None),
+                Event::UnlockDoor(id) => self.door_set(i64::from(*id), Some(false), None),
+                // (By id only: the original's "every laser" doesn't apply here.)
+                Event::ActivateLaser(id) => self.laser_set(i64::from(*id), "activate", 1.0),
+                Event::DeactivateLaser(id) => self.laser_set(i64::from(*id), "deactivate", 1.0),
+                Event::ActivateTurret(id) => self.turret_set(i64::from(*id), "activate"),
+                Event::DeactivateTurret(id) => self.turret_set(i64::from(*id), "deactivate"),
+                Event::Other(kind, id) => eprintln!("event {kind} {id} (not carried out yet)"),
+            }
+        }
+    }
+
+    /// An alarm of group `group` goes off, caused by fighter `cause`: every
+    /// AI answering that group (not passive, not ignoring the cause) learns
+    /// where the cause is, and its alarm script is due.
+    pub fn trip_alarm(&mut self, group: u32, cause: usize) {
+        if group >= 32 {
+            return;
+        }
+        let Some(c) = self.fighters.get(cause) else {
+            return;
+        };
+        let (team, at, player, now) = (c.team(), c.feet(), c.player, self.now as u64);
+        for (i, f) in self.fighters.iter_mut().enumerate() {
+            if i == cause
+                || f.player
+                || f.passive
+                || !f.alive()
+                || f.ai.alarm_groups & (1 << group) == 0
+            {
+                continue;
+            }
+            let Some(p) = f.ai.perception.as_mut() else {
+                continue;
+            };
+            if p.ignores(i, cause, team, player, false) {
+                continue;
+            }
+            p.perceive(
+                Some(cause),
+                Some(team),
+                Stimulus::Alarm,
+                Strength::Strong,
+                at,
+                0,
+                now,
+            );
+            f.ai.alarmed = true;
+        }
+        eprintln!("alarm {group} tripped");
+    }
+
+    /// The console fighter `i` could use now (Action pressed): the one whose
+    /// marker is nearest its pelvis, if it is in reach.
+    pub(super) fn console_in_reach(&self, i: usize, generous: bool) -> Option<usize> {
+        let f = self.fighters.get(i)?;
+        let pelvis = f.sight_points().pelvis;
+        let (c, k) = self.consoles.iter().enumerate().min_by(|a, b| {
+            a.1.marker
+                .distance_squared(pelvis)
+                .total_cmp(&b.1.marker.distance_squared(pelvis))
+        })?;
+        k.in_reach(pelvis, f.facing.facing, generous).then_some(c)
+    }
+
+    /// One tick of fighter `i` using a console
+    /// (`OCrConsole_*`): come to a stop, walk onto the
+    /// marker, play the console animation, and use it on its action frame.
+    pub(super) fn console_tick(&mut self, i: usize) {
+        let Some(u) = self.fighters[i].console else {
+            return;
+        };
+        let now = self.now as u64;
+        let Some(k) = self.consoles.get(u.console()).cloned() else {
+            self.fighters[i].console = None;
+            return;
+        };
+        let f = &mut self.fighters[i];
+        let ch = f.class.character.clone();
+        let kind = f.motion.kind;
+        if reaction::is_victim(kind) || kind == ty::BLOCK {
+            f.console = None; // knocked out of it
+            return;
+        }
+        match u {
+            Use::Stopping(c) => {
+                if f.motion.state == st::STANDING {
+                    f.console = Some(Use::Walking(c, now + walk_in_ticks()));
+                }
+            }
+            Use::Walking(c, deadline) => {
+                if now > deadline {
+                    f.console = None;
+                    return;
+                }
+                f.facing.desired_facing = k.facing;
+                let (step, there) = walk_in_step(f.feet(), k.stand());
+                if there {
+                    f.facing.facing = k.facing;
+                    f.facing.desired_facing = k.facing;
+                    f.teleport(k.stand());
+                    f.motion.force_stand(&ch);
+                    let anim = if k.punch {
+                        ty::CONSOLE_PUNCH
+                    } else {
+                        ty::CONSOLE
+                    };
+                    if f.motion.request(&ch, Urge::Force, false, anim).is_none() {
+                        f.motion.request(&ch, Urge::Force, false, ty::CONSOLE);
+                    }
+                    f.console = Some(Use::Using(c));
+                } else {
+                    f.physics.feet += step;
+                    if f.motion.kind != ty::CONSOLE_WALK {
+                        f.motion.request(&ch, Urge::Force, false, ty::CONSOLE_WALK);
+                    }
+                }
+            }
+            Use::Using(c) => {
+                if !matches!(kind, ty::CONSOLE | ty::CONSOLE_PUNCH) {
+                    f.console = None;
+                    return;
+                }
+                let len = f.motion.length().saturating_sub(1);
+                let fire = f.motion.current().action_frame.unwrap_or(len).min(len);
+                if f.motion.frame >= fire {
+                    f.console = None;
+                    self.activate_console(c, Some(i));
+                    if matches!(self.fighters[i].ai.brain, Some(Brain::Agent(_))) {
+                        self.with_agent(i, |a, cx| a.console_used(cx));
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
