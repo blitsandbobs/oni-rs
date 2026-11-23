@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 
 use glam::Vec3;
 
-use super::World;
+use super::{World, PLAYER};
 use crate::ai::perception;
 
 /// The longest code the typing is kept for (`MAX_CHEAT_STRING`).
@@ -189,7 +189,7 @@ impl World {
 
     /// `ONrCheater`: carries one out; whether it is now on.
     fn cheat(&mut self, cheat: Cheat) -> bool {
-        if !self.fighters.first().is_some_and(|f| f.player) {
+        if !self.player().is_some() {
             return false;
         }
         match cheat {
@@ -200,14 +200,14 @@ impl World {
             // Back to a size from its class's range.
             Cheat::Behemoth if self.cheats.behemoth => {
                 self.cheats.behemoth = false;
-                let (lo, hi) = self.fighters[0].motion.tuning.scale;
+                let (lo, hi) = self.fighters[PLAYER].motion.tuning.scale;
                 let r = self.roll();
-                self.fighters[0].set_scale(lo + (hi - lo) * r);
+                self.fighters[PLAYER].set_scale(lo + (hi - lo) * r);
                 return false;
             }
             _ => {}
         }
-        let p = &mut self.fighters[0];
+        let p = &mut self.fighters[PLAYER];
         let c = &mut self.cheats;
         let toggle = |b: &mut bool| {
             *b = !*b;
@@ -284,7 +284,7 @@ impl World {
     fn weapons_locker(&mut self) {
         let mut names: Vec<String> = self.armory.classes.by_name.keys().cloned().collect();
         names.sort();
-        let at = self.fighters[0].feet();
+        let at = self.fighters[PLAYER].feet();
         let n = names.len().max(1) as f32;
         for (i, name) in names.iter().enumerate() {
             let theta = i as f32 * std::f32::consts::TAU / n;
@@ -309,7 +309,7 @@ impl World {
             f.big_head = big_head;
         }
         let now = self.now as u64;
-        if let Some(p) = self.fighters.first_mut().filter(|f| f.player) {
+        if let Some(p) = self.player_mut() {
             p.cheat_invincible = invincible;
             p.cheat_unstoppable = unstoppable;
             p.cheat_knockdown_resistant = behemoth;

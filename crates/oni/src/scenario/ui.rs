@@ -161,8 +161,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         t.set(
             "hits",
             host.world
-                .fighters
-                .first()
+                .player()
                 .map(|p| p.hits.to_vec())
                 .unwrap_or_default(),
         )?;

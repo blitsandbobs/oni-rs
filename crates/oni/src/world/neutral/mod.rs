@@ -14,7 +14,7 @@ use std::rc::Rc;
 use glam::Vec3;
 
 use super::voices::{speech, Line as Speech};
-use super::World;
+use super::{World, PLAYER};
 use crate::ai::goals::Goal;
 use crate::ai::perception::{Alert, Relation, Stimulus, Strength};
 use crate::ai::Brain;
@@ -349,8 +349,7 @@ impl World {
 
     /// Whether the player could talk to someone now (the "nci" prompt).
     pub(super) fn neutral_prompt(&self) -> bool {
-        self.fighters.first().is_some_and(|p| p.talk.with.is_some())
-            || self.neutral_candidate(0).is_some()
+        self.player().is_some_and(|p| p.talk.with.is_some()) || self.neutral_candidate(0).is_some()
     }
 
     /// Fighter `who` pressed Action: a neutral character by it starts (or
@@ -638,7 +637,7 @@ impl World {
         }
         self.neutral_runs
             .retain(|&i, _| self.fighters.get(i).is_some_and(|f| f.alive()));
-        for i in 1..self.fighters.len() {
+        for i in self.non_players() {
             let f = &self.fighters[i];
             if !self.is_agent(i) || !f.alive() || f.motion.dying || f.passive {
                 continue;
@@ -681,7 +680,7 @@ impl World {
     /// ends it, moving held a while ends it, and what would act is held
     /// back meanwhile. Returns the keys left.
     pub(super) fn neutral_keys(&mut self, controls: u32) -> u32 {
-        let Some(p) = self.fighters.first() else {
+        let Some(p) = self.player() else {
             return controls;
         };
         if p.talk.with.is_none() {
@@ -690,7 +689,7 @@ impl World {
         if controls & ABORT_KEYS != 0 {
             self.neutral_stop(0, false, true, false, true);
         } else if controls & STOP_KEYS != 0 {
-            let p = &mut self.fighters[0];
+            let p = &mut self.fighters[PLAYER];
             if !p.talk.uninterruptable {
                 p.talk.keyabort += 2;
             }
@@ -698,10 +697,10 @@ impl World {
                 self.neutral_stop(0, false, true, false, true);
             }
         } else {
-            let p = &mut self.fighters[0];
+            let p = &mut self.fighters[PLAYER];
             p.talk.keyabort = p.talk.keyabort.saturating_sub(2);
         }
-        if self.fighters[0].talk.with.is_some() {
+        if self.fighters[PLAYER].talk.with.is_some() {
             controls & !LOCKOUT_KEYS
         } else {
             controls

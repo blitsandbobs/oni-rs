@@ -32,7 +32,7 @@ const PAUSE_VOLUME_CUT: f32 = 0.5;
 impl World {
     /// What the HUD shows of the player now.
     pub fn hud_player(&self) -> Option<Player> {
-        let p = self.fighters.first().filter(|p| p.player && !p.gone)?;
+        let p = self.player().filter(|p| !p.gone)?;
         let gun = |w: usize, in_hand: bool| {
             let g = &self.armory.weapons[w];
             Gun {
@@ -75,7 +75,7 @@ impl World {
     /// ticks): the player's hit ring fades, the meters follow, an unread
     /// objective is prompted with its sound.
     pub(super) fn hud_tick(&mut self) {
-        if let Some(p) = self.fighters.first_mut() {
+        if let Some(p) = self.player_mut() {
             for h in &mut p.hits {
                 *h = h.saturating_sub(hud::HITS_FADE);
             }
@@ -98,7 +98,7 @@ impl World {
     /// low on health.
     fn autoprompt_events(&self) -> Vec<&'static str> {
         let mut out = Vec::new();
-        let Some(p) = self.fighters.first().filter(|p| p.player && p.alive()) else {
+        let Some(p) = self.player().filter(|p| p.alive()) else {
             return out;
         };
         if self
@@ -141,10 +141,10 @@ impl World {
     pub fn pause_toggle(&mut self) {
         let was = self.hud.pause.is_some();
         // (Not in a cutscene, nor dead: `ONiGameState_ProcessMiscActions`.)
-        if !was && (self.cutscene.on || self.fighters.first().is_some_and(|p| !p.alive())) {
+        if !was && (self.cutscene.on || self.player().is_some_and(|p| !p.alive())) {
             return;
         }
-        let (lsi, weapon) = match self.fighters.first() {
+        let (lsi, weapon) = match self.player() {
             Some(p) => (
                 p.inventory.lsi,
                 p.hand

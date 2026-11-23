@@ -27,6 +27,7 @@ use crate::ai::navigate::Navigator;
 use crate::ai::perception::Alert;
 use crate::ai::{level, Brain};
 use crate::app::game;
+use crate::world::PLAYER;
 use crate::{geom, json};
 
 // --- arguments ------------------------------------------------------------------
@@ -88,7 +89,7 @@ fn fighter(host: &mut dyn Host, v: Option<&Value>) -> Option<usize> {
         // (By script id: the player 0, a `chr_create`d character its setup's.)
         let world = host.world();
         if i == 0 {
-            return (!world.fighters.is_empty()).then_some(0);
+            return (!world.fighters.is_empty()).then_some(PLAYER);
         }
         return world
             .fighters
@@ -103,14 +104,14 @@ fn fighter(host: &mut dyn Host, v: Option<&Value>) -> Option<usize> {
         !f.gone
             && match &f.brain {
                 Some(Brain::Agent(a)) => a.name == name,
-                _ => i == 0 && !player.is_empty() && player == name,
+                _ => i == PLAYER && !player.is_empty() && player == name,
             }
     })
 }
 
 /// An AI character argument (the `ai2_*` commands don't take the player).
 fn ai(host: &mut dyn Host, v: Option<&Value>) -> Option<usize> {
-    fighter(host, v).filter(|&i| i != 0)
+    fighter(host, v).filter(|&i| i != PLAYER)
 }
 
 // --- trigger volumes -------------------------------------------------------------
@@ -265,7 +266,7 @@ pub fn events(state: &mut State, host: &mut dyn Host) -> Vec<(String, Vec<String
         // level — by its placement's.)
         let (combat, name) = match &f.brain {
             Some(Brain::Agent(a)) => (matches!(a.goal, Goal::Combat(_)), a.name.clone()),
-            _ if id == 0 && f.player => (false, world.player_name.clone()),
+            _ if id == PLAYER => (false, world.player_name.clone()),
             _ => continue,
         };
         let Some(scripts) = state.scripts.get(&id) else {
@@ -327,7 +328,7 @@ pub fn events(state: &mut State, host: &mut dyn Host) -> Vec<(String, Vec<String
             .map_or(v.teams, |p| p.teams);
         let (id, player_only) = (v.id, v.flags & tv::PLAYER_ONLY != 0);
         for &(i, feet, top, team) in &bodies {
-            if player_only && i != 0 {
+            if player_only && i != PLAYER {
                 continue;
             }
             let hit = teams & team != 0 && tr.volumes[vi].crossed(feet, top);
@@ -418,7 +419,7 @@ fn script_move(
             s.face = face;
         }
         Some(Brain::Agent(ag)) => ag.script_move(at, WITHIN, face, look, alert, None),
-        _ if id == 0 => state.warn(format!(
+        _ if id == PLAYER => state.warn(format!(
             "{what}: cannot move the player without ai2_takecontrol 1"
         )),
         _ => {}

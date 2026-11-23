@@ -217,7 +217,8 @@ pub struct Fighter {
     /// Controls this tick (held / pressed / released).
     pub buttons: Buttons,
     pub quirks: Quirks,
-    /// A player character (vs. an AI / dummy).
+    /// The player (always fighter [`world::PLAYER`]); every other fighter is
+    /// an AI character.
     pub player: bool,
     /// World placement matrix (rotation + pelvis origin), rebuilt each tick.
     pub placement: Mat4,
@@ -300,8 +301,9 @@ pub struct Fighter {
     /// poisoned and its count toward the next dose.
     poison_last: u64,
     poison_count: i32,
-    /// A passive fighter (training dummy): stands and takes hits, never deals
-    /// damage (its swings, if any, are ignored by hit resolution).
+    /// Passive (`AI2cFlag_Passive`: `ai2_passive`, a cutscene): it does
+    /// nothing and notices nothing, and deals no damage. A training dummy is
+    /// a passive AI character with no brain.
     pub passive: bool,
     /// Pending knockback displacement, applied a share per tick.
     pub knockback: Vec3,
@@ -1600,9 +1602,9 @@ impl Fighter {
         }
     }
 
-    /// Controls for a passive training dummy: none — except that after lying
-    /// on the ground for a while it presses forward once to get up. This
-    /// stands in for the AI's daze timer until AI drives characters.
+    /// Controls for a training dummy (passive, no brain): none — except that
+    /// after lying on the ground for a while it presses forward once to get
+    /// up, standing in for the daze timer a brain would run.
     pub fn dummy_controls(&mut self) -> u32 {
         let lying = matches!(self.motion.state, st::FALLEN_BACK | st::FALLEN_FRONT)
             && !reaction::is_victim(self.motion.kind);

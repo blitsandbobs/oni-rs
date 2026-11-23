@@ -324,7 +324,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .world
             .fighters
             .get(id)
-            .and_then(|f| if id == 0 { Some(0) } else { f.script_id }))
+            .and_then(|f| if id == PLAYER { Some(0) } else { f.script_id }))
     })?;
 
     // The AI's difficulty: "easy", "normal" or "hard".

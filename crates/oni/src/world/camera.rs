@@ -167,7 +167,7 @@ impl World {
     /// normalized (the correct aim vector is kept apart from it, for the
     /// camera's sake).
     fn camera_vector(&self) -> Option<Vec3> {
-        let p = self.fighters.first()?;
+        let p = self.player()?;
         let quarter = std::f32::consts::FRAC_PI_2;
         let lr = p.aim.lr.clamp(-quarter, quarter);
         let ud = p.aim.ud.clamp(-quarter, quarter);
@@ -187,7 +187,7 @@ impl World {
     /// back along the camera direction (looking steeply up, swung toward
     /// straight up), raised by the height and canter, never below the feet.
     fn follow_goal(&self, canter: f32, distance: f32) -> Vec3 {
-        let Some(p) = self.fighters.first() else {
+        let Some(p) = self.player() else {
             return Vec3::ZERO;
         };
         let at = p.feet();
@@ -205,14 +205,13 @@ impl World {
     }
 
     fn follow_focus(&self) -> Vec3 {
-        self.fighters
-            .first()
+        self.player()
             .map_or(Vec3::ZERO, |p| p.feet() + Vec3::Y * self.camera.height)
     }
 
     /// Following again, snapped into place (`CArFollow_Enter`, `cm_reset`).
     pub fn camera_follow(&mut self) {
-        let armed = self.fighters.first().is_some_and(|p| p.hand.is_some());
+        let armed = self.player().is_some_and(|p| p.hand.is_some());
         let canter = if armed {
             self.camera.canter_weapon
         } else {
@@ -381,7 +380,7 @@ impl World {
                     }
                 }
                 angle = angle.rem_euclid(tau);
-                if let Some(p) = self.fighters.first() {
+                if let Some(p) = self.player() {
                     let yaw = angle + p.aim.lr + p.facing.aim();
                     let mut back = Vec3::new(yaw.sin(), 0.0, yaw.cos()) * self.camera.distance;
                     back.y -= self.camera.canter_unarmed;
@@ -404,7 +403,7 @@ impl World {
     /// distance shortens looking down with a gun, and the camera and its
     /// focus ease toward their goals.
     fn follow_tick(&mut self, mut canter: f32, mut distance: f32, rigid: bool) {
-        if let Some(p) = self.fighters.first() {
+        if let Some(p) = self.player() {
             let armed = p.hand.is_some();
             let mut want = if armed {
                 self.camera.canter_weapon
@@ -474,7 +473,7 @@ impl World {
     /// what is wholly below the feet, nor (the plane test) what the camera
     /// and the player are on the same side of.
     fn jello_track(&mut self) {
-        let Some(p) = self.fighters.first() else {
+        let Some(p) = self.player() else {
             return;
         };
         let v = self.camera.view;

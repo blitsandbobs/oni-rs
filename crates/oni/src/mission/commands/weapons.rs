@@ -240,7 +240,7 @@ pub(super) fn dispatch(
             // the player is — stopping within 12 of her; each new path heads
             // for where she is then.)
             let world = host.world();
-            let Some(player) = world.fighters.first().map(|p| p.feet()) else {
+            let Some(player) = world.player().map(|p| p.feet()) else {
                 return nil();
             };
             let who: Vec<usize> = match a(0) {

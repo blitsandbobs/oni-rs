@@ -1211,7 +1211,7 @@ impl State {
         // (With a gun the mouse moves at the gun's aiming speed × ½.)
         let sens = sens * pw.world.aiming_speed(0).map_or(1.0, |s| s * 0.5);
         let look = controls & key::LOOK != 0;
-        if let Some(player) = pw.world.fighters.first_mut() {
+        if let Some(player) = pw.world.player_mut() {
             let turn = (-dx * sens).clamp(-std::f32::consts::PI, std::f32::consts::PI);
             if look {
                 // Look mode: the mouse turns the aim off the facing.

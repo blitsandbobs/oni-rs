@@ -250,8 +250,12 @@ const SETTLE_STILL: u32 = 120;
 const SETTLE_DYING: u32 = 60 * 15;
 const FALL_NO_CORPSE: u16 = fighter::MAX_AIR_FRAMES + 30;
 
+/// The player's index in [`World::fighters`]: the first fighter spawned is
+/// the player, and fighters are never removed (a deleted one is `gone`).
+pub const PLAYER: usize = 0;
+
 /// All fighters in the level + the static collision mesh new capsules resolve
-/// against. Fighter 0 is the player by convention.
+/// against. Fighter [`PLAYER`] is the player.
 pub struct World {
     pub fighters: Vec<Fighter>,
     /// Reproduce the original's known bugs (`--faithful`)?
@@ -446,8 +450,8 @@ impl World {
     }
 
     /// Spawns a fighter of `kind` with its pelvis origin at `pos`, facing
-    /// `facing_yaw` (radians). `passive` marks a training dummy (no attacks).
-    /// The first fighter spawned is the player. Returns the new fighter's index.
+    /// `facing_yaw` (radians). `passive`: it starts passive (a training
+    /// dummy). The first fighter spawned is the player ([`PLAYER`]). Returns the new fighter's index.
     pub fn spawn(&mut self, kind: &CharKind, pos: Vec3, facing_yaw: f32, passive: bool) -> usize {
         let player = self.fighters.is_empty();
         let mut f = Fighter::new(
@@ -1239,7 +1243,7 @@ impl World {
         melee: Option<Rc<Profile>>,
     ) {
         let level = self.level_ai.clone();
-        let player_team = self.fighters.first().map_or(Team::Konoko, |p| p.team());
+        let player_team = self.player().map_or(Team::Konoko, |p| p.team());
         let enemy_hp = self.difficulty.enemy_hp;
         let Some(f) = self.fighters.get_mut(id) else {
             return;
@@ -1386,16 +1390,12 @@ impl World {
                     let len = lasers::BEAM_LENGTH;
                     chrphys::level_ray(&env, from, dir * len).map_or(len, |h| h.fraction * len)
                 });
-                let hit = self
-                    .fighters
-                    .first()
-                    .filter(|p| p.player && !p.gone)
-                    .and_then(|p| {
-                        p.body_spheres()
-                            .iter()
-                            .filter_map(|&(_, c, r)| lasers::ray_sphere(from, dir, reach, c, r))
-                            .min_by(f32::total_cmp)
-                    });
+                let hit = self.fighters.get(PLAYER).filter(|p| !p.gone).and_then(|p| {
+                    p.body_spheres()
+                        .iter()
+                        .filter_map(|&(_, c, r)| lasers::ray_sphere(from, dir, reach, c, r))
+                        .min_by(f32::total_cmp)
+                });
                 let len = hit.unwrap_or(reach);
                 let l = &mut self.lasers[k];
                 self.beams
@@ -1670,7 +1670,7 @@ impl World {
     pub fn name_of(&self, i: usize) -> String {
         match self.fighters.get(i).and_then(|f| f.brain.as_ref()) {
             Some(Brain::Agent(a)) => a.name.clone(),
-            _ if i == 0 => self.player_name.clone(),
+            _ if i == PLAYER => self.player_name.clone(),
             _ => format!("fighter{i}"),
         }
     }
@@ -1940,7 +1940,7 @@ impl World {
     /// now, and — while on — those spawned later.
     pub fn set_all_passive(&mut self, on: bool) {
         self.all_passive = on;
-        for id in 1..self.fighters.len() {
+        for id in self.non_players() {
             self.set_passive(id, on);
         }
     }
@@ -2110,12 +2110,21 @@ impl World {
         }
     }
 
-    /// The player fighter (index 0), if any.
+    /// The player fighter, if one is spawned yet.
     pub fn player(&self) -> Option<&Fighter> {
-        self.fighters.first()
+        self.fighters.get(PLAYER)
     }
 
-    /// Advances one tick: the player (fighter 0) from `controls`, everyone
+    pub fn player_mut(&mut self) -> Option<&mut Fighter> {
+        self.fighters.get_mut(PLAYER)
+    }
+
+    /// The indices of every fighter but the player.
+    pub fn non_players(&self) -> std::ops::Range<usize> {
+        PLAYER + 1..self.fighters.len()
+    }
+
+    /// Advances one tick: the player from `controls`, everyone
     /// else idle; then melee hits between them are resolved and the chosen
     /// reactions played.
     pub fn step(&mut self, controls: u32) {
@@ -2131,7 +2140,7 @@ impl World {
         for i in 0..self.fighters.len() {
             self.console_tick(i);
         }
-        if self.fighters.first().is_some_and(|p| p.console.is_some()) {
+        if self.player().is_some_and(|p| p.console.is_some()) {
             controls = 0;
         }
         self.perceive();
@@ -2207,25 +2216,24 @@ impl World {
         let action = controls & key::ACTION != 0 && self.input.last & key::ACTION == 0;
         self.input.last = controls;
         let mut controls = controls;
-        if let Some(p) = self.fighters.first_mut() {
+        if let Some(p) = self.player_mut() {
             p.look_tick(controls & key::LOOK != 0);
         }
         // Tab pressed: a hypo (`LIc_BitMask_Hypo`).
         if controls & key::HYPO != 0
             && self.input.last_hypo_key == 0
-            && self.fighters.first().is_some_and(|p| p.alive())
+            && self.player().is_some_and(|p| p.alive())
         {
             self.use_hypo(0);
         }
         self.input.last_hypo_key = controls & key::HYPO;
         if action
             && self
-                .fighters
-                .first()
+                .player()
                 .is_some_and(|p| p.console.is_none() && p.alive())
         {
             if let Some(c) = self.console_in_reach(0, false) {
-                self.fighters[0].console = Some(consoles::Use::Stopping(c));
+                self.fighters[PLAYER].console = Some(consoles::Use::Stopping(c));
                 controls &= !key::ACTION;
             } else if self.door_action(0) || self.neutral_action(0) {
                 controls &= !key::ACTION;
@@ -2291,7 +2299,7 @@ impl World {
             .collect();
         // The player's strikes may become throws: tell it who it could throw.
         let sense = self.throw_sense(0);
-        if let Some(p) = self.fighters.first_mut() {
+        if let Some(p) = self.player_mut() {
             p.motion.throw_sense = sense;
         }
         // With a gun, the fire buttons shoot instead of striking: an empty
@@ -2300,7 +2308,7 @@ impl World {
         for i in 0..self.fighters.len() {
             match self.fighters[i].film.as_ref().map(|p| p.peek()) {
                 Some(keys) => self.check_empty(i, keys.unwrap_or(0)),
-                None if i == 0 => self.check_empty(0, controls),
+                None if i == PLAYER => self.check_empty(PLAYER, controls),
                 None => {}
             }
         }
@@ -2350,9 +2358,9 @@ impl World {
                 moves.push(m);
                 continue;
             }
-            let (held, pressed) = if i == 0 && ai_control {
+            let (held, pressed) = if i == PLAYER && ai_control {
                 (f.npc_controls(target), 0)
-            } else if i == 0 {
+            } else if i == PLAYER {
                 (anim::input::fire_as_melee(controls, armed, alternate), 0)
             } else if let Some(d) = decisions[i] {
                 f.follow(&d);
@@ -2476,7 +2484,7 @@ impl World {
 
     fn remove_deleted_dead(&mut self) {
         // Bodies of classes that delete their dead go after the delay.
-        for i in 1..self.fighters.len() {
+        for i in self.non_players() {
             let f = &mut self.fighters[i];
             // (Death-locked: it dies, but its body stays — `chr_death_lock`.)
             if f.gone || f.death.lock || f.death.delete == 0 || !(f.motion.dying || f.hp <= 0) {
@@ -2528,7 +2536,7 @@ impl World {
         // camera following, from their ear (feet across, head high), turned
         // with their facing; else (a script's camera) from the camera.
         let following = matches!(self.camera.mode, camera::Mode::Follow { .. });
-        match self.fighters.first() {
+        match self.player() {
             Some(p) if following => {
                 let feet = p.feet();
                 let head = p

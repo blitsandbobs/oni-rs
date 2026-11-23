@@ -157,8 +157,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         let w = &host.world;
         Ok(!w.cutscene.on
             && w.input.enabled
-            && w.fighters
-                .first()
+            && w.player()
                 .is_some_and(|p| p.env_anim.is_none() && !p.motion.dying && p.hp > 0))
     })?;
 

@@ -2,7 +2,7 @@
 //! outcome, splash screens the scripts ask for, and save points
 //! (`save_game` keeps the player; `restore_game` puts them back).
 
-use super::World;
+use super::{World, PLAYER};
 use crate::app::game::{Continue, Persist};
 
 /// Where the level stands: its outcome (`win`: true, `lose`: false), a
@@ -33,7 +33,7 @@ impl World {
                 self.hud.messages.print(&t, None, AUTOSAVE_MESSAGE);
             }
         }
-        let Some(p) = self.fighters.first() else {
+        let Some(p) = self.player() else {
             return;
         };
         let gun = |w: Option<usize>| {
@@ -81,7 +81,7 @@ impl World {
             return;
         }
         {
-            let p = &mut self.fighters[0];
+            let p = &mut self.fighters[PLAYER];
             p.hp = if p.max_hp == c.max_hp {
                 c.hp
             } else {
@@ -90,7 +90,7 @@ impl World {
         }
         self.teleport(0, c.position, Some(c.facing));
         self.reset_inventory(0);
-        let i = &mut self.fighters[0].inventory;
+        let i = &mut self.fighters[PLAYER].inventory;
         (i.ammo, i.cells, i.hypos, i.shield, i.invisibility, i.lsi) =
             (c.ammo, c.cells, c.hypos, c.shield, c.invisibility, c.lsi);
         // The guns: the one put away, then the holstered, then the one in
@@ -100,7 +100,7 @@ impl World {
                 continue;
             };
             if self.give_weapon(0, class) {
-                if let Some(w) = self.fighters[0].hand {
+                if let Some(w) = self.fighters[PLAYER].hand {
                     self.armory.weapons[w].ammo = *ammo;
                 }
                 if let Some(m) = magic {

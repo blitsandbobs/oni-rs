@@ -213,7 +213,7 @@ impl World {
             }
             return;
         }
-        let Some(p) = self.fighters.first().filter(|f| f.player) else {
+        let Some(p) = self.player() else {
             return;
         };
         let (hp, max, invis) = (

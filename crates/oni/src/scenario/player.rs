@@ -133,7 +133,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // Snaps the player's body (and its facing target) to an absolute yaw
     // (degrees).
     r.def("facing", |_, host, deg: f32| {
-        if let Some(p) = host.world.fighters.first_mut() {
+        if let Some(p) = host.world.player_mut() {
             p.facing = Facing::new(deg.to_radians());
         }
         Ok(())
@@ -142,7 +142,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // Nudges the player's facing target by `delta` degrees; the body slews toward
     // it over the next ticks (as the mouse turns).
     r.def("turn", |_, host, delta: f32| {
-        if let Some(p) = host.world.fighters.first_mut() {
+        if let Some(p) = host.world.player_mut() {
             p.facing.adjust_desired(delta.to_radians());
         }
         Ok(())
@@ -197,7 +197,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
 
     // The player's look-mode turn (radians).
     r.def("aim_lr", |_, host, v: Option<f32>| {
-        let Some(p) = host.world.fighters.first_mut() else {
+        let Some(p) = host.world.player_mut() else {
             return Ok(0.0);
         };
         if let Some(v) = v {

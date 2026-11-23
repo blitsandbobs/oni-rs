@@ -13,7 +13,7 @@ use crate::particles::effect::{Cause, Data};
 use glam::{Mat3, Mat4, Vec3};
 use oni_schema::files::{GameSettingsFile, ItemsFile, ObjectAnimationsFile, TextureFlagsFile};
 
-use super::World;
+use super::{World, PLAYER};
 use crate::ai::goals::{FreeGun, GunView, Projectile, Spread};
 use crate::ai::perception::{Relation, Stimulus, Strength, Team};
 use crate::ai::Brain;
@@ -1437,7 +1437,7 @@ impl World {
                 self.event_sound(event, None);
             }
         }
-        if give > 0 && who == 0 && self.fighters[who].player {
+        if give > 0 && who == PLAYER {
             self.hud.item_met(kind as u32);
             self.keep_unlocks();
         }
@@ -1773,7 +1773,7 @@ impl World {
     /// gun, widened by the difficulty if it is the player's enemy; players
     /// shoot true.
     pub(super) fn inaccuracies(&self) -> Vec<f32> {
-        let player_team = self.fighters.first().map(|p| p.team());
+        let player_team = self.player().map(|p| p.team());
         self.fighters
             .iter()
             .map(|f| {
@@ -1884,7 +1884,7 @@ impl World {
     /// Fighter `who` takes gun `w` into its hand, dropping what it held.
     pub fn take_weapon(&mut self, who: usize, w: usize) {
         // (The player's first of a class: its message, `ONrInGameUI_NewWeapon`.)
-        if who == 0 && self.fighters[who].player {
+        if who == PLAYER {
             let instance = self.armory.weapons[w].class.instance.clone();
             self.hud.new_weapon(&instance);
             let class = self.armory.weapons[w].class.name.clone();

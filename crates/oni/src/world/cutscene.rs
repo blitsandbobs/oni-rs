@@ -85,7 +85,7 @@ impl World {
         self.sound_enabled(true);
         self.cutscene.letterbox = true;
         self.input.enabled = false;
-        if let Some(f) = self.fighters.first_mut() {
+        if let Some(f) = self.player_mut() {
             f.motion.exit_fight_mode();
             if !keep.animation {
                 let ch = f.character.clone();
@@ -122,7 +122,7 @@ impl World {
         self.camera.jello = true;
         self.hud.cinematics.clear();
         self.set_all_passive(false);
-        if self.fighters.first().is_some_and(|f| f.hand.is_none()) {
+        if self.player().is_some_and(|f| f.hand.is_none()) {
             self.force_holster(0, false);
         }
     }

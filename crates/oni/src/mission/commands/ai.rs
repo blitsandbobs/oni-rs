@@ -101,7 +101,7 @@ pub(super) fn dispatch(
                 match host.world().fighters[id].brain.as_mut() {
                     Some(Brain::Agent(ag)) => ag.mode = mode,
                     Some(Brain::Steer(s)) => s.mode = mode,
-                    _ if id == 0 => state.warn(
+                    _ if id == PLAYER => state.warn(
                         "ai2_setmovementmode: cannot move the player without ai2_takecontrol 1"
                             .into(),
                     ),

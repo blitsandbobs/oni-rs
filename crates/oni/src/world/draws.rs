@@ -543,7 +543,7 @@ impl World {
         // at the sight's end — the targeted one on a character — sized by
         // the class: a fixed 5, 0.7 × distance^0.3 (half scale), or 0.03 ×
         // distance (no scale), times its own scale.
-        if let Some(c) = class.filter(|_| who == 0) {
+        if let Some(c) = class.filter(|_| who == PLAYER) {
             let sprite = if s.target == SightTarget::Character {
                 c.cursor_targeted.as_ref()
             } else {

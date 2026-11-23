@@ -48,7 +48,7 @@ use crate::render::frame::WorldFrame;
 use crate::render::gltf::Scene;
 use crate::render::{Gpu, Renderer};
 use crate::world::classes::Classes;
-use crate::world::{CharKind, World};
+use crate::world::{CharKind, World, PLAYER};
 use crate::{Cast, CharView};
 
 /// Everything a script drives: one level, a world of fighters, a camera, and a

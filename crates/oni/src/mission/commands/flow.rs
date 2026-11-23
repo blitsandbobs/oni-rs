@@ -60,7 +60,7 @@ pub(super) fn dispatch(
             let on = truthy(a(0));
             let world = host.world();
             world.input.ai_control = on;
-            if let Some(p) = world.fighters.first_mut() {
+            if let Some(p) = world.player_mut() {
                 if on {
                     p.facing.facing_modifier = 0.0;
                     p.brain = Some(Brain::Steer(Box::default()));
@@ -112,8 +112,7 @@ pub(super) fn dispatch(
             // player — and keeps looking as she moves.)
             let world = host.world();
             let Some(player) = world
-                .fighters
-                .first()
+                .player()
                 .map(|p| p.feet() + Vec3::Y * p.pelvis_height())
             else {
                 return nil();

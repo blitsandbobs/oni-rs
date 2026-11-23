@@ -122,7 +122,7 @@ impl World {
         let cam = &self.camera;
         let (eye, look) = (cam.view.location, cam.view.view.normalize_or_zero());
         let (fov, far) = (cam.fov, cam.far);
-        for i in 1..self.fighters.len() {
+        for i in self.non_players() {
             let f = &self.fighters[i];
             if f.gone
                 || !f.death.settled
