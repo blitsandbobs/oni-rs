@@ -6,6 +6,8 @@
 use std::collections::VecDeque;
 
 use glam::{Mat3, Mat4, Vec3};
+use oni_schema::files;
+use oni_schema::files::ShootSkill;
 
 /// A class's shooting skill for one weapon slot.
 #[derive(Clone, Copy, Debug, Default)]
@@ -24,7 +26,7 @@ pub struct Skill {
 }
 
 impl Skill {
-    pub fn from_file(s: &oni_schema::files::ShootSkill) -> Skill {
+    pub fn from_file(s: &ShootSkill) -> Skill {
         Skill {
             recoil_compensation: s.recoil_compensation,
             best_aiming_sine: s.best_aiming_sine,
@@ -67,7 +69,7 @@ impl Default for Params {
 }
 
 impl Params {
-    pub fn from_file(t: &oni_schema::files::Targeting) -> Params {
+    pub fn from_file(t: &files::Targeting) -> Params {
         Params {
             startle_ratio: t.startle_miss_ratio,
             startle_distance: t.startle_miss_distance,

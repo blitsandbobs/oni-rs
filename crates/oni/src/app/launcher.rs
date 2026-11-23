@@ -6,12 +6,15 @@
 //! an embedded font (Rajdhani, SIL OFL: `assets/launcher/OFL.txt`), as no
 //! game art exists yet.
 
-use crate::render::{OverlayDraw, Renderer};
-use crate::Gpu;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+
+use oni_convert::source::Problem;
+
+use crate::render::{OverlayDraw, Renderer};
+use crate::{install, Gpu};
 
 const BACKGROUND: &[u8] = include_bytes!("../../assets/launcher/background.jpeg");
 const FONT: &[u8] = include_bytes!("../../assets/launcher/Rajdhani-SemiBold.ttf");
@@ -46,7 +49,7 @@ pub enum Ask {
 
 /// An install running: its progress, its cancel, its outcome.
 struct Job {
-    step: Arc<Mutex<crate::install::Step>>,
+    step: Arc<Mutex<install::Step>>,
     cancel: Arc<AtomicBool>,
     outcome: Arc<Mutex<Option<Result<PathBuf, String>>>>,
 }
@@ -83,7 +86,7 @@ impl Launcher {
     /// Starts installing from `path`.
     pub fn start(&mut self, path: PathBuf) {
         let job = Job {
-            step: Arc::new(Mutex::new(crate::install::Step {
+            step: Arc::new(Mutex::new(install::Step {
                 what: "Checking the game files".into(),
                 done: 0.0,
             })),
@@ -92,7 +95,7 @@ impl Launcher {
         };
         let (step, cancel, outcome) = (job.step.clone(), job.cancel.clone(), job.outcome.clone());
         std::thread::spawn(move || {
-            let r = crate::install::install_from(&path, &mut |s| {
+            let r = install::install_from(&path, &mut |s| {
                 if let Ok(mut st) = step.lock() {
                     *st = s;
                 }
@@ -116,7 +119,7 @@ impl Launcher {
     /// (scenario screenshots).
     pub fn show_progress(&mut self, what: &str, done: f32) {
         self.phase = Phase::Working(Job {
-            step: Arc::new(Mutex::new(crate::install::Step {
+            step: Arc::new(Mutex::new(install::Step {
                 what: what.to_string(),
                 done,
             })),
@@ -135,7 +138,7 @@ impl Launcher {
         match outcome {
             Ok(root) => Some(root),
             Err(e) => {
-                let error = (e != oni_convert::source::Problem::Cancelled.to_string()).then_some(e);
+                let error = (e != Problem::Cancelled.to_string()).then_some(e);
                 self.phase = Phase::Choose { error };
                 None
             }
@@ -245,14 +248,10 @@ impl Launcher {
                 }
             }
             Phase::Working(job) => {
-                let step = job
-                    .step
-                    .lock()
-                    .map(|s| s.clone())
-                    .unwrap_or(crate::install::Step {
-                        what: String::new(),
-                        done: 0.0,
-                    });
+                let step = job.step.lock().map(|s| s.clone()).unwrap_or(install::Step {
+                    what: String::new(),
+                    done: 0.0,
+                });
                 out.extend(self.text(renderer, gpu, "INSTALLING ONI", TITLE, ui, left, y, ACCENT));
                 y += TITLE + 12.0;
                 out.extend(self.text(renderer, gpu, &step.what, BODY, ui, left, y, TEXT));

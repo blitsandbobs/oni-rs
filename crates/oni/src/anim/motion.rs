@@ -23,10 +23,11 @@ use std::rc::Rc;
 
 use glam::{Quat, Vec3};
 
+use crate::angle::wrap_2pi as wrap;
 use crate::anim::collection::AnimCollection;
 use crate::anim::reaction::{self, Victim};
-use crate::anim::throw;
 use crate::anim::types::{flag, shortcut, st, ty, var};
+use crate::anim::{collection, throw};
 use crate::quirks::Quirks;
 use crate::skel::{self, Character, Clip};
 
@@ -267,8 +268,6 @@ fn continues(cur: u16, next: u16) -> bool {
         )
 }
 
-use crate::angle::wrap_2pi as wrap;
-
 impl Motion {
     /// A character standing at rest.
     pub fn new(coll: Rc<AnimCollection>, tuning: ClassTuning) -> Motion {
@@ -373,7 +372,7 @@ impl Motion {
         if self.playing_own() {
             self.coll.end_interpolation(self.clip, to)
         } else {
-            crate::anim::collection::blend_between(self.current(), self.clip_of(to), false)
+            collection::blend_between(self.current(), self.clip_of(to), false)
         }
     }
 
@@ -947,11 +946,7 @@ impl Motion {
             if Rc::ptr_eq(&coll, &self.coll) {
                 self.blend_into(clip)
             } else {
-                crate::anim::collection::blend_between(
-                    self.current(),
-                    &coll.entries[clip].clip,
-                    false,
-                )
+                collection::blend_between(self.current(), &coll.entries[clip].clip, false)
             }
         });
         let turn = self.leave_clip(true);

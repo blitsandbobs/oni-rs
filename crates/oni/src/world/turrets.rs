@@ -4,6 +4,7 @@
 //! barrel is on — for their class's time, then back to rest and off.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -12,7 +13,12 @@ use glam::{Mat3, Mat4, Quat, Vec3};
 use oni_schema::files;
 
 use super::World;
+use crate::ai::ranged;
+use crate::ai::ranged::{Gun, Targeting};
+use crate::angle::wrap_2pi as wrap;
 use crate::p3::{self, event, Handle};
+use crate::weapons::AiGun;
+use crate::{angle, geom, json};
 
 /// Every this many ticks it looks for its target again.
 const CHECK_TICKS: u16 = 15;
@@ -46,9 +52,9 @@ pub struct TurretClass {
     pitch: (f32, f32, f32),
     yaw: (f32, f32, f32),
     attachments: Vec<Attachment>,
-    gun: crate::ai::ranged::Gun,
-    params: crate::ai::ranged::Params,
-    pub skill: crate::ai::ranged::Skill,
+    gun: Gun,
+    params: ranged::Params,
+    pub skill: ranged::Skill,
 }
 
 /// One placed turret.
@@ -78,7 +84,7 @@ pub struct Turret {
     particles: Vec<Option<Handle>>,
     /// Barrel space → world (its particles ride it).
     matrix: Rc<Cell<Mat4>>,
-    targeting: Option<Box<crate::ai::ranged::Targeting>>,
+    targeting: Option<Box<Targeting>>,
     /// Shots fired (for tests).
     pub shots: u32,
     /// Its hum, while playing (`None` also when out of earshot at the
@@ -87,11 +93,9 @@ pub struct Turret {
     humming: bool,
 }
 
-use crate::angle::wrap_2pi as wrap;
-
 /// The shortest signed turn from `a` to `b`.
 fn delta(a: f32, b: f32) -> f32 {
-    crate::angle::wrap_pi(b - a)
+    angle::wrap_pi(b - a)
 }
 
 impl Turret {
@@ -135,7 +139,7 @@ impl Turret {
         let local = self.rotation.transpose() * (p - self.position)
             - (self.class.head_pivot + self.class.barrel_pivot);
         let flat = (local.x * local.x + local.z * local.z).sqrt();
-        (wrap(crate::angle::yaw_of(local)), wrap(local.y.atan2(flat)))
+        (wrap(angle::yaw_of(local)), wrap(local.y.atan2(flat)))
     }
 
     /// Clips an angle to `(min, max)` (taken in (−π, π]).
@@ -160,7 +164,7 @@ impl Turret {
 
 fn class(c: &files::TurretClass, common: &Path, particles: &p3::Classes) -> TurretClass {
     let limits = |l: &files::Limits| (l.min, l.max, l.speed);
-    let mut gun = crate::weapons::AiGun::from_file(&c.ai).aim;
+    let mut gun = AiGun::from_file(&c.ai).aim;
     gun.barrel_z = true;
     TurretClass {
         head: c.head.as_ref().map(|m| common.join(m)),
@@ -178,20 +182,20 @@ fn class(c: &files::TurretClass, common: &Path, particles: &p3::Classes) -> Turr
                 class: particles.get(&a.class),
                 shooter: a.shooter,
                 chamber: a.chamber.unwrap_or(0),
-                matrix: crate::geom::mat4_4x3(&a.matrix),
+                matrix: geom::mat4_4x3(&a.matrix),
             })
             .collect(),
         gun,
-        params: crate::ai::ranged::Params::from_file(&c.targeting),
-        skill: crate::ai::ranged::Skill::from_file(&c.skill),
+        params: ranged::Params::from_file(&c.targeting),
+        skill: ranged::Skill::from_file(&c.skill),
     }
 }
 
 /// Loads the turret classes and a level's placed turrets.
 pub fn load(level_dir: &Path, common: &Path, particles: &p3::Classes) -> Vec<Turret> {
-    let classes: files::TurretClassesFile = crate::json::read_file(common.join("turrets.json"));
-    let placed: files::TurretsFile = crate::json::read_file(level_dir.join("turrets.json"));
-    let mut by_name: std::collections::HashMap<&str, Rc<TurretClass>> = Default::default();
+    let classes: files::TurretClassesFile = json::read_file(common.join("turrets.json"));
+    let placed: files::TurretsFile = json::read_file(level_dir.join("turrets.json"));
+    let mut by_name: HashMap<&str, Rc<TurretClass>> = Default::default();
     placed
         .turrets
         .iter()
@@ -485,9 +489,7 @@ impl World {
         let m = t.matrix.get();
         let c = t.class.clone();
         let targeting = t.targeting.get_or_insert_with(|| {
-            Box::new(crate::ai::ranged::Targeting::new(
-                c.params, c.gun, c.skill, false, at, from,
-            ))
+            Box::new(Targeting::new(c.params, c.gun, c.skill, false, at, from))
         });
         targeting.predict(at, from);
         let dir = targeting.aim(from, m, los);

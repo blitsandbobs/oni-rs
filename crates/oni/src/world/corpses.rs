@@ -3,9 +3,13 @@
 //! after them a ring for the dead of play — each its class's body drawn
 //! with its parts' stored matrices (`ONrCorpse_*`).
 
+use std::path::Path;
+
 use glam::{Mat4, Vec3};
+use oni_schema::files::CorpsesFile;
 
 use super::World;
+use crate::{geom, json};
 
 /// A pre-placed corpse.
 #[derive(Clone, Debug)]
@@ -66,19 +70,14 @@ impl Corpses {
 }
 
 /// The level's corpses (none without the file).
-pub fn load(level_dir: &std::path::Path) -> Corpses {
-    let doc: oni_schema::files::CorpsesFile =
-        crate::json::read_file(level_dir.join("corpses.json"));
+pub fn load(level_dir: &Path) -> Corpses {
+    let doc: CorpsesFile = json::read_file(level_dir.join("corpses.json"));
     let list: Vec<Corpse> = doc
         .corpses
         .iter()
         .map(|c| Corpse {
             class: c.class.clone(),
-            bones: c
-                .matrices
-                .iter()
-                .map(|m| crate::geom::mat4_4x3(m))
-                .collect(),
+            bones: c.matrices.iter().map(|m| geom::mat4_4x3(m)).collect(),
             model: None,
             bbox: (Vec3::from(c.bbox.min), Vec3::from(c.bbox.max)),
         })

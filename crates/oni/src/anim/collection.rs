@@ -21,10 +21,13 @@
 //!   requested variant, and only from its `firstLevel` onward.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::Path;
 
-use crate::anim::types::st;
+use oni_schema::files::AnimationCollectionFile;
+
+use crate::anim::types::{st, ty};
 use crate::skel::{self, Clip};
 
 /// A loaded clip and its instance name.
@@ -75,9 +78,9 @@ impl AnimCollection {
     /// `<anim_dir>/<clip>.glb`.
     /// A collection of just one clip (`anim_dir/<name>.glb`) — a clip a
     /// script plays by name that no collection lists.
-    pub fn single(anim_dir: &Path, name: &str) -> std::io::Result<Self> {
-        let clip = skel::load_clip(&anim_dir.join(format!("{name}.glb")))
-            .map_err(std::io::Error::other)?;
+    pub fn single(anim_dir: &Path, name: &str) -> io::Result<Self> {
+        let clip =
+            skel::load_clip(&anim_dir.join(format!("{name}.glb"))).map_err(io::Error::other)?;
         Ok(AnimCollection {
             entries: vec![Entry {
                 name: name.to_string(),
@@ -90,19 +93,19 @@ impl AnimCollection {
         })
     }
 
-    pub fn load(anim_dir: &Path, name: &str, level: u16) -> std::io::Result<Self> {
+    pub fn load(anim_dir: &Path, name: &str, level: u16) -> io::Result<Self> {
         // Read the chain of collection documents, root first.
         let mut docs: Vec<Vec<(String, u32)>> = Vec::new();
         let mut cur = Some(name.to_string());
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         while let Some(n) = cur.take() {
             if !seen.insert(n.clone()) {
                 break; // cycle guard
             }
             let path = anim_dir.join("collections").join(format!("{n}.json"));
             let text = std::fs::read_to_string(&path)?;
-            let doc: oni_schema::files::AnimationCollectionFile = serde_json::from_str(&text)
-                .map_err(|e| std::io::Error::other(format!("{}: {e}", path.display())))?;
+            let doc: AnimationCollectionFile = serde_json::from_str(&text)
+                .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
             docs.push(
                 doc.entries
                     .into_iter()
@@ -292,7 +295,7 @@ impl AnimCollection {
     /// One link's scan plus the "ask the rest of the chain" step.
     fn scan(&self, l: usize, anim_type: u16, from_state: u16, varient: u16) -> Option<usize> {
         let link = &self.links[l];
-        if anim_type == crate::anim::types::ty::NONE {
+        if anim_type == ty::NONE {
             // No particular type requested: the first eligible clip that starts
             // from this state, of any type.
             let any = link.parts.iter().find(|p| {

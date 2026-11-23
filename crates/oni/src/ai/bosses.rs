@@ -4,7 +4,14 @@
 //! weights, how it aims and fires, and reacting to being hurt or knocked
 //! down.
 
+use std::f32::consts::PI;
+
+use glam::{Vec2, Vec3};
+
 use super::goals::{Agent, Ctx};
+use crate::angle;
+use crate::anim::types::ty;
+use crate::nav::Square;
 
 /// The primary movements' weight slots (`AI2cPrimaryMovement_*`).
 pub(super) mod pm {
@@ -362,7 +369,7 @@ impl Agent {
         self.mode = super::goals::MoveMode::Run;
         if leaving_regen {
             // Out of the powerup.
-            self.anim_request = Some((crate::anim::types::ty::STAND, true));
+            self.anim_request = Some((ty::STAND, true));
         }
         let k = self.combat();
         match mode {
@@ -485,27 +492,27 @@ impl Agent {
 /// `distance` out that gets there, trying `attempts` turns of `vary` each
 /// side; else the longest walk if longer than `min` — none otherwise.
 fn nearby_point(
-    start: glam::Vec3,
+    start: Vec3,
     distance: f32,
     min: f32,
     direction: f32,
     vary: f32,
     attempts: u32,
     cx: &Ctx,
-) -> Option<glam::Vec3> {
-    let mut best: Option<(f32, glam::Vec3)> = None;
+) -> Option<Vec3> {
+    let mut best: Option<(f32, Vec3)> = None;
     for attempt in 0..=attempts {
         for side in [1.0f32, -1.0] {
             if attempt == 0 && side < 0.0 {
                 continue;
             }
             let d = direction + attempt as f32 * vary * side;
-            let dir = glam::Vec2::new(d.sin(), d.cos());
-            let probe = (cx.probe)(start, dir, distance, crate::nav::Square::Border3)?;
+            let dir = Vec2::new(d.sin(), d.cos());
+            let probe = (cx.probe)(start, dir, distance, Square::Border3)?;
             if probe.stopped.is_none() {
-                return Some(start + glam::Vec3::new(dir.x, 0.0, dir.y) * distance);
+                return Some(start + Vec3::new(dir.x, 0.0, dir.y) * distance);
             }
-            let stop = start + glam::Vec3::new(dir.x, 0.0, dir.y) * probe.free;
+            let stop = start + Vec3::new(dir.x, 0.0, dir.y) * probe.free;
             if best.is_none_or(|(f, _)| probe.free > f) {
                 best = Some((probe.free, stop));
             }
@@ -516,7 +523,7 @@ fn nearby_point(
 
 /// The level's edge (`AI2iBehavior_FindEdgeFlag`): flags `base`, `base + 1`, …
 /// make a closed outline; the nearest point on it to `at`, and the way in.
-fn edge_flag(at: glam::Vec3, base: i16, cx: &Ctx) -> Option<(glam::Vec3, f32)> {
+fn edge_flag(at: Vec3, base: i16, cx: &Ctx) -> Option<(Vec3, f32)> {
     let mut points = Vec::new();
     let mut id = base;
     while let Some(f) = cx.level.flags.get(&id) {
@@ -525,7 +532,7 @@ fn edge_flag(at: glam::Vec3, base: i16, cx: &Ctx) -> Option<(glam::Vec3, f32)> {
     }
     let first = *points.first()?;
     points.push(first);
-    let mut best: Option<(f32, glam::Vec3, f32)> = None;
+    let mut best: Option<(f32, Vec3, f32)> = None;
     for w in points.windows(2) {
         let (a, b) = (w[0], w[1]);
         let (dx, dz) = (b.x - a.x, b.z - a.z);
@@ -549,20 +556,19 @@ fn edge_flag(at: glam::Vec3, base: i16, cx: &Ctx) -> Option<(glam::Vec3, f32)> {
 /// one best placed `range` (± `range_delta`) from the enemy along `facing`
 /// (± `facing_delta`).
 fn retreat_flag(
-    enemy: glam::Vec3,
+    enemy: Vec3,
     facing: f32,
     facing_delta: f32,
     range: f32,
     range_delta: f32,
     base: i16,
     cx: &Ctx,
-) -> Option<glam::Vec3> {
-    use std::f32::consts::PI;
-    let mut best: Option<(f32, glam::Vec3)> = None;
+) -> Option<Vec3> {
+    let mut best: Option<(f32, Vec3)> = None;
     let mut id = base;
     while let Some(f) = cx.level.flags.get(&id) {
         let d = f.at - enemy;
-        let angle = (crate::angle::yaw_of(d) - facing + PI).rem_euclid(2.0 * PI) - PI;
+        let angle = (angle::yaw_of(d) - facing + PI).rem_euclid(2.0 * PI) - PI;
         let rd = (d.length() - range).abs();
         let mut score = if rd > range_delta {
             0.2
@@ -616,7 +622,6 @@ impl Agent {
     /// Each tick of a super ninja behaviour: his clips' news
     /// (`AI2cCombatMessage_NewAnimation`, `_ActionFrame`).
     pub(super) fn ninja_tick(&mut self, cx: &Ctx) {
-        use crate::anim::types::ty;
         let b = cx.body;
         let n = self.ninja();
         if b.started != n.seen_clip {
@@ -692,7 +697,7 @@ impl Agent {
             cx,
         )
         .unwrap_or(
-            edge + glam::Vec3::new(facing.sin(), 0.0, facing.cos()) * (2.0 * SN_EDGE_MOVE_DISTANCE),
+            edge + Vec3::new(facing.sin(), 0.0, facing.cos()) * (2.0 * SN_EDGE_MOVE_DISTANCE),
         );
         self.teleport_now = Some((dest, facing));
         self.ninja().fall_timer = 0;
@@ -832,7 +837,6 @@ impl Agent {
         let n = self.ninja();
         n.prev = n.mode;
         let mode = n.mode;
-        use crate::anim::types::ty;
         match mode {
             NinjaMode::Fireball
             | NinjaMode::Invisible
@@ -958,7 +962,6 @@ impl Agent {
         w: &mut [f32; 7],
         cx: &mut Ctx,
     ) {
-        use crate::anim::types::ty;
         use pm::*;
         let b = cx.body;
         let have_los = self.combat().have_los;

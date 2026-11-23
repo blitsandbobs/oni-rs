@@ -7,8 +7,13 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use glam::Vec3;
+use oni_schema::files::{DoorClassesFile, GameSettingsFile, LaserClassesFile};
 
 use super::World;
+use crate::ai::perception::Stimulus;
+use crate::consoles::Console;
+use crate::doors::State;
+use crate::json;
 
 /// The condition loops: their names in `conditionSounds`.
 const CONDITIONS: [&str; 5] = [
@@ -24,11 +29,7 @@ const CONDITION_MIN_VOLUME: f32 = 0.4;
 const MAX_INVISIBILITY: f32 = 60.0 * 30.0;
 
 /// A door class's sounds: opening, closing, its noise for the AI.
-type DoorSounds = (
-    String,
-    String,
-    Option<(crate::ai::perception::Stimulus, f32)>,
-);
+type DoorSounds = (String, String, Option<(Stimulus, f32)>);
 
 #[derive(Default)]
 pub(crate) struct GameSounds {
@@ -49,12 +50,9 @@ pub(crate) struct GameSounds {
 
 impl GameSounds {
     pub fn load(common: &Path) -> GameSounds {
-        let gs: Option<oni_schema::files::GameSettingsFile> =
-            crate::json::read_some(common.join("game_settings.json"));
-        let doors: oni_schema::files::DoorClassesFile =
-            crate::json::read_file(common.join("door_classes.json"));
-        let lasers: oni_schema::files::LaserClassesFile =
-            crate::json::read_file(common.join("laser_classes.json"));
+        let gs: Option<GameSettingsFile> = json::read_some(common.join("game_settings.json"));
+        let doors: DoorClassesFile = json::read_file(common.join("door_classes.json"));
+        let lasers: LaserClassesFile = json::read_file(common.join("laser_classes.json"));
         GameSounds {
             events: gs
                 .as_ref()
@@ -70,7 +68,6 @@ impl GameSounds {
                 .into_iter()
                 .map(|(k, c)| {
                     let ai = c.ai.map(|ai| {
-                        use crate::ai::perception::Stimulus;
                         let kind = match ai.kind.as_str() {
                             "interesting" => Stimulus::SoundInteresting,
                             "danger" => Stimulus::SoundDanger,
@@ -123,7 +120,6 @@ impl World {
         let n = self.doors.list.len();
         self.game_sounds.door_open.resize(n, false);
         for k in 0..n {
-            use crate::doors::State;
             let open = matches!(self.doors.list[k].state, State::Opening(_) | State::Open(_));
             if open == self.game_sounds.door_open[k] {
                 continue;
@@ -149,7 +145,7 @@ impl World {
 
     /// The texture a console's screen shows: by its state (inactive,
     /// active, used); none set, `NONE`.
-    pub fn screen_of(c: &crate::consoles::Console) -> String {
+    pub fn screen_of(c: &Console) -> String {
         let k = if !c.active {
             0
         } else if c.triggered {

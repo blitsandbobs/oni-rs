@@ -6,14 +6,12 @@
 //! a planned path, via the [`Navigator`]), where to look, and — in combat —
 //! the class's melee AI.
 
-use std::f32::consts::{PI, TAU};
+use std::cmp::Ordering;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::rc::Rc;
 
-/// Seeing and shooting through the level (`AKcGQ_Flag_LOS_*_AI`).
-const SEE: u32 = crate::quads::flag::LOS_SEE_AI;
-const SHOOT: u32 = crate::quads::flag::LOS_SHOOT_AI;
-
-use glam::Vec3;
+use glam::{Mat4, Vec2, Vec3};
+use oni_schema::files::ClassPerception;
 
 use super::level::{
     CombatProfile, LevelAi, PatrolPath, Pursue as PursueSettings, Target, Waypoint,
@@ -24,8 +22,20 @@ use super::melee::profile::Profile;
 use super::navigate::{Navigator, State as NavState};
 use super::perception::{Alert, Notice, Perception, Priority, Stimulus, Strength};
 use super::{relative, yaw_toward, Direction, Orders, Pace, MAX_TURN};
+use crate::ai::ranged::{Random, Targeting};
+use crate::ai::{level, ranged};
+use crate::angle;
 use crate::anim::input::key;
+use crate::consoles::Console;
+use crate::nav::{LocalProbe, Square};
+use crate::quads::flag;
 use crate::quirks::Quirks;
+use crate::weapons::AiGun;
+use crate::world::vocal;
+
+/// Seeing and shooting through the level (`AKcGQ_Flag_LOS_*_AI`).
+const SEE: u32 = flag::LOS_SEE_AI;
+const SHOOT: u32 = flag::LOS_SHOOT_AI;
 
 // --- constants -----------------------------------
 
@@ -147,7 +157,7 @@ impl Default for ClassCombat {
 
 impl ClassCombat {
     /// A class's (`classes.json`'s `perception`; none: the defaults).
-    pub fn from_class(p: Option<&oni_schema::files::ClassPerception>) -> ClassCombat {
+    pub fn from_class(p: Option<&ClassPerception>) -> ClassCombat {
         let d = ClassCombat::default();
         let Some(p) = p else {
             return ClassCombat {
@@ -269,7 +279,7 @@ fn dodge_heading(
     let Some(side) = Vec3::new(incoming.z, 0.0, -incoming.x).try_normalize() else {
         return (Vec3::X, true);
     };
-    let clear = |d: Vec3| (cx.sight)(pelvis, pelvis + d * 20.0, crate::quads::flag::CHR_COL_SKIP);
+    let clear = |d: Vec3| (cx.sight)(pelvis, pelvis + d * 20.0, flag::CHR_COL_SKIP);
     let heading = match (clear(side), clear(-side)) {
         (true, false) => side,
         (false, true) => -side,
@@ -284,9 +294,9 @@ fn dodge_heading(
 /// (`incoming`) on a direct hit.
 fn avoid_angle(danger: Vec3, incoming: Vec3, direct: bool) -> f32 {
     if direct {
-        crate::angle::yaw_of(-incoming)
+        angle::yaw_of(-incoming)
     } else {
-        crate::angle::yaw_of(danger)
+        angle::yaw_of(danger)
     }
 }
 
@@ -487,13 +497,13 @@ pub struct Body {
 #[derive(Clone, Copy, Debug)]
 pub struct GunView {
     /// Its world matrix now (barrel +X).
-    pub matrix: glam::Mat4,
-    pub ai: crate::weapons::AiGun,
-    pub skill: crate::ai::ranged::Skill,
+    pub matrix: Mat4,
+    pub ai: AiGun,
+    pub skill: ranged::Skill,
     /// Its alternate fire's, if it has one (`ai_parameters_alt`, with the
     /// shooting skill they name).
-    pub alternate: Option<(crate::weapons::AiGun, crate::ai::ranged::Skill)>,
-    pub params: crate::ai::ranged::Params,
+    pub alternate: Option<(AiGun, ranged::Skill)>,
+    pub params: ranged::Params,
     /// Loaded, or with something to reload it.
     pub usable: bool,
     /// Firing now (its trigger held).
@@ -521,7 +531,7 @@ pub struct Ctx<'a> {
     pub standing: bool,
     pub pelvis: Vec3,
     /// The level's consoles, and whether this character is using one.
-    pub consoles: &'a [crate::consoles::Console],
+    pub consoles: &'a [Console],
     pub using_console: bool,
     /// Crouched (or going to be).
     pub crouching: bool,
@@ -539,8 +549,7 @@ pub struct Ctx<'a> {
     pub path_length: &'a dyn Fn(Vec3, Vec3) -> Option<f32>,
     /// The local probe ([`crate::nav::Navigation::probe`]): from, direction,
     /// distance, stop square (None: no navigation data).
-    pub probe:
-        &'a dyn Fn(Vec3, glam::Vec2, f32, crate::nav::Square) -> Option<crate::nav::LocalProbe>,
+    pub probe: &'a dyn Fn(Vec3, Vec2, f32, Square) -> Option<LocalProbe>,
     /// Whether something stops it moving straight from its pelvis to a
     /// point (`AI2rManeuver_CheckBlockage`): the level along the line, a
     /// placed object on it, or a wall its body would meet on the way —
@@ -605,7 +614,7 @@ pub struct FreeGun {
     pub usable: bool,
 }
 
-impl crate::ai::ranged::Random for Rng {
+impl Random for Rng {
     fn unit(&mut self) -> f32 {
         Rng::unit(self)
     }
@@ -754,7 +763,7 @@ pub struct Patrol {
     /// Shooting at a flag: where, the extra spread, and its aim on it.
     shoot_at: Option<Vec3>,
     shoot_spread: f32,
-    shot: Option<Box<crate::ai::ranged::Targeting>>,
+    shot: Option<Box<Targeting>>,
 }
 
 impl Patrol {
@@ -887,7 +896,7 @@ fn line_of_fire(target_feet: Vec3, cx: &Ctx) -> bool {
     let Some((speed, gravity)) = g.ai.aim.ballistic else {
         return clear(from, to - from);
     };
-    match crate::ai::ranged::arc_segments(from, to, speed, gravity * 98.0) {
+    match ranged::arc_segments(from, to, speed, gravity * 98.0) {
         Some(segments) => segments.into_iter().all(|(a, d)| clear(a, d)),
         None => false, // out of reach
     }
@@ -952,7 +961,7 @@ enum AdvanceWay {
 /// The local move's urgency by the worst square on it
 /// (`AI2cManeuver_Primary_LocalWeights`: clear, near a wall, border 1, border 2,
 /// semi-passable; the rest 0).
-fn local_weight(sq: crate::nav::Square) -> f32 {
+fn local_weight(sq: Square) -> f32 {
     use crate::nav::Square::*;
     match sq {
         Clear => 1.0,
@@ -968,7 +977,7 @@ fn local_weight(sq: crate::nav::Square) -> f32 {
 /// heading, then ±15°, ±30°, ±45°, ±60°, each probed 15 ahead stopping at
 /// border 3 (3 squares of escape); the first that gets there, and its worst
 /// square.
-fn fan(heading: f32, from: Vec3, cx: &Ctx) -> Option<(f32, crate::nav::Square)> {
+fn fan(heading: f32, from: Vec3, cx: &Ctx) -> Option<(f32, Square)> {
     fan_with(heading, from, 15.0, 15.0 * PI / 180.0, 4, cx)
 }
 
@@ -980,17 +989,12 @@ fn fan_with(
     step: f32,
     steps: u32,
     cx: &Ctx,
-) -> Option<(f32, crate::nav::Square)> {
+) -> Option<(f32, Square)> {
     std::iter::once(0.0)
         .chain((1..=steps).flat_map(|k| [k as f32 * step, -(k as f32) * step]))
         .map(|off| heading + off)
         .find_map(|h| {
-            let p = (cx.probe)(
-                from,
-                glam::Vec2::new(h.sin(), h.cos()),
-                distance,
-                crate::nav::Square::Border3,
-            )?;
+            let p = (cx.probe)(from, Vec2::new(h.sin(), h.cos()), distance, Square::Border3)?;
             p.stopped.is_none().then_some((h, p.worst))
         })
 }
@@ -1027,7 +1031,7 @@ pub struct Combat {
     retreat_way: Option<(f32, f32)>,
     /// Shooting: its aim on the target, whether it has a line of fire, and
     /// whether this is the first sight of this enemy (startle shots).
-    targeting: Option<Box<crate::ai::ranged::Targeting>>,
+    targeting: Option<Box<Targeting>>,
     pub(super) have_los: bool,
     first_sight: bool,
     /// How much too close for the gun the target is (0–1).
@@ -1462,7 +1466,6 @@ impl Agent {
         second: f32,
         cx: &Ctx,
     ) -> (f32, Option<AdvanceWay>) {
-        use crate::nav::Square;
         const LOCAL_TRY: f32 = 50.0;
         const ADVANCE_AVOID: f32 = 45.0 * PI / 180.0; // AI2cManeuver_Advance_AvoidAngle
         const DODGE_MIN_AVOID: f32 = 0.5; // AI2cDodge_MinimumAvoidWeight
@@ -1475,7 +1478,7 @@ impl Agent {
             (dist - min) / (max - min).max(1e-3)
         };
         let to = (target - cx.feet).with_y_zero();
-        let heading = crate::angle::yaw_of(to);
+        let heading = angle::yaw_of(to);
         // Dodging a hazard: no advancing toward it (within 45° of the way the
         // strongest dodge says not to go, at over half weight).
         if let Some((w, avoid)) = self.combat().dodge_avoid {
@@ -1491,7 +1494,7 @@ impl Agent {
         let straight = if dist < LOCAL_TRY {
             (cx.probe)(
                 from,
-                glam::Vec2::new(heading.sin(), heading.cos()),
+                Vec2::new(heading.sin(), heading.cos()),
                 dist,
                 Square::Danger,
             )
@@ -1575,7 +1578,7 @@ impl Agent {
         let to = (target - cx.feet).with_y_zero();
         let pace = self.mode.pace(cx.alert(), true);
         let weight = self.combat().advance_weight;
-        if let Some((h, _)) = fan(crate::angle::yaw_of(to), cx.feet + Vec3::Y * 2.0, cx) {
+        if let Some((h, _)) = fan(angle::yaw_of(to), cx.feet + Vec3::Y * 2.0, cx) {
             self.modifier(h, weight, pace);
         }
     }
@@ -2131,8 +2134,8 @@ impl Agent {
             } => {
                 // Shoots at the spot for its time (no gun: just waits).
                 let point = match at {
-                    crate::ai::level::Target::Flag(id) => cx.level.flags.get(&id).map(|f| f.at),
-                    crate::ai::level::Target::Point(p) => Some(p),
+                    level::Target::Flag(id) => cx.level.flags.get(&id).map(|f| f.at),
+                    level::Target::Point(p) => Some(p),
                 };
                 let p = self.patrol();
                 p.shooting = ticks;
@@ -2638,7 +2641,7 @@ impl Agent {
             p.say_timer -= 1;
             if p.say_timer == 0 {
                 p.say_timer = next;
-                cx.perception.vocals.push(crate::world::vocal::PURSUE);
+                cx.perception.vocals.push(vocal::PURSUE);
             }
         }
         let facing = cx.facing;
@@ -2980,9 +2983,9 @@ impl Agent {
         let mut change = false;
         if let Some(cur) = &current {
             match cx.perception.compare(&c, cur) {
-                std::cmp::Ordering::Less => change = true, // ranks ahead
-                std::cmp::Ordering::Greater => return,
-                std::cmp::Ordering::Equal => {}
+                Ordering::Less => change = true, // ranks ahead
+                Ordering::Greater => return,
+                Ordering::Equal => {}
             }
             if c.strength == Strength::Definite {
                 let d_new = cx.feet.distance_squared(c.location);
@@ -3058,7 +3061,7 @@ impl Agent {
                     k.taunt_enable = false;
                     taunt = roll < chance;
                     // In any case, its check-body line.
-                    cx.perception.vocals.push(crate::world::vocal::CHECK_BODY);
+                    cx.perception.vocals.push(vocal::CHECK_BODY);
                 }
             }
             if taunt {
@@ -3213,7 +3216,7 @@ impl Agent {
             .filter(|_| primary != Primary::Melee && primary != Primary::GetUp && !cx.fallen);
         if let Some((heading, weight)) = dodge {
             let from = cx.feet + Vec3::Y * 2.0;
-            let way = crate::angle::yaw_of(heading);
+            let way = angle::yaw_of(heading);
             if let Some((h, _)) = fan_with(way, from, 20.0, (35.0 * PI / 180.0) / 4.0, 4, cx) {
                 self.modifier(h, 3.0 * weight, pace);
             }
@@ -3424,9 +3427,7 @@ impl Agent {
             _ => (g.ai, g.skill),
         };
         let targeting = k.targeting.get_or_insert_with(|| {
-            Box::new(crate::ai::ranged::Targeting::new(
-                g.params, ai.aim, skill, first, at, shoulder,
-            ))
+            Box::new(Targeting::new(g.params, ai.aim, skill, first, at, shoulder))
         });
         if targeting.alternate != alternate {
             targeting.change_weapon(ai.aim, skill, alternate);
@@ -3468,7 +3469,7 @@ impl Agent {
             return;
         }
         let t = p.shot.get_or_insert_with(|| {
-            Box::new(crate::ai::ranged::Targeting::new(
+            Box::new(Targeting::new(
                 g.params, g.ai.aim, g.skill, false, at, shoulder,
             ))
         });
@@ -3739,7 +3740,7 @@ impl Agent {
                     // urgency by distance and its ground scale the weight.)
                     w[MELEE] = 0.0;
                     let (min, max) = k.retreat;
-                    let away = crate::angle::yaw_of((cx.feet - target_feet).with_y_zero());
+                    let away = angle::yaw_of((cx.feet - target_feet).with_y_zero());
                     let way = fan_with(away, cx.feet + Vec3::Y * 2.0, 15.0, PI / 8.0, 4, cx);
                     match way {
                         Some((h, worst)) if dist < max => {
@@ -3850,7 +3851,6 @@ impl Agent {
     /// that way that can pick up — once the move would carry it 10 past the
     /// gun and the way is clear. True while this is how it goes for it.
     fn try_running_pickup(&mut self, cx: &Ctx) -> bool {
-        use std::f32::consts::{FRAC_PI_2, PI};
         const MIN: f32 = 5.0;
         const MAX: f32 = 70.0;
         const OVERSHOOT: f32 = 10.0;
@@ -3880,7 +3880,7 @@ impl Agent {
         if d.y.abs() > VERTICAL || !(MIN..=MAX).contains(&dist) {
             return false;
         }
-        let angle = crate::angle::yaw_of(d);
+        let angle = angle::yaw_of(d);
         let rel = (angle - cx.facing + PI).rem_euclid(2.0 * PI) - PI;
         let way = if rel.abs() < DELTA {
             0
@@ -3901,9 +3901,9 @@ impl Agent {
         let clear = match (flat.try_normalize(), self.nav.is_some()) {
             (Some(dir), true) => (cx.probe)(
                 cx.feet,
-                glam::Vec2::new(dir.x, dir.z),
+                Vec2::new(dir.x, dir.z),
                 flat.length(),
-                crate::nav::Square::Border3,
+                Square::Border3,
             )
             .is_some_and(|p| p.stopped.is_none()),
             _ => true,
@@ -4229,7 +4229,7 @@ impl Agent {
             p.say_timer = p.say_timer.saturating_sub(1);
             if p.say_timer == 0 {
                 p.say_timer = next;
-                cx.perception.vocals.push(crate::world::vocal::COWER);
+                cx.perception.vocals.push(vocal::COWER);
             }
         }
         let cause = match &self.goal {

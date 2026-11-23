@@ -7,7 +7,9 @@ use std::path::Path;
 use std::rc::Rc;
 
 use glam::Quat;
+use oni_schema::files::{AimSteps, AimingScreen};
 
+use crate::skel;
 use crate::skel::{Character, Clip, Layer, FPS};
 
 /// One screen: its pose grid and how it is laid out.
@@ -29,8 +31,8 @@ impl Screen {
 }
 
 /// Loads a class's screens (`classes.json` `aiming`) from `anim_dir`.
-pub fn load(list: &[oni_schema::files::AimingScreen], anim_dir: &Path) -> Vec<Screen> {
-    let side = |j: &oni_schema::files::AimSteps| {
+pub fn load(list: &[AimingScreen], anim_dir: &Path) -> Vec<Screen> {
+    let side = |j: &AimSteps| {
         (
             [j.negative_delta, j.positive_delta],
             [
@@ -41,7 +43,7 @@ pub fn load(list: &[oni_schema::files::AimingScreen], anim_dir: &Path) -> Vec<Sc
     };
     list.iter()
         .filter_map(|s| {
-            let clip = crate::skel::load_clip(&anim_dir.join(format!("{}.glb", s.clip))).ok()?;
+            let clip = skel::load_clip(&anim_dir.join(format!("{}.glb", s.clip))).ok()?;
             Some(Screen {
                 clip: Rc::new(clip),
                 yaw: side(&s.yaw),

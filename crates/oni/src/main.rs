@@ -62,9 +62,12 @@ mod texanim;
 mod weapons;
 mod world;
 
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 
 use crate::camera::Camera;
 use crate::render::{CharDraw, Gpu, Renderer};
@@ -100,12 +103,7 @@ impl CharView {
     /// Posed bone world matrices using a specific clip (for the state machine,
     /// which chooses the clip per tick rather than using `self.clip`), with an
     /// optional stitch blend `(saved pose, weight)`.
-    pub fn bones_with(
-        &self,
-        clip: &Clip,
-        time: f32,
-        stitch: Option<(&[glam::Quat], f32)>,
-    ) -> Vec<Mat4> {
+    pub fn bones_with(&self, clip: &Clip, time: f32, stitch: Option<(&[Quat], f32)>) -> Vec<Mat4> {
         self.character
             .pose_blended(Some(clip), time, stitch)
             .into_iter()
@@ -155,7 +153,7 @@ fn main() {
             eprintln!("usage: oni --install <the Anniversary Edition's .7z or folder>");
             std::process::exit(2);
         };
-        match install::install_from(std::path::Path::new(&from), &mut console_progress()) {
+        match install::install_from(Path::new(&from), &mut console_progress()) {
             Ok(root) => println!("installed: {}", root.display()),
             Err(e) => {
                 eprintln!("oni: {e}");
@@ -366,8 +364,8 @@ fn main() {
 type Mesh = (Vec<[f32; 3]>, Vec<u32>);
 
 /// Each door's closed-leaf triangles, by its object id.
-fn door_meshes(scene: &gltf::Scene) -> std::collections::HashMap<u32, (Vec<[f32; 3]>, Vec<u32>)> {
-    let mut out: std::collections::HashMap<u32, (Vec<[f32; 3]>, Vec<u32>)> = Default::default();
+fn door_meshes(scene: &gltf::Scene) -> HashMap<u32, (Vec<[f32; 3]>, Vec<u32>)> {
+    let mut out: HashMap<u32, (Vec<[f32; 3]>, Vec<u32>)> = Default::default();
     for p in &scene.prims {
         let Some(d) = p.door else { continue };
         let (verts, indices) = out.entry(d).or_default();
@@ -482,7 +480,7 @@ fn run_game(root: Option<PathBuf>, outro: bool, display: display::Overrides) {
 }
 
 /// The converted-asset root (`…/oni`) for a scene at `…/oni/levels/NN/x.glb`.
-fn oni_root_from(scene: &std::path::Path) -> PathBuf {
+fn oni_root_from(scene: &Path) -> PathBuf {
     scene
         .parent()
         .and_then(|lvl| lvl.parent())
@@ -492,7 +490,7 @@ fn oni_root_from(scene: &std::path::Path) -> PathBuf {
 }
 
 /// The level number from a scene path's `levels/NN` folder (0 if absent).
-fn level_from(scene: &std::path::Path) -> u16 {
+fn level_from(scene: &Path) -> u16 {
     scene
         .parent()
         .and_then(|d| d.file_name())
@@ -535,7 +533,7 @@ fn run_screenshot(
     scene: &gltf::Scene,
     charview: Option<&CharView>,
     particles: &[particles::Particle],
-    out: &std::path::Path,
+    out: &Path,
     (w, h): (u32, u32),
     eye: Option<Vec3>,
     target: Option<Vec3>,
@@ -661,9 +659,9 @@ pub fn render_to_rgba(
     rgba
 }
 
-pub fn write_png(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) {
-    let file = std::fs::File::create(path).expect("create png");
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+pub fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) {
+    let file = File::create(path).expect("create png");
+    let mut encoder = png::Encoder::new(BufWriter::new(file), w, h);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder

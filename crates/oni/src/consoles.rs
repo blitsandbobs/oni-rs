@@ -6,7 +6,12 @@
 use std::f32::consts::PI;
 use std::path::Path;
 
-use glam::Vec3;
+use glam::{Mat3, Vec3};
+use oni_schema::files;
+use oni_schema::files::ConsolesFile;
+
+use crate::angle::wrap_pi as wrap;
+use crate::json;
 
 /// Something an event list does (`Oni_Event`).
 #[derive(Clone, Debug, PartialEq)]
@@ -26,8 +31,8 @@ pub enum Event {
 }
 
 /// An event from its JSON form.
-impl From<&oni_schema::files::Event> for Event {
-    fn from(e: &oni_schema::files::Event) -> Event {
+impl From<&files::Event> for Event {
+    fn from(e: &files::Event) -> Event {
         use oni_schema::files::Event as F;
         match e {
             F::Script { script } => Event::Script(script.clone()),
@@ -62,7 +67,7 @@ pub struct Console {
     pub triggered: bool,
     /// Its orientation, its screen's model (under `common/`) and the screen's
     /// texture names when inactive, active, used.
-    pub rotation: glam::Mat3,
+    pub rotation: Mat3,
     pub screen_model: Option<String>,
     pub screens: [String; 3],
 }
@@ -83,8 +88,7 @@ const WALK_IN_DONE: f32 = 2.0;
 const WALK_IN_TICKS: u64 = 180;
 
 pub fn load(level_dir: &Path) -> Vec<Console> {
-    let doc: oni_schema::files::ConsolesFile =
-        crate::json::read_file(level_dir.join("consoles.json"));
+    let doc: ConsolesFile = json::read_file(level_dir.join("consoles.json"));
     doc.consoles
         .iter()
         .map(|c| {
@@ -102,7 +106,7 @@ pub fn load(level_dir: &Path) -> Vec<Console> {
                 is_alarm: has("isAlarm"),
                 active: initial_active,
                 triggered: false,
-                rotation: glam::Mat3::from_cols(
+                rotation: Mat3::from_cols(
                     Vec3::from(c.axes[0]),
                     Vec3::from(c.axes[1]),
                     Vec3::from(c.axes[2]),
@@ -117,8 +121,6 @@ pub fn load(level_dir: &Path) -> Vec<Console> {
         })
         .collect()
 }
-
-use crate::angle::wrap_pi as wrap;
 
 impl Console {
     /// Whether a character with its pelvis at `pelvis`, facing `facing`, is

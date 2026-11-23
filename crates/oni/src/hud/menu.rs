@@ -11,14 +11,21 @@
 //! dialogs, and does what the original's callbacks do with the commands —
 //! the [`Action`]s the game carries out.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use oni_schema::files::{MenusFile, PartSpecsFile};
 
 use super::console::{glyphs, rgba};
 use super::text::{self, Align, Fonts};
 use super::{rect, PartSpec};
 use crate::draw::OverlayDraw;
+use crate::json;
+use crate::quirks::Quirks;
 use crate::settings::Settings;
 
 // --- window types and styles (`BFW_WindowManager_Public.h`, `WM_*.h`) -----
@@ -99,10 +106,10 @@ pub struct DialogDef {
 #[derive(Clone, Debug, Default)]
 pub struct Look {
     fonts: Fonts,
-    specs: oni_schema::files::PartSpecsFile,
+    specs: PartSpecsFile,
     skin: HashMap<String, String>,
     textures: PathBuf,
-    sizes: std::cell::RefCell<HashMap<PathBuf, Option<[f32; 2]>>>,
+    sizes: RefCell<HashMap<PathBuf, Option<[f32; 2]>>>,
 }
 
 impl Look {
@@ -131,10 +138,8 @@ impl Look {
             .borrow_mut()
             .entry(path.clone())
             .or_insert_with(|| {
-                let f = std::fs::File::open(&path).ok()?;
-                let r = png::Decoder::new(std::io::BufReader::new(f))
-                    .read_info()
-                    .ok()?;
+                let f = File::open(&path).ok()?;
+                let r = png::Decoder::new(BufReader::new(f)).read_info().ok()?;
                 Some([r.info().width as f32, r.info().height as f32])
             });
         (path, size)
@@ -167,7 +172,7 @@ fn shade(v: &str) -> u32 {
 
 impl Data {
     pub fn load(common: &Path) -> Data {
-        let doc: oni_schema::files::MenusFile = crate::json::read_file(common.join("menus.json"));
+        let doc: MenusFile = json::read_file(common.join("menus.json"));
         let dialogs = doc
             .dialogs
             .iter()
@@ -214,7 +219,7 @@ impl Data {
             popups,
             look: Look {
                 fonts: Fonts::load(common),
-                specs: crate::json::read_file(common.join("part_specs.json")),
+                specs: json::read_file(common.join("part_specs.json")),
                 skin: doc.skin.unwrap_or_default().into_iter().collect(),
                 textures: common.join("textures"),
                 sizes: Default::default(),
@@ -448,7 +453,7 @@ impl Window {
             focus: None,
             last_click: None,
             line,
-            timer: Instant::now() + std::time::Duration::from_secs_f32(SLIDER_REPEAT),
+            timer: Instant::now() + Duration::from_secs_f32(SLIDER_REPEAT),
         }
     }
 
@@ -731,7 +736,7 @@ impl Window {
         if now <= self.timer {
             return Vec::new();
         }
-        self.timer = now + std::time::Duration::from_secs_f32(SLIDER_REPEAT);
+        self.timer = now + Duration::from_secs_f32(SLIDER_REPEAT);
         let at = self.at(w, h);
         let mut out = Vec::new();
         for c in &mut self.controls {
@@ -1378,7 +1383,7 @@ fn string(
     let lines = segments
         .iter()
         .map(|s| s.top)
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect::<BTreeSet<_>>()
         .len()
         .max(1) as f32;
     let used = lines * font.line_height().max(1) as f32 - font.leading as f32;
@@ -1486,7 +1491,7 @@ pub struct MainMenu {
     pub in_game: bool,
     pub settings: Settings,
     /// The original's slips kept (Q19).
-    pub quirks: crate::quirks::Quirks,
+    pub quirks: Quirks,
     /// The window sizes the display offers (empty: the original's list).
     pub resolutions: Vec<(u32, u32)>,
 }
@@ -1502,7 +1507,7 @@ impl MainMenu {
             stack: vec![w],
             in_game,
             settings,
-            quirks: crate::quirks::Quirks::FIXED,
+            quirks: Quirks::FIXED,
             resolutions: Vec::new(),
         }
     }

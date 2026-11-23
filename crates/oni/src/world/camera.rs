@@ -14,6 +14,9 @@ use glam::{Mat4, Vec3};
 use oni_geom::objanim::ObjectAnimation;
 
 use super::World;
+use crate::camera;
+use crate::camera::Camera;
+use crate::geom::{clip_matrix, segment_meets_sphere};
 use crate::quads::flag;
 
 /// `CAgHeight`: the focus's height above the player's feet.
@@ -137,8 +140,8 @@ impl Default for GameCamera {
             distance: DISTANCE,
             canter_weapon: CANTER_WEAPON,
             canter_unarmed: CANTER_UNARMED,
-            fov: crate::camera::GAME_FOV_Y,
-            far: crate::camera::GAME_FAR,
+            fov: camera::GAME_FOV_Y,
+            far: camera::GAME_FAR,
             aspect: 16.0 / 9.0,
             placed: false,
         }
@@ -536,8 +539,6 @@ impl World {
     }
 }
 
-use crate::geom::segment_meets_sphere;
-
 /// What the camera sees through this tick (its jello).
 #[derive(Clone, Debug, Default)]
 pub struct SeeThrough {
@@ -552,16 +553,14 @@ pub struct SeeThrough {
 
 impl GameCamera {
     /// The render camera for its view, with its projection.
-    pub fn render_camera(&self, aspect: f32) -> crate::camera::Camera {
-        let mut c = crate::camera::Camera::game(aspect);
+    pub fn render_camera(&self, aspect: f32) -> Camera {
+        let mut c = Camera::game(aspect);
         c.fov_y = self.fov;
         c.far = self.far;
         c.look_to(self.view.location, self.view.view, self.view.up);
         c
     }
 }
-
-use crate::geom::clip_matrix;
 
 #[cfg(test)]
 mod tests {

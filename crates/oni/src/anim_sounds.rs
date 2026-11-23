@@ -5,6 +5,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use oni_schema::files::AnimSoundsFile;
+
 /// Animation-sound weights ("mod types").
 const ANY: u8 = 0;
 const CROUCH: u8 = 1;
@@ -206,7 +208,7 @@ pub struct AnimSounds {
 impl AnimSounds {
     pub fn load(common: &Path) -> Option<AnimSounds> {
         let text = std::fs::read_to_string(common.join("anim_sounds.json")).ok()?;
-        let j: oni_schema::files::AnimSoundsFile = serde_json::from_str(&text)
+        let j: AnimSoundsFile = serde_json::from_str(&text)
             .map_err(|e| eprintln!("anim_sounds.json: {e}"))
             .ok()?;
         let mut a = AnimSounds {

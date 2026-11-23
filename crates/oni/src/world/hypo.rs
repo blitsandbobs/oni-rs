@@ -4,6 +4,8 @@
 //! every 10 ticks; a hurt eats into what is still to come; and a super-hypo
 //! class hits harder while above full.
 
+use oni_schema::files::GameSettingsFile;
+
 use super::World;
 
 /// Above full, health drains a point every this many ticks
@@ -32,7 +34,7 @@ impl Default for HypoSettings {
 
 impl HypoSettings {
     /// From the game settings (none: the defaults).
-    pub fn load(gs: Option<&oni_schema::files::GameSettingsFile>) -> HypoSettings {
+    pub fn load(gs: Option<&GameSettingsFile>) -> HypoSettings {
         gs.map_or_else(HypoSettings::default, |gs| HypoSettings {
             amount: gs.hypo.amount,
             boost_amount: gs.hypo.boost_amount,

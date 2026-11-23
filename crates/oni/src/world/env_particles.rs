@@ -5,12 +5,21 @@
 //! (unless flagged not to be) and scripts drive them by tag (`particle tag
 //! create | kill | reset | do <event> | <event>`).
 
+use std::cell::Cell;
 use std::path::Path;
+use std::rc::Rc;
 
 use glam::{Mat3, Mat4, Vec3};
+use oni_schema::files;
+use oni_schema::files::EnvParticlesFile;
+use p3::class::cflag;
+use p3::effect::{Cause, Data, Location, Orientation, Spec};
+use p3::pflag;
 
 use super::World;
 use crate::p3::{self, Handle};
+use crate::quads::flag;
+use crate::{geom, json};
 
 /// The original's event names, in the particle system's event order.
 const EVENT_NAMES: [&str; 16] = [
@@ -47,16 +56,16 @@ pub(crate) struct EnvParticle {
     /// A placed object's (`EPcParticleOwner_Object`): the setup it belongs
     /// to and the object's matrix it rides (its own is in the object's
     /// space); None for the level's own.
-    pub(crate) owner: Option<(usize, std::rc::Rc<std::cell::Cell<Mat4>>)>,
+    pub(crate) owner: Option<(usize, Rc<Cell<Mat4>>)>,
 }
 
 /// One particle of an `ENVP` array as `objects.json` / `env_particles.json`
 /// write it: class, tag, matrix, decal scale, held back at the start.
-pub(crate) fn parse(p: &oni_schema::files::EnvParticle, classes: &p3::Classes) -> EnvParticle {
+pub(crate) fn parse(p: &files::EnvParticle, classes: &p3::Classes) -> EnvParticle {
     EnvParticle {
         class: classes.get(&p.class),
         tag: p.tag.clone().unwrap_or_default(),
-        matrix: crate::geom::mat4_4x3(&p.matrix),
+        matrix: geom::mat4_4x3(&p.matrix),
         decal_scale: p.decal_scale,
         not_initially: p.not_initially_created,
         handle: None,
@@ -67,8 +76,7 @@ pub(crate) fn parse(p: &oni_schema::files::EnvParticle, classes: &p3::Classes) -
 /// Loads a level's environmental particles (classes resolved against the
 /// particle system's).
 pub(crate) fn load(level_dir: &Path, classes: &p3::Classes) -> Vec<EnvParticle> {
-    let file: oni_schema::files::EnvParticlesFile =
-        crate::json::read_file(level_dir.join("env_particles.json"));
+    let file: EnvParticlesFile = json::read_file(level_dir.join("env_particles.json"));
     file.particles.iter().map(|p| parse(p, classes)).collect()
 }
 
@@ -114,8 +122,6 @@ impl World {
     /// A decal instead (`EPrNewDecal`): on the wall found within 10 behind
     /// it (along its −Y), up along its Z, kept for good and never turned.
     fn env_decal(&mut self, k: usize, class: p3::ClassId) -> Option<Handle> {
-        use crate::quads::flag;
-        use p3::effect::{Cause, Data, Location, Orientation, Spec};
         let e = &self.env_particles[k];
         let (m, scale) = (e.matrix, e.decal_scale);
         let hit = self.quads.ray(
@@ -145,11 +151,7 @@ impl World {
     /// A placed object's particles made (`OBrSetParticles`, `EPrArray_New`):
     /// each tagged after the object (`name_tag`), riding `cell`, created
     /// unless held back — for setup `setup`, unless they already are.
-    pub(super) fn object_particles_new(
-        &mut self,
-        setup: usize,
-        cell: std::rc::Rc<std::cell::Cell<Mat4>>,
-    ) {
+    pub(super) fn object_particles_new(&mut self, setup: usize, cell: Rc<Cell<Mat4>>) {
         if self
             .env_particles
             .iter()
@@ -213,8 +215,6 @@ impl World {
     /// cut by the cutscene (its effects then behave accordingly); one
     /// already fading or chopped is left be.
     pub fn remove_dangerous_projectiles(&mut self) {
-        use p3::class::cflag;
-        use p3::pflag;
         let super::weapons::Armory { particles, .. } = &mut self.armory;
         let mut die = Vec::new();
         let mut expire = Vec::new();

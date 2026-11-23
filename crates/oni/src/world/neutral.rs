@@ -15,11 +15,15 @@ use glam::Vec3;
 use super::voices::{speech, Line as Speech};
 use super::World;
 use crate::ai::goals::Goal;
+use crate::ai::perception::{Alert, Relation, Stimulus, Strength};
 use crate::ai::Brain;
+use crate::angle;
+use crate::angle::wrap_2pi as wrap;
 use crate::anim::input::key;
 use crate::anim::motion::Urge;
-use crate::anim::types::{st, var};
+use crate::anim::types::{st, ty, var};
 use crate::neutrals::Behavior;
+use crate::quads::flag;
 
 /// How often an automatic trigger is looked at (`AI2cNeutral_CheckFrames`)
 /// and the way to the player re-planned (`_RunToFrames`).
@@ -179,7 +183,7 @@ impl World {
         }
         match &f.perception {
             Some(p) => p.potentially_hostile(target, t.team()),
-            None => f.team().regards(t.team()) == crate::ai::perception::Relation::Hostile,
+            None => f.team().regards(t.team()) == Relation::Hostile,
         }
     }
 
@@ -188,7 +192,6 @@ impl World {
     /// fight's sound or a sighting of someone hostile to either, within its
     /// enemy range.
     fn neutral_in_danger(&self, i: usize, with: Option<usize>) -> bool {
-        use crate::ai::perception::{Stimulus, Strength};
         let f = &self.fighters[i];
         let Some(p) = f.perception.as_ref() else {
             return false;
@@ -240,10 +243,7 @@ impl World {
     /// it, or an animating object.
     fn neutral_blocked(&self, i: usize, point: Vec3) -> bool {
         let from = self.fighters[i].sight_points().pelvis;
-        !self
-            .quads
-            .clear(from, point, crate::quads::flag::CHR_COL_SKIP)
-            || self.segment_meets_object(from, point)
+        !self.quads.clear(from, point, flag::CHR_COL_SKIP) || self.segment_meets_object(from, point)
     }
 
     /// Whether fighter `i` would start its interaction with `target`
@@ -266,7 +266,7 @@ impl World {
                 .perception
                 .as_ref()
                 .and_then(|p| p.about(target))
-                .is_some_and(|c| c.strength == crate::ai::perception::Strength::Definite);
+                .is_some_and(|c| c.strength == Strength::Definite);
             if !seen {
                 return false;
             }
@@ -828,8 +828,7 @@ impl World {
                 self.neutral_say(i, &sound, speech::CALL);
                 let f = &mut self.fighters[i];
                 let ch = f.character.clone();
-                f.motion
-                    .request(&ch, Urge::Appropriate, false, crate::anim::types::ty::HAIL);
+                f.motion.request(&ch, Urge::Appropriate, false, ty::HAIL);
             }
         } else if d2 > (1.5 * r.behavior.trigger_range).powi(2) {
             self.with_agent(i, |a, cx| a.return_to_job(true, true, cx));
@@ -838,7 +837,7 @@ impl World {
             let alert = self.fighters[i]
                 .perception
                 .as_ref()
-                .map_or(crate::ai::perception::Alert::Lull, |p| p.alert);
+                .map_or(Alert::Lull, |p| p.alert);
             if let Some(Brain::Agent(a)) = self.fighters[i].brain.as_mut() {
                 a.script_move(target, CLOSEST_RANGE, None, None, alert, Some(r.target));
             }
@@ -867,7 +866,7 @@ impl World {
                 let alert = self.fighters[i]
                     .perception
                     .as_ref()
-                    .map_or(crate::ai::perception::Alert::Lull, |p| p.alert);
+                    .map_or(Alert::Lull, |p| p.alert);
                 let to = self.fighters[t].feet();
                 if let Some(Brain::Agent(a)) = self.fighters[i].brain.as_mut() {
                     a.neutral_walk();
@@ -896,7 +895,7 @@ impl World {
                 }
             }
             if r.initiated_give {
-                let give = crate::anim::types::ty::ACT_GIVE;
+                let give = ty::ACT_GIVE;
                 let mut started = r.give_anim_started;
                 block |= self.conversation_anim(i, give, true, !r.completed_give, &mut started);
                 r.give_anim_started = started;
@@ -966,13 +965,11 @@ fn yaw(a: Vec3, b: Vec3) -> f32 {
     wrap((b.x - a.x).atan2(b.z - a.z))
 }
 
-use crate::angle::wrap_2pi as wrap;
-
 /// Whether `delta` (from the target to the character) lies within the
 /// manual trigger's angle of the target's facing.
 fn in_front(facing: f32, delta: Vec3) -> bool {
-    let a = crate::angle::yaw_of(delta) - facing;
-    let a = crate::angle::wrap_pi(a);
+    let a = angle::yaw_of(delta) - facing;
+    let a = angle::wrap_pi(a);
     a.abs() <= MANUAL_TRIGGER_ANGLE
 }
 

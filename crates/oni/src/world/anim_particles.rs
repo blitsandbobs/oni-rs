@@ -4,9 +4,13 @@
 //! — punch and kick trails, dust, glows, the super ninja's fireball, Mutant
 //! Muro's thunderbolt.
 
+use effect::{Data, Location, Orientation, Spec};
 use glam::{Mat3, Vec3};
+use oni_schema::files::{AnimRef, CharacterClass};
 
 use super::World;
+use crate::anim::types::flag;
+use crate::impacts;
 use crate::p3::{effect, event, owner, Handle};
 
 /// Where a class particle goes (`override_partindex`).
@@ -128,7 +132,6 @@ impl World {
 
     /// Makes the current clip's particles, each attached to its body part.
     fn anim_particles_make(&mut self, who: usize) {
-        use effect::{Data, Location, Orientation, Spec};
         let wanted = self.fighters[who].motion.current().particles.clone();
         if wanted.is_empty() {
             return;
@@ -202,13 +205,7 @@ impl World {
         let f = &self.fighters[who];
         let (thrown, other) = match (f.throwing, f.thrown_by) {
             (Some(t), _) => (t, who),
-            (None, Some(by))
-                if f.motion
-                    .current()
-                    .has_flag(crate::anim::types::flag::THROW_TARGET) =>
-            {
-                (who, by)
-            }
+            (None, Some(by)) if f.motion.current().has_flag(flag::THROW_TARGET) => (who, by),
             _ => return false,
         };
         if self
@@ -254,7 +251,7 @@ impl World {
         self.impact_effect(
             impact,
             material,
-            crate::impacts::MEDIUM,
+            impacts::MEDIUM,
             data,
             1.0,
             Some(thrown),
@@ -292,8 +289,7 @@ impl World {
 }
 
 /// A class's particles from its `classes.json` entry.
-pub fn class_particles(c: &oni_schema::files::CharacterClass) -> Vec<ClassParticle> {
-    use oni_schema::files::AnimRef;
+pub fn class_particles(c: &CharacterClass) -> Vec<ClassParticle> {
     c.particles
         .iter()
         .map(|p| ClassParticle {

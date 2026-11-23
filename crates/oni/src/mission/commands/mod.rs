@@ -13,10 +13,20 @@ mod output;
 mod screen;
 mod weapons;
 
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::OnceLock;
+
 use glam::Vec3;
 use mlua::{Lua, Value, Variadic};
+use oni_schema::files::TriggersFile;
 
 use super::{Host, State};
+use crate::ai::goals::Goal;
+use crate::ai::navigate::Navigator;
+use crate::ai::perception::Alert;
+use crate::ai::{level, Brain};
+use crate::{game, geom, json};
 
 // --- arguments ------------------------------------------------------------------
 
@@ -39,7 +49,7 @@ fn did_kill_griffin(host: &mut dyn Host) -> bool {
     world
         .progress
         .killed_griffin
-        .unwrap_or_else(|| world.progress.persist_continues && crate::game::killed_griffin())
+        .unwrap_or_else(|| world.progress.persist_continues && game::killed_griffin())
 }
 
 fn int(v: Option<&Value>) -> Option<i64> {
@@ -91,7 +101,7 @@ fn fighter(host: &mut dyn Host, v: Option<&Value>) -> Option<usize> {
     world.fighters.iter().enumerate().position(|(i, f)| {
         !f.gone
             && match &f.brain {
-                Some(crate::ai::Brain::Agent(a)) => a.name == name,
+                Some(Brain::Agent(a)) => a.name == name,
                 _ => i == 0 && !player.is_empty() && player == name,
             }
     })
@@ -132,7 +142,7 @@ pub struct Volume {
 impl Volume {
     /// Whether the vertical segment `from`..`to` crosses the box.
     pub fn crossed(&self, from: Vec3, to: Vec3) -> bool {
-        crate::geom::segment_box(
+        geom::segment_box(
             from,
             to - from,
             self.corner,
@@ -149,14 +159,14 @@ impl Volume {
 pub struct Triggers {
     pub volumes: Vec<Volume>,
     /// Per fighter: the ids of the volumes it is inside (at most 4).
-    pub inside: std::collections::HashMap<usize, Vec<i64>>,
+    pub inside: HashMap<usize, Vec<i64>>,
 }
 
 const TRACKED: usize = 4;
 
 impl Triggers {
-    pub fn load(path: &std::path::Path) -> Triggers {
-        let doc: oni_schema::files::TriggersFile = crate::json::read_file(path);
+    pub fn load(path: &Path) -> Triggers {
+        let doc: TriggersFile = json::read_file(path);
         let bits = |names: &[String], table: &[&str]| -> u32 {
             names
                 .iter()
@@ -253,10 +263,7 @@ pub fn events(state: &mut State, host: &mut dyn Host) -> Vec<(String, Vec<String
         // (An AI's, by its name; the player's — its die script loses the
         // level — by its placement's.)
         let (combat, name) = match &f.brain {
-            Some(crate::ai::Brain::Agent(a)) => (
-                matches!(a.goal, crate::ai::goals::Goal::Combat(_)),
-                a.name.clone(),
-            ),
+            Some(Brain::Agent(a)) => (matches!(a.goal, Goal::Combat(_)), a.name.clone()),
             _ if id == 0 && f.player => (false, world.player_name.clone()),
             _ => continue,
         };
@@ -360,7 +367,7 @@ pub fn dispatch(
 ) -> mlua::Result<Reply> {
     // (`ONI_TRACE_COMMANDS=1`: each engine command a script calls, with the
     // tick — a stalled one shows again every tick it waits.)
-    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static TRACE: OnceLock<bool> = OnceLock::new();
     let trace = *TRACE.get_or_init(|| std::env::var_os("ONI_TRACE_COMMANDS").is_some());
     if trace && !name.starts_with('@') {
         let shown: Vec<String> = args
@@ -402,16 +409,14 @@ fn script_move(
     let alert = world.fighters[id]
         .perception
         .as_ref()
-        .map_or(crate::ai::perception::Alert::Lull, |p| p.alert);
+        .map_or(Alert::Lull, |p| p.alert);
     let here = (at - world.fighters[id].feet()).with_y(0.0).length() <= WITHIN;
     match world.fighters[id].brain.as_mut() {
-        Some(crate::ai::Brain::Steer(s)) => {
-            s.nav = (!here).then(|| {
-                crate::ai::navigate::Navigator::new(at, WITHIN, s.mode.pace(alert, false))
-            });
+        Some(Brain::Steer(s)) => {
+            s.nav = (!here).then(|| Navigator::new(at, WITHIN, s.mode.pace(alert, false)));
             s.face = face;
         }
-        Some(crate::ai::Brain::Agent(ag)) => ag.script_move(at, WITHIN, face, look, alert, None),
+        Some(Brain::Agent(ag)) => ag.script_move(at, WITHIN, face, look, alert, None),
         _ if id == 0 => state.warn(format!(
             "{what}: cannot move the player without ai2_takecontrol 1"
         )),
@@ -454,7 +459,7 @@ pub fn create(state: &mut State, host: &mut dyn Host, sid: i64) -> Option<(Strin
     let f = &mut world.fighters[id];
     f.script_id = Some(setup.script_id);
     let name = setup.name.clone().unwrap_or_else(|| format!("ai_{id}"));
-    if let Some(crate::ai::Brain::Agent(a)) = f.brain.as_mut() {
+    if let Some(Brain::Agent(a)) = f.brain.as_mut() {
         a.name = name.clone();
     }
     if let Some(p) = f.perception.as_mut() {
@@ -516,10 +521,7 @@ pub fn spawn(
 /// its class a random costume, or upgraded on hard; its melee profile the
 /// new class's default if it had its old class's; its goals; passive if
 /// every AI is. Returns its fighter id.
-pub fn spawn_placed(
-    host: &mut dyn Host,
-    placed: &crate::ai::level::Placed,
-) -> Result<usize, String> {
+pub fn spawn_placed(host: &mut dyn Host, placed: &level::Placed) -> Result<usize, String> {
     let world = host.world();
     let roll = world.roll();
     let hard = world.difficulty.level >= 2;

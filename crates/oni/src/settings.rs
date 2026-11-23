@@ -5,6 +5,9 @@
 
 use std::path::PathBuf;
 
+use crate::display::Display;
+use crate::install;
+
 /// The options, as the original keeps them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -57,7 +60,7 @@ impl Default for Settings {
 /// Where the options live: `$ONI_SAVE_DIR`, else the platform's config
 /// folder (`install::config_dir`).
 pub fn save_dir() -> Option<PathBuf> {
-    crate::install::config_dir()
+    install::config_dir()
 }
 
 impl Settings {
@@ -111,15 +114,15 @@ impl Settings {
     }
 
     /// How the game is shown.
-    pub fn display(&self) -> crate::display::Display {
-        crate::display::Display {
+    pub fn display(&self) -> Display {
+        Display {
             fullscreen: self.fullscreen,
             window: self.window_size,
             ui_scale: self.ui_scale,
         }
     }
 
-    pub fn set_display(&mut self, d: &crate::display::Display) {
+    pub fn set_display(&mut self, d: &Display) {
         self.fullscreen = d.fullscreen;
         self.window_size = d.window;
         self.ui_scale = d.ui_scale;

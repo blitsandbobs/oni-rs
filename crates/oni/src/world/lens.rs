@@ -17,13 +17,16 @@
 //! (`AKcMinOTDim`, 16), and short of the far plane. (Without that cut every
 //! flare cast a ray across the level every tick: most of a tick's time.)
 
+use std::collections::HashMap;
+
 use glam::Vec3;
 
 use super::World;
+use crate::p3::{class, Handle};
+use crate::quads::flag;
 
 /// An octree leaf's side at its smallest (`AKcMinOTDim`).
 const LEAF: f32 = 16.0;
-use crate::p3::Handle;
 
 /// A flare's fade (`P3cLensFrames_*`): how it stands, and the frames into
 /// a fade.
@@ -116,10 +119,7 @@ impl World {
         }
         let from = v.location + v.view * NEAR;
         let end = at - v.view * tolerance;
-        if !self
-            .quads
-            .clear(from, end, crate::quads::flag::LOS_SEE_PLAYER)
-        {
+        if !self.quads.clear(from, end, flag::LOS_SEE_PLAYER) {
             return false;
         }
         let ray = end - from;
@@ -140,8 +140,8 @@ impl World {
                 let c = sys.class(p.class);
                 let lens = c.lens.as_ref()?;
                 let tol = match &lens.dist {
-                    crate::p3::class::Value::Float(x) => *x,
-                    crate::p3::class::Value::Range(a, b) => (a + b) * 0.5,
+                    class::Value::Float(x) => *x,
+                    class::Value::Range(a, b) => (a + b) * 0.5,
                     _ => 0.0,
                 };
                 Some((h, sys.world_position(p), tol, lens.fade))
@@ -156,7 +156,7 @@ impl World {
             .filter(|&k| !self.fighters[k].gone)
             .map(|k| super::weapons::RayBody::new(&self.fighters[k], &self.fighters[k].bones()))
             .collect();
-        let mut next = std::collections::HashMap::with_capacity(flares.len());
+        let mut next = HashMap::with_capacity(flares.len());
         for (h, at, tol, fade) in flares {
             let seen = self.lens_visible(at, tol, &bodies);
             let mut state = self.lens.get(&h).map_or(LensState::Unset, |s| s.0);

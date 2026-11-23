@@ -3,6 +3,7 @@
 //! projecting back — cheap string pulling), and the grid path inside each
 //! room, joined into one list of waypoints.
 
+use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use glam::{Vec2, Vec3};
@@ -49,12 +50,12 @@ struct Node {
 }
 impl Eq for Node {}
 impl Ord for Node {
-    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+    fn cmp(&self, o: &Self) -> Ordering {
         o.f.total_cmp(&self.f)
     }
 }
 impl PartialOrd for Node {
-    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
         Some(self.cmp(o))
     }
 }

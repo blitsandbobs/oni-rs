@@ -3,18 +3,40 @@
 //! particle system their shots fly through, which reaches back into the
 //! world through [`ShotHost`] for collision and damage.
 
-use std::path::Path;
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::f32::consts::{PI, TAU};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use glam::{Mat3, Mat4, Vec3};
+use oni_schema::files::{GameSettingsFile, ItemsFile, ObjectAnimationsFile, TextureFlagsFile};
+use p3::effect::{Cause, Data};
 
 use super::World;
+use crate::ai::goals::{FreeGun, GunView, Projectile, Spread};
+use crate::ai::perception::{Relation, Stimulus, Strength, Team};
+use crate::ai::Brain;
 use crate::anim::input::key;
-use crate::anim::reaction;
-use crate::anim::types::ty;
-use crate::fighter::Fighter;
+use crate::anim::motion::Urge;
+use crate::anim::types::{st, ty, var};
+use crate::anim::{reaction, types};
+use crate::anim_sounds::AnimSounds;
+use crate::audio::Audio;
+use crate::chrphys::{DoorBox, Env};
+use crate::decal::{Mesh, Shadow};
+use crate::fighter::{Fighter, Inventory, Overlay};
+use crate::game::Persist;
+use crate::impacts::Impacts;
+use crate::objphys::{Body, Contact, Obstacle};
 use crate::p3::{self, CharHit, EnvHit, Host, Target};
+use crate::quads::Quads;
+use crate::quirks::Quirks;
+use crate::texanim::TexAnim;
 use crate::weapons::{flag, Report, Weapon, WeaponClasses};
+use crate::world::magic;
+use crate::world::objects::oflag;
+use crate::{angle, chrphys, decal, doors, fighter, geom, impacts, json, quads, texanim, world};
 
 /// Picking up: how near (XZ) and how far below / above the feet a gun may
 /// be to start reaching for it.
@@ -73,7 +95,7 @@ pub struct Powerup {
     pub rotation: f32,
     /// Its physics while it falls or slides (a dropped one,
     /// `WPrPowerup_AddPhysics`); gone once it has rested 120 ticks.
-    pub body: Option<crate::objphys::Body>,
+    pub body: Option<Body>,
     rest: u32,
 }
 
@@ -94,11 +116,11 @@ impl Powerup {
 /// physics sphere's radius.
 #[derive(Clone, Debug, Default)]
 pub struct PowerupLook {
-    pub model: Option<std::path::PathBuf>,
+    pub model: Option<PathBuf>,
     pub radius: f32,
     /// The glow lying under it (`WPrPowerup_Draw`): its texture, size, and
     /// height above the powerup's place.
-    pub glow: Option<std::path::PathBuf>,
+    pub glow: Option<PathBuf>,
     pub glow_size: [f32; 2],
     pub glow_height: f32,
 }
@@ -150,8 +172,8 @@ pub struct ShotHost<'a> {
     pub fighters: &'a mut [Fighter],
     /// Each fighter's posed bones, worked out when first needed.
     bones: Vec<Option<Vec<Mat4>>>,
-    sight: Option<&'a crate::quads::Quads>,
-    teams: Vec<crate::ai::perception::Team>,
+    sight: Option<&'a Quads>,
+    teams: Vec<Team>,
     now: u64,
     /// Noises the hits make (gunshot impacts), for the world to spread.
     pub sounds: Vec<(Vec3, f32, Option<usize>)>,
@@ -160,14 +182,14 @@ pub struct ShotHost<'a> {
     pane_quads: Vec<u32>,
     panes: Vec<(bool, Vec3, f32)>,
     /// The doors' leaves (what shots hit besides the level).
-    pub doors: &'a [crate::chrphys::DoorBox],
+    pub doors: &'a [DoorBox],
     /// Panes broken: which, how hard, what blew them out.
     pub broke: Vec<(usize, f32, Option<p3::glass::Blast>)>,
     /// Each fighter's extra spread (degrees) on its shots, and turrets'.
     inaccuracy: Vec<f32>,
     turret_spread: f32,
     /// The level's quads (for decals).
-    pub quads: Option<&'a crate::quads::Quads>,
+    pub quads: Option<&'a Quads>,
     /// Rolls for a boss shield's fractions (seeded by the tick).
     rng: u32,
     /// The placed objects particles may meet: each one's collision sphere.
@@ -183,7 +205,7 @@ impl<'a> ShotHost<'a> {
 
     pub(super) fn new(
         fighters: &'a mut [Fighter],
-        sight: Option<&'a crate::quads::Quads>,
+        sight: Option<&'a Quads>,
         now: u64,
     ) -> ShotHost<'a> {
         let teams = fighters.iter().map(|f| f.team()).collect();
@@ -240,14 +262,14 @@ impl<'a> ShotHost<'a> {
                 if f.alive()
                     && (f.inventory.shield > 0 || f.boss_shield || f.has_super_shield()) =>
             {
-                let mut spheres = [None; crate::world::magic::PARTS];
+                let mut spheres = [None; magic::PARTS];
                 for p in &f.character.parts {
                     if let (Some(s), Some(slot)) = (p.bound_sphere, spheres.get_mut(p.bone)) {
                         *slot = Some(s);
                     }
                 }
                 let bones = self.bones_of(who).to_vec();
-                crate::world::magic::parts_near(&bones, &spheres, at, radius)
+                magic::parts_near(&bones, &spheres, at, radius)
             }
             _ => 0,
         };
@@ -309,7 +331,7 @@ impl<'a> ShotHost<'a> {
             // A shield belt soaks it all (the excess is lost): no hurt, no
             // reaction — only where it came from, on the hit ring.
             f.inventory.shield = f.inventory.shield.saturating_sub(damage.max(0) as u16);
-            f.hits[crate::world::hit_quadrant(f.facing.aim(), dir)] = 255;
+            f.hits[world::hit_quadrant(f.facing.aim(), dir)] = 255;
             return false;
         }
         let physical = if kind == damage::PICK_UP { 0 } else { damage };
@@ -331,7 +353,7 @@ impl<'a> ShotHost<'a> {
         // Facing the shot, or turned away from it: the reaction's side.
         let from = (-dir).x.atan2(-dir.z);
         let behind = {
-            let d = crate::angle::wrap_pi(from - f.facing.facing);
+            let d = angle::wrap_pi(from - f.facing.facing);
             d.abs() > std::f32::consts::FRAC_PI_2
         };
         let side = |t: u16| if behind { reaction::from_behind(t) } else { t };
@@ -384,7 +406,6 @@ impl<'a> ShotHost<'a> {
             }
         }
         if let (Some((a, feet, team)), Some(p)) = (attacker, f.perception.as_mut()) {
-            use crate::ai::perception::{Stimulus, Strength};
             p.perceive(
                 Some(a),
                 team,
@@ -407,16 +428,16 @@ impl<'a> ShotHost<'a> {
 /// Where a ray `from → from + ray` enters the box `lo..hi`: the fraction
 /// along it and the face's outward axis (box space).
 fn ray_box(from: Vec3, ray: Vec3, lo: Vec3, hi: Vec3) -> Option<(f32, Vec3)> {
-    let (t, normal) = crate::geom::segment_box(from, ray, Vec3::ZERO, crate::geom::AXES, lo, hi)?;
+    let (t, normal) = geom::segment_box(from, ray, Vec3::ZERO, geom::AXES, lo, hi)?;
     Some((t, normal.unwrap_or(Vec3::ZERO)))
 }
 
 /// Where a ray first touches a sphere (fraction along it; 0 if it starts
 /// inside).
 fn ray_sphere(from: Vec3, ray: Vec3, centre: Vec3, r: f32) -> Option<f32> {
-    match crate::geom::ray_sphere(from, ray, centre, r)? {
-        crate::geom::Entry::Inside => Some(0.0),
-        crate::geom::Entry::At(t) => (t <= 1.0).then_some(t),
+    match geom::ray_sphere(from, ray, centre, r)? {
+        geom::Entry::Inside => Some(0.0),
+        geom::Entry::At(t) => (t <= 1.0).then_some(t),
     }
 }
 
@@ -447,7 +468,7 @@ impl Host for ShotHost<'_> {
             .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
-    fn part_matrix(&mut self, who: usize, part: usize) -> Option<Rc<std::cell::Cell<Mat4>>> {
+    fn part_matrix(&mut self, who: usize, part: usize) -> Option<Rc<Cell<Mat4>>> {
         self.fighters.get_mut(who)?.part_matrix(part)
     }
 
@@ -457,7 +478,7 @@ impl Host for ShotHost<'_> {
         surface: bool,
         radius: f32,
         r: [f32; 3],
-    ) -> Option<(Rc<std::cell::Cell<Mat4>>, Vec3, Option<glam::Mat3>)> {
+    ) -> Option<(Rc<Cell<Mat4>>, Vec3, Option<Mat3>)> {
         let f = self.fighters.get_mut(who).filter(|f| !f.gone)?;
         let (part, point, out) = f.body_point(surface, radius, r)?;
         Some((f.part_matrix(part)?, point, out))
@@ -467,21 +488,17 @@ impl Host for ShotHost<'_> {
         super::particle_sounds::struck_quad(self.quads?, point, normal)
     }
 
-    fn build_decal(
-        &mut self,
-        quad: Option<u32>,
-        params: &crate::decal::Params,
-    ) -> Option<crate::decal::Mesh> {
-        crate::decal::build(self.quads?, quad, params)
+    fn build_decal(&mut self, quad: Option<u32>, params: &decal::Params) -> Option<Mesh> {
+        decal::build(self.quads?, quad, params)
     }
 
     fn ray_env(&mut self, from: Vec3, ray: Vec3) -> Option<EnvHit> {
-        let env = crate::chrphys::Env::new(self.quads?, self.doors);
+        let env = Env::new(self.quads?, self.doors);
         // (A pane broken earlier this tick is passed through.)
         let mut start = 0.0f32;
         for _ in 0..4 {
             let at = from + ray * start;
-            let h = crate::chrphys::level_ray(&env, at, ray * (1.0 - start))?;
+            let h = chrphys::level_ray(&env, at, ray * (1.0 - start))?;
             let fraction = start + h.fraction * (1.0 - start);
             let pane = h
                 .quad
@@ -707,14 +724,14 @@ impl Host for ShotHost<'_> {
 
     fn hostile(&self, me: usize, other: usize) -> bool {
         match (self.teams.get(me), self.teams.get(other)) {
-            (Some(a), Some(b)) => a.regards(*b) == crate::ai::perception::Relation::Hostile,
+            (Some(a), Some(b)) => a.regards(*b) == Relation::Hostile,
             _ => false,
         }
     }
 
     fn clear(&mut self, from: Vec3, to: Vec3) -> bool {
         self.sight
-            .is_none_or(|s| s.clear(from, to, crate::quads::flag::OBJ_COL_SKIP))
+            .is_none_or(|s| s.clear(from, to, quads::flag::OBJ_COL_SKIP))
     }
 
     fn inaccuracy(&self, owner: u32) -> f32 {
@@ -871,11 +888,7 @@ fn shot_box(f: &Fighter, bound: (Vec3, Vec3)) -> (Vec3, Vec3) {
 }
 
 /// [`shot_box`] for a body sized `scale`.
-fn shot_box_sized(
-    scale: f32,
-    quirks: crate::quirks::Quirks,
-    (lo, hi): (Vec3, Vec3),
-) -> (Vec3, Vec3) {
+fn shot_box_sized(scale: f32, quirks: Quirks, (lo, hi): (Vec3, Vec3)) -> (Vec3, Vec3) {
     if quirks.shot_boxes_unsized() && scale > 0.0 {
         (lo / scale, hi / scale)
     } else {
@@ -905,8 +918,7 @@ pub(super) fn ray_body(f: &Fighter, bones: &[Mat4], from: Vec3, ray: Vec3) -> Op
 impl World {
     /// A loose thing met a surface hard enough (`WPiGenerateFallImpact`):
     /// the impact on its material, at the point met.
-    fn fall_impact_on(&mut self, c: crate::objphys::Contact, impact: &str) {
-        use p3::effect::{Cause, Data};
+    fn fall_impact_on(&mut self, c: Contact, impact: &str) {
         let Some(impacts) = self.impacts.clone() else {
             return;
         };
@@ -924,7 +936,7 @@ impl World {
         let mut data = Data::new(self.armory.particles.tick, c.point);
         data.normal = c.normal;
         data.cause = Cause::HitWall(Some(c.quad));
-        self.impact_effect(impact, material, crate::impacts::ANY, data, 1.0, None, None);
+        self.impact_effect(impact, material, impacts::ANY, data, 1.0, None, None);
     }
 
     /// Whether fighter `who`'s gun pokes through a wall
@@ -947,12 +959,12 @@ impl World {
             .find(|p| p.bone == 0)
             .and_then(|p| Some(bones.first()?.transform_point3(p.bound_sphere?.0)))
             .unwrap_or_else(|| f.feet() + Vec3::Y * f.pelvis_height());
-        let env = crate::chrphys::Env::new(&self.quads, &self.doors.boxes);
+        let env = Env::new(&self.quads, &self.doors.boxes);
         // (A long gun held over a ledge counts as through it, the original's
         // known limit.)
         let blocked = |to: Vec3| {
             let v = to - pelvis;
-            crate::chrphys::level_ray(&env, pelvis, v).is_some()
+            chrphys::level_ray(&env, pelvis, v).is_some()
                 || (v.length() > 1e-3
                     && self
                         .ray_to_object(pelvis, v.normalize(), v.length())
@@ -1004,8 +1016,8 @@ impl World {
                 }
             }
         }
-        let env = crate::chrphys::Env::new(&self.quads, &self.doors.boxes);
-        if let Some(h) = crate::chrphys::level_ray(&env, from, dir * PICK_LIMIT) {
+        let env = Env::new(&self.quads, &self.doors.boxes);
+        if let Some(h) = chrphys::level_ray(&env, from, dir * PICK_LIMIT) {
             let d = h.fraction * PICK_LIMIT;
             if hit.is_none_or(|(h, _)| d < h) {
                 hit = Some((d, SightTarget::Environment));
@@ -1067,14 +1079,13 @@ impl World {
         );
         // (Keeping the mixer an output device may already play.)
         let (mixer, realtime) = (self.audio.mixer.clone(), self.audio.realtime);
-        self.audio = crate::audio::Audio::load(common, &self.level_dir);
+        self.audio = Audio::load(common, &self.level_dir);
         self.audio.mixer = mixer;
         self.audio.realtime = realtime;
-        self.impacts = crate::impacts::Impacts::load(common).map(Rc::new);
-        self.anim_sounds = crate::anim_sounds::AnimSounds::load(common).map(Rc::new);
+        self.impacts = Impacts::load(common).map(Rc::new);
+        self.anim_sounds = AnimSounds::load(common).map(Rc::new);
         self.game_sounds = super::objects_sound::GameSounds::load(common);
-        let gs: Option<oni_schema::files::GameSettingsFile> =
-            crate::json::read_some(common.join("game_settings.json"));
+        let gs: Option<GameSettingsFile> = json::read_some(common.join("game_settings.json"));
         self.hypo = super::hypo::HypoSettings::load(gs.as_ref());
         // The magic effects' textures (shield, super shield, invisibility).
         let texture = |t: &str| common.join("textures").join(format!("{t}.png"));
@@ -1111,8 +1122,7 @@ impl World {
             .collect();
         self.env_particles =
             super::env_particles::load(&self.level_dir, &self.armory.particles.classes.clone());
-        self.quads =
-            crate::quads::Quads::load(&self.level_dir.join("quads.bin")).unwrap_or_default();
+        self.quads = Quads::load(&self.level_dir.join("quads.bin")).unwrap_or_default();
         // (The doors' flat shades come from their quads.)
         self.doors.shade_from(&self.quads);
         // The object animations scripts name: the common ones, then the level's.
@@ -1121,12 +1131,12 @@ impl World {
             common.join("object_animations.json"),
             self.level_dir.join("object_animations.json"),
         ] {
-            let doc: oni_schema::files::ObjectAnimationsFile = crate::json::read_file(&path);
+            let doc: ObjectAnimationsFile = json::read_file(&path);
             for a in &doc.animations {
                 if let Some(name) = &a.name {
                     self.placed
                         .anims
-                        .insert(name.clone(), crate::doors::object_animation(a));
+                        .insert(name.clone(), doors::object_animation(a));
                 }
             }
         }
@@ -1138,13 +1148,11 @@ impl World {
             let quads = &self.quads;
             self.fighters[k].snap_to_floor(quads);
         }
-        let flags: oni_schema::files::TextureFlagsFile =
-            crate::json::read_file(common.join("texture_flags.json"));
+        let flags: TextureFlagsFile = json::read_file(common.join("texture_flags.json"));
         self.additive_textures = flags.additive.into_iter().collect();
-        self.texture_anims = crate::texanim::load(&common.join(".."));
+        self.texture_anims = texanim::load(&common.join(".."));
         self.env_particles_started = false;
-        let items: oni_schema::files::ItemsFile =
-            crate::json::read_file(self.level_dir.join("items.json"));
+        let items: ItemsFile = json::read_file(self.level_dir.join("items.json"));
         for w in &items.weapons {
             let Some(class) = self.armory.classes.get(&w.class) else {
                 continue;
@@ -1227,7 +1235,7 @@ impl World {
             .powerup_looks
             .get(kind)
             .map_or(2.0, |l| l.radius);
-        let mut body = crate::objphys::Body::new(
+        let mut body = Body::new(
             at,
             radius,
             POWERUP_STATIC_FRICTION,
@@ -1247,13 +1255,13 @@ impl World {
     /// — for a gun, `characters` — the characters' stacks, but not the dead
     /// once settled (their physics off).
     /// The characters as obstacles to loose things (each its body's tree).
-    pub(super) fn character_obstacles(&self) -> Vec<crate::objphys::Obstacle> {
+    pub(super) fn character_obstacles(&self) -> Vec<Obstacle> {
         self.fighters
             .iter()
             .filter(|f| !f.gone && !f.death.settled)
             .map(|f| {
                 let t = f.tree();
-                crate::objphys::Obstacle {
+                Obstacle {
                     spheres: t.leaves.iter().map(|s| (s.center, s.radius)).collect(),
                     whole: (t.root.center, t.root.radius),
                     character: true,
@@ -1268,9 +1276,8 @@ impl World {
     pub(super) fn loose_obstacles(
         &self,
         me: Option<Loose>,
-        characters: Option<&[crate::objphys::Obstacle]>,
-    ) -> Vec<crate::objphys::Obstacle> {
-        use crate::objphys::Obstacle;
+        characters: Option<&[Obstacle]>,
+    ) -> Vec<Obstacle> {
         let one = |c: Vec3, r: f32, character: bool| Obstacle {
             spheres: vec![(c, r)],
             whole: (c, r),
@@ -1294,7 +1301,7 @@ impl World {
             }
         }
         for k in 0..self.placed.list.len() {
-            if self.placed.list[k].flags & crate::world::objects::oflag::INVISIBLE != 0 {
+            if self.placed.list[k].flags & oflag::INVISIBLE != 0 {
                 continue;
             }
             out.push(one(
@@ -1316,7 +1323,7 @@ impl World {
     fn powerups_tick(&mut self) {
         let mut impacts = Vec::new();
         // (What each moving one may meet: not characters.)
-        let others: Vec<Vec<crate::objphys::Obstacle>> = (0..self.armory.powerups.len())
+        let others: Vec<Vec<Obstacle>> = (0..self.armory.powerups.len())
             .map(|k| {
                 if self.armory.powerups[k].body.is_some() {
                     self.loose_obstacles(Some(Loose::Powerup(k)), None)
@@ -1333,7 +1340,7 @@ impl World {
                 if let Some(c) = level().find(|c| body.velocity.dot(c.normal).abs() > 0.35) {
                     impacts.push(*c);
                 }
-                on_ground = level().any(|c| c.normal.y > crate::chrphys::MIN_FLOOR_NORMAL_Y);
+                on_ground = level().any(|c| c.normal.y > chrphys::MIN_FLOOR_NORMAL_Y);
             });
             b.velocity.y = b.velocity.y.min(2.25);
             p.position = b.position;
@@ -1441,7 +1448,7 @@ impl World {
     /// What the player has met, kept between runs (in play).
     fn keep_unlocks(&mut self) {
         if self.progress.persist_continues {
-            self.persist.push(crate::game::Persist::Unlocks(
+            self.persist.push(Persist::Unlocks(
                 self.hud.items_seen,
                 self.hud.weapon_classes_seen.clone(),
             ));
@@ -1472,7 +1479,7 @@ impl World {
         let Some(f) = self.fighters.get_mut(who) else {
             return;
         };
-        f.inventory = crate::fighter::Inventory::default();
+        f.inventory = Inventory::default();
         let guns: Vec<usize> = [f.hand.take(), f.holster.take(), f.magic.take()]
             .into_iter()
             .flatten()
@@ -1519,13 +1526,7 @@ impl World {
             self.shatter(k, damage, blast);
         }
         for (at, volume, maker) in sounds {
-            self.sound(
-                crate::ai::perception::Stimulus::SoundGunshot,
-                at,
-                volume,
-                maker,
-                None,
-            );
+            self.sound(Stimulus::SoundGunshot, at, volume, maker, None);
         }
         out
     }
@@ -1579,12 +1580,12 @@ impl World {
     }
 
     /// The gun in fighter `who`'s hand as its AI's targeting sees it.
-    pub(super) fn gun_view(&self, who: usize) -> Option<crate::ai::goals::GunView> {
+    pub(super) fn gun_view(&self, who: usize) -> Option<GunView> {
         let f = self.fighters.get(who)?;
         let w = f.hand?;
         let gun = &self.armory.weapons[w];
         let ai = gun.class.ai;
-        Some(crate::ai::goals::GunView {
+        Some(GunView {
             matrix: gun.matrix.get(),
             ai,
             skill: f.shooting.get(ai.skill_index).copied().unwrap_or_default(),
@@ -1606,7 +1607,7 @@ impl World {
 
     /// The guns firing now, as cones others dodge (those with a dodge
     /// pattern): from the shooter along its shot's line.
-    pub(super) fn spreads(&self) -> Vec<crate::ai::goals::Spread> {
+    pub(super) fn spreads(&self) -> Vec<Spread> {
         self.armory
             .weapons
             .iter()
@@ -1619,7 +1620,7 @@ impl World {
                     .attachments
                     .iter()
                     .find(|a| a.ammo_used > 0 && a.shooter == 0)?;
-                Some(crate::ai::goals::Spread {
+                Some(Spread {
                     owner,
                     origin: m.transform_point3(shooter.matrix.w_axis.truncate()),
                     axis: m
@@ -1634,11 +1635,11 @@ impl World {
     }
 
     /// The projectiles others may dodge (classes with a dodge radius).
-    pub(super) fn projectiles(&self) -> Vec<crate::ai::goals::Projectile> {
+    pub(super) fn projectiles(&self) -> Vec<Projectile> {
         let sys = &self.armory.particles;
         sys.iter()
             .filter(|(_, p)| sys.class(p.class).dodge_radius > 0.0)
-            .map(|(h, p)| crate::ai::goals::Projectile {
+            .map(|(h, p)| Projectile {
                 id: h.id(),
                 at: sys.world_position(p),
                 velocity: p.velocity,
@@ -1649,7 +1650,7 @@ impl World {
 
     /// The guns lying free, as fighter `who` sees them (`FreeGun`): usable
     /// if storable and loaded or it carries clips for them.
-    pub(super) fn free_guns(&self, who: usize) -> Vec<crate::ai::goals::FreeGun> {
+    pub(super) fn free_guns(&self, who: usize) -> Vec<FreeGun> {
         let f = &self.fighters[who];
         self.armory
             .weapons
@@ -1662,7 +1663,7 @@ impl World {
                     Some(1) => f.inventory.cells > 0,
                     _ => false,
                 };
-                crate::ai::goals::FreeGun {
+                FreeGun {
                     index,
                     at: g.pickup_position(),
                     usable: !g.class.has(flag::UNSTORABLE)
@@ -1682,14 +1683,13 @@ impl World {
     /// the aiming screens (`aiming_lr` / `_ud`), its gun too. The trigger is
     /// held while its targeting says so. Returns each fighter's trigger bits.
     pub(super) fn ai_guns(&mut self) -> Vec<u32> {
-        use std::f32::consts::{PI, TAU};
         const SHOULDER: f32 = 15.0;
         const MAX_OFF: f32 = 130.0 * PI / 180.0;
         use crate::angle::wrap_pi as wrap;
         let mut out = vec![0u32; self.fighters.len()];
         let mut varients = Vec::new();
         for (i, f) in self.fighters.iter_mut().enumerate() {
-            let Some(crate::ai::Brain::Agent(a)) = f.brain.as_ref() else {
+            let Some(Brain::Agent(a)) = f.brain.as_ref() else {
                 f.aim.ai = None;
                 continue;
             };
@@ -1705,13 +1705,13 @@ impl World {
                 continue;
             }
             let facing = f.facing.facing;
-            let want = a.aim_want(f.feet() + glam::Vec3::Y * SHOULDER);
+            let want = a.aim_want(f.feet() + Vec3::Y * SHOULDER);
             let trigger = a.trigger && a.aim.is_some();
             let alternate = a.alt_fire;
             let (mut yaw, mut pitch, speed) = match want {
                 Some((dir, speed)) if dir.length_squared() > 1e-6 => {
                     let d = dir.normalize();
-                    (crate::angle::yaw_of(d), d.y.clamp(-1.0, 1.0).asin(), speed)
+                    (angle::yaw_of(d), d.y.clamp(-1.0, 1.0).asin(), speed)
                 }
                 // (Stopping: back to the middle at the usual speed.)
                 _ => (facing, 0.0, 1.0),
@@ -1774,7 +1774,7 @@ impl World {
                 }
                 let Some(w) = f.hand else { return 0.0 };
                 let extra = match f.brain.as_ref() {
-                    Some(crate::ai::Brain::Agent(a)) => a.extra_spread,
+                    Some(Brain::Agent(a)) => a.extra_spread,
                     _ => 0.0,
                 };
                 let skill = f
@@ -1782,9 +1782,7 @@ impl World {
                     .get(self.armory.weapons[w].class.ai.skill_index)
                     .map_or(0.0, |s| s.gun_inaccuracy)
                     + extra;
-                let hostile = player_team.is_some_and(|t| {
-                    f.team().regards(t) == crate::ai::perception::Relation::Hostile
-                });
+                let hostile = player_team.is_some_and(|t| f.team().regards(t) == Relation::Hostile);
                 skill
                     * if hostile {
                         self.difficulty.inaccuracy
@@ -1802,7 +1800,7 @@ impl World {
     }
 
     /// Fighter `k`'s shadow this frame: its decal, opacity and texture.
-    pub fn shadow(&self, k: usize) -> Option<(crate::decal::Mesh, u16, String)> {
+    pub fn shadow(&self, k: usize) -> Option<(Mesh, u16, String)> {
         let f = self.fighters.get(k)?;
         let s = f.shadow.as_ref()?;
         if f.gone || f.no_shadow || f.death.settled {
@@ -1813,11 +1811,8 @@ impl World {
         // Standing: on the floor underfoot.
         let floor = (!f.airborne())
             .then(|| {
-                self.quads.ray(
-                    feet + Vec3::Y,
-                    Vec3::Y * -2.0,
-                    crate::quads::flag::OBJ_COL_SKIP,
-                )
+                self.quads
+                    .ray(feet + Vec3::Y, Vec3::Y * -2.0, quads::flag::OBJ_COL_SKIP)
             })
             .flatten()
             .map(|h| h.quad);
@@ -1832,12 +1827,12 @@ impl World {
         } else {
             alpha
         };
-        let mesh = crate::decal::Shadow::build(&self.quads, quad, at, size)?;
+        let mesh = Shadow::build(&self.quads, quad, at, size)?;
         Some((mesh, alpha, s.texture.clone()))
     }
 
     /// The animated textures, by file stem.
-    pub fn texture_anims(&self) -> &std::collections::HashMap<String, crate::texanim::TexAnim> {
+    pub fn texture_anims(&self) -> &HashMap<String, TexAnim> {
         &self.texture_anims
     }
 
@@ -1927,7 +1922,6 @@ impl World {
 
     /// The pistol / rifle animation variant for what fighter `who` holds.
     pub(super) fn set_weapon_varient(&mut self, who: usize) {
-        use crate::anim::types::var;
         let rifle = self.fighters[who]
             .hand
             .map(|w| self.armory.weapons[w].class.has(flag::TWO_HANDED));
@@ -1976,7 +1970,7 @@ impl World {
         if gun.ammo >= gun.class.max_ammo
             || gun.reload_delay > 0
             || gun.chamber > 0
-            || f.overlays[crate::fighter::INVENTORY].is_some()
+            || f.overlays[fighter::INVENTORY].is_some()
         {
             return false;
         }
@@ -1988,13 +1982,7 @@ impl World {
         }
         let energy = gun.class.has(flag::ENERGY);
         let reload_type = oni_type(&gun.class.reload_anim);
-        if !self.start_overlay(
-            who,
-            crate::fighter::INVENTORY,
-            reload_type,
-            crate::anim::types::st::STANDING,
-            false,
-        ) {
+        if !self.start_overlay(who, fighter::INVENTORY, reload_type, st::STANDING, false) {
             eprintln!("weapon: fighter {who} has no reload clip");
             return false;
         }
@@ -2024,7 +2012,7 @@ impl World {
         let Some(clip) = f.motion.coll.lookup(kind, from, f.motion.varient) else {
             return false;
         };
-        f.overlays[slot] = Some(crate::fighter::Overlay {
+        f.overlays[slot] = Some(Overlay {
             clip,
             frame: 0,
             magic,
@@ -2046,13 +2034,7 @@ impl World {
         {
             return false;
         }
-        self.start_overlay(
-            who,
-            crate::fighter::INVENTORY,
-            crate::anim::types::ty::HOLSTER,
-            crate::anim::types::st::STANDING,
-            magic,
-        )
+        self.start_overlay(who, fighter::INVENTORY, ty::HOLSTER, st::STANDING, magic)
     }
 
     /// Draw the holstered gun (or the hidden slot's): the clip plays, the gun
@@ -2068,17 +2050,11 @@ impl World {
             return false;
         }
         let kind = if self.armory.weapons[w].class.has(flag::TWO_HANDED) {
-            crate::anim::types::ty::DRAW_RIFLE
+            ty::DRAW_RIFLE
         } else {
-            crate::anim::types::ty::DRAW_PISTOL
+            ty::DRAW_PISTOL
         };
-        self.start_overlay(
-            who,
-            crate::fighter::INVENTORY,
-            kind,
-            crate::anim::types::st::STANDING,
-            false,
-        )
+        self.start_overlay(who, fighter::INVENTORY, kind, st::STANDING, false)
     }
 
     /// The gun from the holster (or the hidden slot) into the empty hand.
@@ -2130,12 +2106,12 @@ impl World {
     fn overlays_tick(&mut self, who: usize) {
         let refund = !self.quirks.interrupted_reload_loses_clip();
         let f = &mut self.fighters[who];
-        if let Some(o) = f.overlays[crate::fighter::INVENTORY] {
+        if let Some(o) = f.overlays[fighter::INVENTORY] {
             if reaction::is_knockdown(f.motion.current().anim_type) {
-                f.overlays[crate::fighter::INVENTORY] = None;
+                f.overlays[fighter::INVENTORY] = None;
                 let c = f.motion.clip_of(o.clip);
-                let unfilled = crate::anim::types::ty::is_reload(c.anim_type)
-                    && c.action_frame.is_some_and(|a| o.frame <= a);
+                let unfilled =
+                    ty::is_reload(c.anim_type) && c.action_frame.is_some_and(|a| o.frame <= a);
                 if refund && unfilled && !f.infinite_ammo {
                     match f.hand.and_then(|w| self.armory.weapons[w].ammo_type()) {
                         Some(0) => f.inventory.ammo += 1,
@@ -2145,11 +2121,7 @@ impl World {
                 }
             }
         }
-        for slot in [
-            crate::fighter::RECOIL,
-            crate::fighter::INVENTORY,
-            crate::fighter::HIT_REACTION,
-        ] {
+        for slot in [fighter::RECOIL, fighter::INVENTORY, fighter::HIT_REACTION] {
             let f = &self.fighters[who];
             let Some(o) = f.overlays[slot] else { continue };
             // (An overlay's own animation sound, on its own frame.)
@@ -2157,12 +2129,12 @@ impl World {
             let f = &self.fighters[who];
             let c = f.motion.clip_of(o.clip);
             let (kind, frames, action) = (c.anim_type, c.frames(), c.action_frame);
-            if action == Some(o.frame) && slot == crate::fighter::INVENTORY {
-                if crate::anim::types::ty::is_reload(kind) {
+            if action == Some(o.frame) && slot == fighter::INVENTORY {
+                if ty::is_reload(kind) {
                     if let Some(w) = f.hand {
                         self.with_shots(|a, host| a.weapons[w].reloaded(&mut a.particles, host));
                     }
-                } else if kind == crate::anim::types::ty::HOLSTER {
+                } else if kind == ty::HOLSTER {
                     self.put_away(who, o.magic);
                     // A holstered gun coming out: its draw clip, from its
                     // action frame.
@@ -2170,28 +2142,26 @@ impl World {
                     if !o.magic {
                         if let Some(w) = f.hand {
                             let kind = if self.armory.weapons[w].class.has(flag::TWO_HANDED) {
-                                crate::anim::types::ty::DRAW_RIFLE
+                                ty::DRAW_RIFLE
                             } else {
-                                crate::anim::types::ty::DRAW_PISTOL
+                                ty::DRAW_PISTOL
                             };
                             if self.start_overlay(
                                 who,
-                                crate::fighter::INVENTORY,
+                                fighter::INVENTORY,
                                 kind,
-                                crate::anim::types::st::STANDING,
+                                st::STANDING,
                                 false,
                             ) {
                                 let f = &mut self.fighters[who];
-                                if let Some(n) = f.overlays[crate::fighter::INVENTORY].as_mut() {
+                                if let Some(n) = f.overlays[fighter::INVENTORY].as_mut() {
                                     n.frame = f.motion.clip_of(n.clip).action_frame.unwrap_or(0);
                                 }
                             }
                             continue;
                         }
                     }
-                } else if kind == crate::anim::types::ty::DRAW_PISTOL
-                    || kind == crate::anim::types::ty::DRAW_RIFLE
-                {
+                } else if kind == ty::DRAW_PISTOL || kind == ty::DRAW_RIFLE {
                     self.bring_to_hand(who);
                 }
             }
@@ -2213,7 +2183,7 @@ impl World {
             return;
         };
         let c = f.motion.current();
-        if !crate::anim::types::ty::is_pickup(c.anim_type) {
+        if !ty::is_pickup(c.anim_type) {
             f.pickup = if started || waited > 10 {
                 None
             } else {
@@ -2331,7 +2301,7 @@ impl World {
     /// once in a roll or slide); else holster the gun in hand, or draw the
     /// holstered one.
     pub fn swap(&mut self, who: usize) {
-        if self.fighters[who].overlays[crate::fighter::INVENTORY].is_some() {
+        if self.fighters[who].overlays[fighter::INVENTORY].is_some() {
             return;
         }
         let item = self
@@ -2356,10 +2326,7 @@ impl World {
     pub fn start_pickup(&mut self, who: usize, item: Item) -> bool {
         {
             let f = &self.fighters[who];
-            if f.motion
-                .current()
-                .has_flag(crate::anim::types::flag::CAN_PICKUP)
-            {
+            if f.motion.current().has_flag(types::flag::CAN_PICKUP) {
                 self.take(who, item);
                 return true;
             }
@@ -2372,17 +2339,17 @@ impl World {
             };
             let mid = at.y > f.feet().y + PICKUP_MID;
             let kind = match (rifle, mid) {
-                (None, false) => crate::anim::types::ty::PICKUP_OBJECT,
-                (None, true) => crate::anim::types::ty::PICKUP_OBJECT_MID,
-                (Some(false), false) => crate::anim::types::ty::PICKUP_PISTOL,
-                (Some(false), true) => crate::anim::types::ty::PICKUP_PISTOL_MID,
-                (Some(true), false) => crate::anim::types::ty::PICKUP_RIFLE,
-                (Some(true), true) => crate::anim::types::ty::PICKUP_RIFLE_MID,
+                (None, false) => ty::PICKUP_OBJECT,
+                (None, true) => ty::PICKUP_OBJECT_MID,
+                (Some(false), false) => ty::PICKUP_PISTOL,
+                (Some(false), true) => ty::PICKUP_PISTOL_MID,
+                (Some(true), false) => ty::PICKUP_RIFLE,
+                (Some(true), true) => ty::PICKUP_RIFLE_MID,
             };
             let f = &mut self.fighters[who];
             let ch = f.character.clone();
             if f.motion
-                .request(&ch, crate::anim::motion::Urge::Appropriate, false, kind)
+                .request(&ch, Urge::Appropriate, false, kind)
                 .is_some()
             {
                 f.pickup = Some((item, false, 0));
@@ -2445,7 +2412,7 @@ impl World {
         let motion = Vec3::ZERO;
         // (A gun through a wall stops firing.)
         let busy = self.fighters[who].weapon_empty
-            || self.fighters[who].overlays[crate::fighter::INVENTORY].is_some()
+            || self.fighters[who].overlays[fighter::INVENTORY].is_some()
             || self.gun_through_wall(who);
         let (empty, single) = self.with_shots(|a, host| {
             let (particles, gun) = (&mut a.particles, &mut a.weapons[w]);
@@ -2537,10 +2504,7 @@ impl World {
         use crate::angle::wrap_pi as wrap;
         let mut found: Option<(f32, f32)> = None;
         for (i, t) in self.fighters.iter().enumerate() {
-            if i == who
-                || !t.alive()
-                || t.team().regards(me) != crate::ai::perception::Relation::Hostile
-            {
+            if i == who || !t.alive() || t.team().regards(me) != Relation::Hostile {
                 continue;
             }
             let chest = t.feet() + Vec3::Y * (t.pelvis_height() + 4.0);
@@ -2550,14 +2514,11 @@ impl World {
                 continue;
             }
             let mid = t.feet() + Vec3::Y * t.pelvis_height();
-            if !self
-                .quads
-                .clear(mid, pelvis, crate::quads::flag::LOS_SEE_PLAYER)
-            {
+            if !self.quads.clear(mid, pelvis, quads::flag::LOS_SEE_PLAYER) {
                 continue;
             }
             let d = to / dist;
-            let want_yaw = crate::angle::yaw_of(d) - off_yaw;
+            let want_yaw = angle::yaw_of(d) - off_yaw;
             let want_pitch = d.y.asin() - off_pitch;
             let (dy, dp) = (wrap(want_yaw - aim_yaw), want_pitch - aim_pitch);
             let worst = dy.abs().max(dp.abs());
@@ -2674,27 +2635,15 @@ impl World {
                             .filter(|_| !f.player)
                             .map_or(0.0, |s| s.recoil_compensation);
                         f.aim.recoil_speed += recoil * (1.0 - compensation);
-                        if let Some(crate::ai::Brain::Agent(a)) = f.brain.as_mut() {
+                        if let Some(Brain::Agent(a)) = f.brain.as_mut() {
                             a.fired();
                         }
                         let kind = oni_type(&self.armory.weapons[w].class.recoil_anim);
-                        self.start_overlay(
-                            who,
-                            crate::fighter::RECOIL,
-                            kind,
-                            crate::anim::types::st::ANYTHING,
-                            false,
-                        );
+                        self.start_overlay(who, fighter::RECOIL, kind, st::ANYTHING, false);
                         if volume > 0.0 {
                             let at = self.fighters[who].feet()
                                 + Vec3::Y * self.fighters[who].pelvis_height();
-                            self.sound(
-                                crate::ai::perception::Stimulus::SoundGunshot,
-                                at,
-                                volume,
-                                Some(who),
-                                None,
-                            );
+                            self.sound(Stimulus::SoundGunshot, at, volume, Some(who), None);
                         }
                     }
                     Report::Empty => eprintln!("weapon: fighter {who} *click*"),
@@ -2702,7 +2651,7 @@ impl World {
             }
         }
         // Free guns.
-        let mut characters: Option<Vec<crate::objphys::Obstacle>> = None;
+        let mut characters: Option<Vec<Obstacle>> = None;
         for w in 0..self.armory.weapons.len() {
             let gun = &self.armory.weapons[w];
             if gun.owner.is_some() || gun.gone {
@@ -2793,13 +2742,7 @@ impl World {
         for who in 0..self.fighters.len() {
             let f = &self.fighters[who];
             let died = !f.alive() && f.motion.dying;
-            if f.hand.is_some()
-                && (f
-                    .motion
-                    .current()
-                    .has_flag(crate::anim::types::flag::DROP_WEAPON)
-                    || died)
-            {
+            if f.hand.is_some() && (f.motion.current().has_flag(types::flag::DROP_WEAPON) || died) {
                 self.drop_weapon(who, true);
             }
             if died {

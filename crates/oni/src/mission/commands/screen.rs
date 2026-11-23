@@ -1,6 +1,7 @@
 //! Engine commands: cutscene inserts, the HUD and the camera.
 
 use super::*;
+use crate::hud::Hud;
 
 pub(super) fn dispatch(
     state: &mut State,
@@ -81,7 +82,7 @@ pub(super) fn dispatch(
             let (Some(which), on) = (a(0).and_then(text), int(a(1)).unwrap_or(0) > 0) else {
                 return nil();
             };
-            let mask = crate::hud::Hud::element_mask(&which);
+            let mask = Hud::element_mask(&which);
             if mask == 0 {
                 state.warn(format!("{name}: no element {which}"));
             }

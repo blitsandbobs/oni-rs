@@ -1,6 +1,8 @@
 //! Scenario functions: the level: its geometry, doors, consoles, lasers, turrets, powerups and jello.
 
 use super::*;
+use crate::quads::flag;
+use crate::world;
 
 pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // jello_objects() → {name, …}: the placed objects see-through this tick
@@ -232,9 +234,9 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def("set_jello", |_, host, (q, on): (u32, bool)| {
         if let Some(quad) = host.world.quads.quads.get_mut(q as usize) {
             if on {
-                quad.flags |= crate::quads::flag::JELLO;
+                quad.flags |= flag::JELLO;
             } else {
-                quad.flags &= !crate::quads::flag::JELLO;
+                quad.flags &= !flag::JELLO;
             }
         }
         Ok(())
@@ -317,7 +319,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         let t = lua.create_table()?;
         for (k, p) in host.world.powerups().iter().enumerate() {
             let o = lua.create_table()?;
-            o.set("kind", crate::world::POWERUPS[p.kind])?;
+            o.set("kind", world::POWERUPS[p.kind])?;
             o.set("at", vec![p.position.x, p.position.y, p.position.z])?;
             o.set("falling", p.body.is_some())?;
             t.set(k + 1, o)?;

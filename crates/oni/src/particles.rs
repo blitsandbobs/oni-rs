@@ -6,6 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use glam::Vec3;
+use oni_schema::files::ParticlesFile;
+
+use crate::json;
 
 /// One placed particle to draw as a camera-facing billboard.
 pub struct Particle {
@@ -23,7 +26,7 @@ pub struct Particle {
 /// Parses `particles.json` at `path`; texture URIs are resolved relative to the
 /// JSON file's directory. Returns an empty vec on any error (viewer is lenient).
 pub fn load(path: &Path) -> Vec<Particle> {
-    let doc: oni_schema::files::ParticlesFile = crate::json::read_file(path);
+    let doc: ParticlesFile = json::read_file(path);
     let base = path.parent().unwrap_or(Path::new("."));
     doc.particles
         .iter()

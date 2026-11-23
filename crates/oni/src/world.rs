@@ -8,17 +8,63 @@
 //! builds a fresh physics capsule + state machine — cheap, so Lua can spawn a
 //! training dummy (or several) at runtime.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use glam::Vec3;
+use glam::{Quat, Vec2, Vec3};
+use oni_geom::objanim::ObjectAnimation;
 
+use crate::ai::avoid::With;
+use crate::ai::goals::{
+    Agent, Body, ClassCombat, Ctx, Goal, Job, Other, Patrol, Projectile, Spread,
+};
+use crate::ai::level::LevelAi;
+use crate::ai::melee::brain;
+use crate::ai::melee::brain::{view, Difficulty, Melee};
+use crate::ai::melee::fight::Fights;
+use crate::ai::melee::profile::Profile;
+use crate::ai::perception::{
+    forward, Alert, Notice, Perception, Relation, Stimulus, Strength, Team,
+};
+use crate::ai::{level, navigate, perception, ranged, Brain};
 use crate::anim::collection::AnimCollection;
-use crate::anim::motion::ClassTuning;
-use crate::anim::throw;
-use crate::anim::types::{flag, var};
-use crate::fighter::Fighter;
+use crate::anim::input::key;
+use crate::anim::motion::{ClassTuning, Urge};
+use crate::anim::reaction::Victim;
+use crate::anim::types::{flag, st, strike, ty, var};
+use crate::anim::{aim, reaction, throw, types};
+use crate::anim_sounds::AnimSounds;
+use crate::audio::Audio;
+use crate::chrphys::Env;
+use crate::consoles::{Console, Event, Use, ALL};
+use crate::decal::Shadow;
+use crate::doors::{Doors, Tick};
+use crate::fighter::{part, Fighter, FilmPlay, Opponent, SightPoints};
+use crate::game::Persist;
+use crate::glass::Glass;
+use crate::hud::Hud;
+use crate::impacts::{ClassSounds, Impacts};
+use crate::lasers::Laser;
+use crate::nav::dynamic::Obstructions;
+use crate::nav::{plan, Navigation, Obstructed, Square};
+use crate::neutrals::Behavior;
+use crate::p3::effect::Cause;
+use crate::p3::glass::{Blast, Pane};
+use crate::p3::{effect, owner, Handle};
+use crate::quads::Quads;
 use crate::quirks::Quirks;
-use crate::skel::Character;
+use crate::skel::{Character, Clip};
+use crate::texanim::TexAnim;
+use crate::{
+    angle, anim, chrphys, consoles, decal, doors, fighter, geom, impacts, lasers, neutrals, quads,
+    skel, Mesh,
+};
+
+pub use hud::hit_quadrant;
+pub use voices::{speech, vocal, Line, PainState, Speech};
+pub use weapons::{Armory, Item, SightTarget, POWERUPS};
 
 pub mod anim_particles;
 pub mod camera;
@@ -35,18 +81,15 @@ pub mod input;
 mod lens;
 pub mod magic;
 pub mod neutral;
-pub mod skip;
-pub mod timer;
-pub use hud::hit_quadrant;
 mod objects;
 mod objects_sound;
 mod obstructions;
 mod particle_sounds;
+pub mod skip;
+pub mod timer;
 mod turrets;
 mod voices;
 mod weapons;
-pub use voices::{speech, vocal, Line, PainState, Speech};
-pub use weapons::{Armory, Item, SightTarget, POWERUPS};
 
 /// Characters further apart than this are never tested for touching.
 const CONTACT_RANGE: f32 = 25.0;
@@ -65,7 +108,7 @@ const FILM_MAX_EASE: f32 = 80.0;
 /// concerns.
 #[derive(Clone, Copy, Debug)]
 pub struct Sound {
-    pub stimulus: crate::ai::perception::Stimulus,
+    pub stimulus: Stimulus,
     pub at: Vec3,
     pub volume: f32,
     pub maker: Option<usize>,
@@ -77,20 +120,20 @@ pub struct Sound {
 /// How far a sound travels from `from` to `to` through the rooms, past the
 /// portals `gate` lets it through (`crate::nav::plan::sound_route`).
 fn sound_length(
-    nav: &crate::nav::Navigation,
+    nav: &Navigation,
     from: Vec3,
     to: Vec3,
     gate: &dyn Fn(usize, usize) -> Option<f32>,
 ) -> Option<f32> {
-    crate::nav::plan::sound_route(nav, nav.room_at(from)?, from, nav.room_at(to)?, to, gate)
+    plan::sound_route(nav, nav.room_at(from)?, from, nav.room_at(to)?, to, gate)
 }
 
-fn route_length(nav: &crate::nav::Navigation, from: Vec3, to: Vec3) -> Option<f32> {
+fn route_length(nav: &Navigation, from: Vec3, to: Vec3) -> Option<f32> {
     let (a, b) = (nav.room_at(from)?, nav.room_at(to)?);
     if a == b {
         return Some(from.distance(to));
     }
-    let portals = crate::nav::plan::route(nav, a, from, b, to, &Default::default())?;
+    let portals = plan::route(nav, a, from, b, to, &Default::default())?;
     let mut at = from;
     let mut len = 0.0;
     for (r, k) in portals {
@@ -119,44 +162,43 @@ pub struct CharKind {
     /// The character class's tuning (fight stance, idle, jump, fall damage).
     pub tuning: ClassTuning,
     /// How its AI fights hand to hand, and how long it lies dazed (ticks).
-    pub melee: Option<Rc<crate::ai::melee::profile::Profile>>,
+    pub melee: Option<Rc<Profile>>,
     pub daze: (u32, u32),
     /// How it sees, hears and remembers.
-    pub perception: crate::ai::perception::Tuning,
+    pub perception: perception::Tuning,
     /// Its combat timings (for goals).
-    pub class_combat: crate::ai::goals::ClassCombat,
+    pub class_combat: ClassCombat,
     /// A non-player body is removed this long after death (0: it stays).
     pub death_delete: u32,
     /// Its aiming screens (upper-body aim poses).
-    pub aiming: Rc<Vec<crate::anim::aim::Screen>>,
+    pub aiming: Rc<Vec<aim::Screen>>,
     /// How its AI shoots: skill per weapon slot, and targeting settings.
-    pub shooting: Rc<Vec<crate::ai::ranged::Skill>>,
-    pub targeting: crate::ai::ranged::Params,
+    pub shooting: Rc<Vec<ranged::Skill>>,
+    pub targeting: ranged::Params,
     /// Its say in its impacts: steps, blows.
-    pub sounds: Rc<crate::impacts::ClassSounds>,
+    pub sounds: Rc<ClassSounds>,
     /// The class's shadow.
-    pub shadow: Option<Rc<crate::decal::Shadow>>,
+    pub shadow: Option<Rc<Shadow>>,
 }
 
 /// What agents see of the fighters and the guns' danger (`Ctx::others`,
 /// `spreads`, `projectiles`): the fighters as each team sees them (made as
 /// a team first asks).
 pub(crate) struct AgentView {
-    by_team: Vec<(crate::ai::perception::Team, Vec<crate::ai::goals::Other>)>,
-    spreads: Vec<crate::ai::goals::Spread>,
-    projectiles: Vec<crate::ai::goals::Projectile>,
+    by_team: Vec<(Team, Vec<Other>)>,
+    spreads: Vec<Spread>,
+    projectiles: Vec<Projectile>,
 }
 
 impl AgentView {
     /// Fighter `f` as one of team `team` sees it.
-    fn other(f: &Fighter, team: crate::ai::perception::Team) -> crate::ai::goals::Other {
-        use crate::anim::types::st;
-        crate::ai::goals::Other {
+    fn other(f: &Fighter, team: Team) -> Other {
+        Other {
             feet: f.feet(),
             alive: f.alive() && !f.motion.dying,
             pelvis: f.feet() + Vec3::Y * f.pelvis_height(),
             height: f.pelvis_height() * 2.0,
-            friend: f.team().regards(team) != crate::ai::perception::Relation::Hostile,
+            friend: f.team().regards(team) != Relation::Hostile,
             dizzy: f.motion.dizzy_stun > 0 || f.motion.stagger_stun > 0,
             fallen: matches!(f.motion.state, st::FALLEN_BACK | st::FALLEN_FRONT),
             invisible: f.inventory.invisibility > 0,
@@ -166,14 +208,14 @@ impl AgentView {
     }
 
     /// Makes team `team`'s list if it isn't there yet.
-    fn ensure(&mut self, fighters: &[Fighter], team: crate::ai::perception::Team) {
+    fn ensure(&mut self, fighters: &[Fighter], team: Team) {
         if !self.by_team.iter().any(|(t, _)| *t == team) {
             let list = fighters.iter().map(|f| Self::other(f, team)).collect();
             self.by_team.push((team, list));
         }
     }
 
-    fn others(&self, team: crate::ai::perception::Team) -> &[crate::ai::goals::Other] {
+    fn others(&self, team: Team) -> &[Other] {
         self.by_team
             .iter()
             .find(|(t, _)| *t == team)
@@ -196,7 +238,7 @@ impl AgentView {
 /// makes no corpse either); falling this long after death, it makes none.
 const SETTLE_STILL: u32 = 120;
 const SETTLE_DYING: u32 = 60 * 15;
-const FALL_NO_CORPSE: u16 = crate::fighter::MAX_AIR_FRAMES + 30;
+const FALL_NO_CORPSE: u16 = fighter::MAX_AIR_FRAMES + 30;
 
 /// All fighters in the level + the static collision mesh new capsules resolve
 /// against. Fighter 0 is the player by convention.
@@ -205,31 +247,31 @@ pub struct World {
     /// Reproduce the original's known bugs (`--faithful`)?
     pub quirks: Quirks,
     /// Who is fighting whom (attack slots).
-    pub fights: crate::ai::melee::fight::Fights,
+    pub fights: Fights,
     /// How sharp the AI is.
-    pub difficulty: crate::ai::melee::brain::Difficulty,
+    pub difficulty: Difficulty,
     /// The level's navigation data (rooms, portals, grids), if it has any.
-    pub nav: Option<Rc<crate::nav::Navigation>>,
+    pub nav: Option<Rc<Navigation>>,
     /// The rooms' pathfinding obstructions (`world/obstructions.rs`), and
     /// this tick's snapshot of what decides whether they block.
-    pub obstructions: crate::nav::dynamic::Obstructions,
+    pub obstructions: Obstructions,
     obstruction_tick: Option<(u64, Rc<obstructions::Snapshot>)>,
     /// What agents see of each other during the goals' pass (`run_agents`).
     agent_view: Option<AgentView>,
     /// What it asks to keep between runs, for whoever runs it to write
     /// (`game::persist`); and whether the cheat codes may work (told by
     /// whoever opens a level).
-    pub persist: Vec<crate::game::Persist>,
+    pub persist: Vec<Persist>,
     pub cheats_permitted: bool,
     /// Noises made since the last perception pass.
     pub sounds: Vec<Sound>,
     /// The level's folder (`levels/NN`), if known.
-    pub level_dir: std::path::PathBuf,
+    pub level_dir: PathBuf,
     /// The level's consoles.
-    pub consoles: Vec<crate::consoles::Console>,
+    pub consoles: Vec<Console>,
     /// The level's neutral behaviours, by id, and the interactions under
     /// way, by character (`world/neutral.rs`).
-    pub neutrals: std::collections::HashMap<u16, Rc<crate::neutrals::Behavior>>,
+    pub neutrals: HashMap<u16, Rc<Behavior>>,
     /// The level's pre-placed corpses.
     pub corpses: corpses::Corpses,
     /// The frame clock.
@@ -239,14 +281,14 @@ pub struct World {
     /// The cheat codes typed and their toggles.
     pub cheats: cheats::Cheats,
     /// The magic effects' textures: shield, super shield, invisibility.
-    pub magic_textures: [Option<std::path::PathBuf>; 3],
-    pub(crate) neutral_runs: std::collections::HashMap<usize, neutral::Run>,
+    pub magic_textures: [Option<PathBuf>; 3],
+    pub(crate) neutral_runs: HashMap<usize, neutral::Run>,
     /// The level's laser triggers, and their beams out this tick (from, to,
     /// colour — for drawing).
-    pub lasers: Vec<crate::lasers::Laser>,
+    pub lasers: Vec<Laser>,
     pub beams: Vec<(Vec3, Vec3, [f32; 3])>,
     /// The level's doors (`doors.rs`).
-    pub doors: crate::doors::Doors,
+    pub doors: Doors,
     /// The game camera (`world/camera.rs`), and what it sees through.
     pub camera: camera::GameCamera,
     pub see_through: camera::SeeThrough,
@@ -256,13 +298,13 @@ pub struct World {
     /// Where the level stands (`world/flow.rs`).
     pub progress: flow::Progress,
     /// The HUD (`hud/`, `world/hud.rs`).
-    pub hud: crate::hud::Hud,
+    pub hud: Hud,
     /// The overall volume the pause screen will restore.
     pub pause_volume: f32,
     /// The game settings' hypo values (`world/hypo.rs`).
     pub hypo: hypo::HypoSettings,
     /// The lens flares' fades (`world/lens.rs`): each's state and opacity.
-    pub lens: std::collections::HashMap<crate::p3::Handle, (lens::LensState, f32)>,
+    pub lens: HashMap<Handle, (lens::LensState, f32)>,
     /// The countdown timer (`world/timer.rs`), and the script of one just
     /// run out (the mission runs it).
     pub timer: Option<timer::Timer>,
@@ -280,35 +322,35 @@ pub struct World {
     pub player_name: String,
     /// The level's AI data: placed characters, patrol paths, flags, combat
     /// profiles.
-    pub level_ai: Rc<crate::ai::level::LevelAi>,
+    pub level_ai: Rc<LevelAi>,
     now: i64,
     rng: u32,
     /// Guns and their shots' particle classes.
     pub armory: Armory,
     /// The level's breakable glass panes (`glass.rs`).
-    pub glass: crate::glass::Glass,
+    pub glass: Glass,
     /// The level's turrets.
     pub turrets: Vec<turrets::Turret>,
     /// Every AI made passive (`ai2_allpassive`): turrets hold fire too.
     pub all_passive: bool,
     /// Sound.
-    pub audio: crate::audio::Audio,
+    pub audio: Audio,
     /// What impacts sound like (`common/impacts.json`), and moves
     /// (`common/anim_sounds.json`).
-    pub impacts: Option<Rc<crate::impacts::Impacts>>,
-    pub anim_sounds: Option<Rc<crate::anim_sounds::AnimSounds>>,
+    pub impacts: Option<Rc<Impacts>>,
+    pub anim_sounds: Option<Rc<AnimSounds>>,
     /// The level's quads (decals are laid on them; `levels/NN/quads.bin`).
-    pub quads: crate::quads::Quads,
+    pub quads: Quads,
     /// Health → colour (`game_settings.json`): melee flashes' tint.
     health_color: Vec<(f32, u32)>,
     /// The textures drawn glowing (`texture_flags.json`).
-    additive_textures: std::collections::HashSet<String>,
+    additive_textures: HashSet<String>,
     /// The animated textures, by file stem (`texanim`).
-    texture_anims: std::collections::HashMap<String, crate::texanim::TexAnim>,
+    texture_anims: HashMap<String, TexAnim>,
     /// Particles' ambient sounds (their audio handles), and projectiles
     /// followed for flybys (where each was last).
-    particle_ambients: std::collections::HashMap<crate::p3::Handle, usize>,
-    flybys: Vec<(crate::p3::Handle, Vec3)>,
+    particle_ambients: HashMap<Handle, usize>,
+    flybys: Vec<(Handle, Vec3)>,
     /// The game's event and condition sounds, and the object classes'
     ///.
     pub(crate) game_sounds: objects_sound::GameSounds,
@@ -323,9 +365,9 @@ pub struct World {
 #[derive(Clone, Debug, Default)]
 pub struct EnvParts {
     /// Hidden (`env_show`).
-    pub hidden: std::collections::HashSet<u32>,
+    pub hidden: HashSet<u32>,
     /// Shaded flat (`env_shade`).
-    pub shades: std::collections::HashMap<u32, [f32; 3]>,
+    pub shades: HashMap<u32, [f32; 3]>,
 }
 
 impl World {
@@ -378,7 +420,7 @@ impl World {
             cutscene: Default::default(),
             turrets: Vec::new(),
             all_passive: false,
-            audio: crate::audio::Audio::empty(),
+            audio: Audio::empty(),
             impacts: None,
             anim_sounds: None,
             quads: Default::default(),
@@ -437,10 +479,7 @@ impl World {
         f.sounds = kind.sounds.clone();
         f.shadow = kind.shadow.clone();
         if !player {
-            f.perception = Some(crate::ai::perception::Perception::new(
-                kind.perception,
-                crate::ai::perception::Team::Syndicate,
-            ));
+            f.perception = Some(Perception::new(kind.perception, Team::Syndicate));
         }
         self.fighters.push(f);
         let id = self.fighters.len() - 1;
@@ -470,8 +509,8 @@ impl World {
         let Some(profile) = f.melee_profile.clone() else {
             return false;
         };
-        let m = crate::ai::melee::brain::Melee::new(profile, target, f.daze, id as u32 * 7919 + 1);
-        f.brain = Some(crate::ai::Brain::Melee(Box::new(m)));
+        let m = Melee::new(profile, target, f.daze, id as u32 * 7919 + 1);
+        f.brain = Some(Brain::Melee(Box::new(m)));
         // It knows exactly where its target is (the original's "magic
         // awareness" of an ordered attack).
         let (team, now) = (
@@ -522,7 +561,7 @@ impl World {
     pub fn env_shade(&mut self, a: u32, b: u32, rgb: [f32; 3]) {
         let (lo, hi) = (a.min(b), a.max(b));
         let shade = rgb.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() / 255.0);
-        let refs: std::collections::BTreeSet<u32> = self
+        let refs: BTreeSet<u32> = self
             .quads
             .quads
             .iter()
@@ -569,7 +608,7 @@ impl World {
     /// perception pass.
     pub fn sound(
         &mut self,
-        stimulus: crate::ai::perception::Stimulus,
+        stimulus: Stimulus,
         at: Vec3,
         volume: f32,
         maker: Option<usize>,
@@ -588,7 +627,6 @@ impl World {
     /// fading and alert easing for every perceiving character; then each
     /// acts on what it noticed.
     fn perceive(&mut self) {
-        use crate::ai::perception::{forward, Notice, Stimulus, Strength};
         let now = self.now as u64;
         let n = self.fighters.len();
         let alive: Vec<bool> = self
@@ -598,8 +636,7 @@ impl World {
             .collect();
         let teams: Vec<_> = self.fighters.iter().map(|f| f.team()).collect();
         let feet: Vec<Vec3> = self.fighters.iter().map(|f| f.feet()).collect();
-        let points: Vec<crate::fighter::SightPoints> =
-            self.fighters.iter().map(|f| f.sight_points()).collect();
+        let points: Vec<SightPoints> = self.fighters.iter().map(|f| f.sight_points()).collect();
         let faithful = self.quirks.faithful;
 
         // Deaths.
@@ -617,8 +654,7 @@ impl World {
 
         // Noises. (Through the rooms, doors that aren't open pass only what
         // their class lets through, muffled.)
-        let portal_doors: std::collections::HashMap<(usize, usize), usize> = match self.nav.clone()
-        {
+        let portal_doors: HashMap<(usize, usize), usize> = match self.nav.clone() {
             Some(nav) => self
                 .doors
                 .portals(&nav)
@@ -782,7 +818,7 @@ impl World {
         // (an agent: only while idle or patrolling).
         for f in &mut self.fighters {
             let calm = match &f.brain {
-                Some(crate::ai::Brain::Agent(a)) => a.calming(),
+                Some(Brain::Agent(a)) => a.calming(),
                 b => b.as_ref().and_then(|b| b.melee()).is_none(),
             };
             if let Some(p) = f.perception.as_mut() {
@@ -801,12 +837,12 @@ impl World {
                 Some(p) => std::mem::take(&mut p.notices),
                 None => continue,
             };
-            if matches!(self.fighters[i].brain, Some(crate::ai::Brain::Agent(_))) {
+            if matches!(self.fighters[i].brain, Some(Brain::Agent(_))) {
                 // Goals act on it.
                 for notice in notices {
                     if let Notice::Startle(at) = notice {
                         let fighting = matches!(&self.fighters[i].brain,
-                            Some(crate::ai::Brain::Agent(a)) if matches!(a.goal, crate::ai::goals::Goal::Combat(_)));
+                            Some(Brain::Agent(a)) if matches!(a.goal, Goal::Combat(_)));
                         if !fighting {
                             self.fighters[i].startle(at);
                         }
@@ -838,7 +874,7 @@ impl World {
                     Notice::Pursue(id) => {
                         let p = self.fighters[i].perception.as_ref().expect("perceiving");
                         if let Some(c) = p.contact(id) {
-                            if p.alert < crate::ai::perception::Alert::Combat {
+                            if p.alert < Alert::Combat {
                                 let (at, ticks) = (c.location, c.stimulus.glance());
                                 self.fighters[i].glance = Some((at, now + u64::from(ticks)));
                             }
@@ -852,18 +888,12 @@ impl World {
 
     /// Runs `run` on fighter `i`'s goals (if it has them) with a view of the
     /// world.
-    fn with_agent(
-        &mut self,
-        i: usize,
-        run: impl FnOnce(&mut crate::ai::goals::Agent, &mut crate::ai::goals::Ctx),
-    ) {
-        use crate::ai::goals::Ctx;
-        use crate::anim::types::st;
+    fn with_agent(&mut self, i: usize, run: impl FnOnce(&mut Agent, &mut Ctx)) {
         let me_team = self.fighters[i].team();
         // (In the goals' pass, the pass's view; else made now.)
         // (Only an agent: nothing taken — its brain nor the pass's view — for
         // any other.)
-        if !matches!(self.fighters[i].brain, Some(crate::ai::Brain::Agent(_))) {
+        if !matches!(self.fighters[i].brain, Some(Brain::Agent(_))) {
             return;
         }
         let in_pass = self.agent_view.is_some();
@@ -874,7 +904,7 @@ impl World {
         view.ensure(&self.fighters, me_team);
         let gun = self.gun_view(i);
         let guns = self.free_guns(i);
-        let Some(crate::ai::Brain::Agent(mut agent)) = self.fighters[i].brain.take() else {
+        let Some(Brain::Agent(mut agent)) = self.fighters[i].brain.take() else {
             return;
         };
         let level = self.level_ai.clone();
@@ -894,7 +924,7 @@ impl World {
         let objects = self.object_spheres();
         let blockage_fn = |to: Vec3| {
             let v = to - from;
-            if !self.quads.clear(from, to, crate::quads::flag::CHR_COL_SKIP) {
+            if !self.quads.clear(from, to, quads::flag::CHR_COL_SKIP) {
                 return true;
             }
             let len = v.length();
@@ -903,16 +933,16 @@ impl World {
                 let on_ray =
                     objects
                         .iter()
-                        .any(|&(c, r)| match crate::geom::ray_sphere(from, dir, c, r) {
-                            Some(crate::geom::Entry::Inside) => true,
-                            Some(crate::geom::Entry::At(t)) => t <= len,
+                        .any(|&(c, r)| match geom::ray_sphere(from, dir, c, r) {
+                            Some(geom::Entry::Inside) => true,
+                            Some(geom::Entry::At(t)) => t <= len,
                             None => false,
                         });
                 if on_ray {
                     return true;
                 }
             }
-            crate::chrphys::wall_in_way(&self.quads, &tree, v)
+            chrphys::wall_in_way(&self.quads, &tree, v)
         };
         let quads = &self.quads;
         let sight_fn = |a: Vec3, b: Vec3, skip: u32| quads.clear(a, b, skip);
@@ -920,14 +950,14 @@ impl World {
             Some(n) => route_length(n, a, b),
             None => Some(a.distance(b)),
         };
-        let probe_fn = |from: Vec3, dir: glam::Vec2, dist: f32, stop: crate::nav::Square| {
+        let probe_fn = |from: Vec3, dir: Vec2, dist: f32, stop: Square| {
             nav.as_deref().map(|n| {
                 n.probe(
                     from,
                     dir,
                     dist,
                     stop,
-                    local.as_ref().map(|f| f as crate::nav::Obstructed),
+                    local.as_ref().map(|f| f as Obstructed),
                 )
             })
         };
@@ -938,8 +968,8 @@ impl World {
         let fallen = matches!(f.motion.state, st::FALLEN_BACK | st::FALLEN_FRONT);
         let crouching = f.motion.crouching();
         let f_state_standing = f.motion.state == st::STANDING;
-        let (powerup_type, powerup_state) = (crate::anim::types::ty::POWERUP, st::POWERUP);
-        let body = crate::ai::goals::Body {
+        let (powerup_type, powerup_state) = (ty::POWERUP, st::POWERUP);
+        let body = Body {
             hp: f.hp,
             max_hp: f.max_hp,
             unkillable: f.unkillable,
@@ -954,34 +984,30 @@ impl World {
                 .current()
                 .action_frame
                 .is_some_and(|a| f.motion.frame == a),
-            standing_still: f.motion.kind == crate::anim::types::ty::STAND
+            standing_still: f.motion.kind == ty::STAND
                 && f.motion.state == st::STANDING
                 && f.motion.entered_from == st::STANDING,
             fallen,
-            victim: crate::anim::reaction::is_victim(f.motion.kind),
+            victim: reaction::is_victim(f.motion.kind),
             invisibility: f.inventory.invisibility,
             queued: f.motion.queued,
-            disables_shield: f
-                .motion
-                .current()
-                .has_flag(crate::anim::types::flag::DISABLE_SHIELD),
+            disables_shield: f.motion.current().has_flag(types::flag::DISABLE_SHIELD),
             has_thunderbolt: f
                 .motion
                 .coll
                 .lookup(
-                    crate::anim::types::ty::MURO_THUNDERBOLT,
+                    ty::MURO_THUNDERBOLT,
                     f.motion.state,
-                    f.motion.varient | crate::anim::types::var::FIGHT,
+                    f.motion.varient | var::FIGHT,
                 )
                 .is_some(),
             can_pickup: picks_up(f.motion.current()),
-            picking_up: crate::anim::types::ty::is_pickup(f.motion.kind),
+            picking_up: ty::is_pickup(f.motion.kind),
         };
         let (pelvis, using_console) = (f.sight_points().pelvis, f.console.is_some());
         // (The roll that way, else the slide: one that can pick up.)
         let (motion, body_facing) = (&f.motion, f.facing.facing);
         let escape_fn = |way: usize| {
-            use crate::anim::types::ty;
             let kind = [
                 ty::CROUCH_FORWARD,
                 ty::CROUCH_BACK,
@@ -996,10 +1022,7 @@ impl World {
                     let [x, z] = clip.root_motion[..n]
                         .iter()
                         .fold([0.0, 0.0], |a, m| [a[0] + m[0], a[1] + m[1]]);
-                    (
-                        k,
-                        glam::Quat::from_rotation_y(body_facing) * Vec3::new(x, 0.0, z),
-                    )
+                    (k, Quat::from_rotation_y(body_facing) * Vec3::new(x, 0.0, z))
                 })
             })
         };
@@ -1037,7 +1060,7 @@ impl World {
             };
             run(&mut agent, &mut cx);
         }
-        self.fighters[i].brain = Some(crate::ai::Brain::Agent(agent));
+        self.fighters[i].brain = Some(Brain::Agent(agent));
         if in_pass {
             self.agent_view = Some(view);
         }
@@ -1077,11 +1100,7 @@ impl World {
     /// dropped or went for a gun.
     fn run_agent(&mut self, i: usize) -> bool {
         let f = &self.fighters[i];
-        if !matches!(f.brain, Some(crate::ai::Brain::Agent(_)))
-            || !f.alive()
-            || f.motion.dying
-            || f.passive
-        {
+        if !matches!(f.brain, Some(Brain::Agent(_))) || !f.alive() || f.motion.dying || f.passive {
             return false;
         }
         if f.startling.is_some() || f.film.is_some() || f.console.is_some() {
@@ -1090,7 +1109,7 @@ impl World {
         self.with_agent(i, |a, cx| a.update(cx));
         // What it asks of its body: an animation, health, the stance.
         let asked = match self.fighters[i].brain.as_mut() {
-            Some(crate::ai::Brain::Agent(a)) => Some((
+            Some(Brain::Agent(a)) => Some((
                 a.anim_request.take(),
                 std::mem::take(&mut a.heal),
                 std::mem::take(&mut a.fight_mode),
@@ -1099,7 +1118,7 @@ impl World {
         };
         // A super ninja's powers: invisibility, teleports, hanging on.
         let powers = match self.fighters[i].brain.as_mut() {
-            Some(crate::ai::Brain::Agent(a)) => Some((
+            Some(Brain::Agent(a)) => Some((
                 std::mem::take(&mut a.give_invisibility),
                 a.teleport_to.take(),
                 a.teleport_now.take(),
@@ -1142,12 +1161,7 @@ impl World {
                 f.inventory.invisibility = 0;
                 let ch = f.character.clone();
                 f.motion.force_stand(&ch);
-                f.motion.request(
-                    &ch,
-                    crate::anim::motion::Urge::Force,
-                    false,
-                    crate::anim::types::ty::TELEPORT_OUT,
-                );
+                f.motion.request(&ch, Urge::Force, false, ty::TELEPORT_OUT);
             }
         }
         if let Some((anim, heal, fight)) = asked {
@@ -1159,9 +1173,9 @@ impl World {
             if let Some((kind, force)) = anim {
                 let ch = f.character.clone();
                 let urge = if force {
-                    crate::anim::motion::Urge::Force
+                    Urge::Force
                 } else {
-                    crate::anim::motion::Urge::Appropriate
+                    Urge::Appropriate
                 };
                 f.motion.request(&ch, urge, false, kind);
             }
@@ -1171,9 +1185,7 @@ impl World {
         }
         // A gun it bends for: its own (useless) one goes to the floor.
         let (want, drop) = match self.fighters[i].brain.as_mut() {
-            Some(crate::ai::Brain::Agent(a)) => {
-                (a.want_pickup.take(), std::mem::take(&mut a.drop_gun))
-            }
+            Some(Brain::Agent(a)) => (a.want_pickup.take(), std::mem::take(&mut a.drop_gun)),
             _ => (None, false),
         };
         let mut guns_changed = drop;
@@ -1191,16 +1203,16 @@ impl World {
             }
         }
         // A console it wants to use.
-        if let Some(crate::ai::Brain::Agent(a)) = self.fighters[i].brain.as_mut() {
+        if let Some(Brain::Agent(a)) = self.fighters[i].brain.as_mut() {
             if let Some(c) = a.use_console.take() {
-                self.fighters[i].console = Some(crate::consoles::Use::Stopping(c));
+                self.fighters[i].console = Some(consoles::Use::Stopping(c));
             }
         }
         // A panicking character cowers.
         let f = &mut self.fighters[i];
-        if let Some(crate::ai::Brain::Agent(a)) = &f.brain {
+        if let Some(Brain::Agent(a)) = &f.brain {
             let panic = a.panicking();
-            if panic != (f.motion.varient & crate::anim::types::var::PANIC != 0) {
+            if panic != (f.motion.varient & var::PANIC != 0) {
                 f.motion.set_panic(panic);
             }
         }
@@ -1213,15 +1225,11 @@ impl World {
     pub fn give_goals(
         &mut self,
         id: usize,
-        placed: Option<&crate::ai::level::Placed>,
-        melee: Option<Rc<crate::ai::melee::profile::Profile>>,
+        placed: Option<&level::Placed>,
+        melee: Option<Rc<Profile>>,
     ) {
-        use crate::ai::goals::{Agent, Job, Patrol};
         let level = self.level_ai.clone();
-        let player_team = self
-            .fighters
-            .first()
-            .map_or(crate::ai::perception::Team::Konoko, |p| p.team());
+        let player_team = self.fighters.first().map_or(Team::Konoko, |p| p.team());
         let enemy_hp = self.difficulty.enemy_hp;
         let Some(f) = self.fighters.get_mut(id) else {
             return;
@@ -1279,15 +1287,15 @@ impl World {
             f.infinite_ammo = pl.has("infiniteAmmo");
             f.max_hp += pl.hp_offset;
             // Enemies of the player are as tough as the difficulty says.
-            if pl.team.regards(player_team) == crate::ai::perception::Relation::Hostile {
+            if pl.team.regards(player_team) == Relation::Hostile {
                 f.max_hp = (f.max_hp as f32 * enemy_hp) as i32;
             }
             f.hp = f.max_hp;
             f.alarm_groups = pl.alarm_groups;
         }
         f.passive = false;
-        agent.goal = crate::ai::goals::Goal::None;
-        f.brain = Some(crate::ai::Brain::Agent(Box::new(agent)));
+        agent.goal = Goal::None;
+        f.brain = Some(Brain::Agent(Box::new(agent)));
         if let Some(p) = placed {
             self.arm(id, p);
         }
@@ -1297,7 +1305,7 @@ impl World {
 
     /// Arms fighter `id` as `p` was placed: its gun (as full as placed) and
     /// what it carries.
-    pub fn arm(&mut self, id: usize, p: &crate::ai::level::Placed) {
+    pub fn arm(&mut self, id: usize, p: &level::Placed) {
         {
             let inv = &mut self.fighters[id].inventory;
             inv.ammo = p.carries[0];
@@ -1323,25 +1331,22 @@ impl World {
 
     /// Loads a level's data for its AI and scripts: placed characters,
     /// paths, flags, films, combat profiles, consoles.
-    pub fn load_level(&mut self, level_dir: &std::path::Path) {
+    pub fn load_level(&mut self, level_dir: &Path) {
         self.level_dir = level_dir.to_path_buf();
         // (Each level starts from the draw engine's fog.)
         self.fog = Default::default();
-        self.level_ai = Rc::new(crate::ai::level::LevelAi::load(
-            level_dir,
-            &level_dir.join("../../common"),
-        ));
-        self.consoles = crate::consoles::load(level_dir);
+        self.level_ai = Rc::new(LevelAi::load(level_dir, &level_dir.join("../../common")));
+        self.consoles = consoles::load(level_dir);
         // (Cheats: as whoever opened the level permits — `game::cheats_permitted`.)
         self.cheats.allowed = self.cheats_permitted;
-        self.neutrals = crate::neutrals::load(level_dir);
+        self.neutrals = neutrals::load(level_dir);
         self.corpses = corpses::load(level_dir);
         // (Q21: the shipped array holds 20 bodies in all.)
         if !self.quirks.corpse_limit_20() {
             self.corpses.max = self.corpses.max.max(corpses::FIXED_MAX);
         }
-        self.doors = crate::doors::Doors::load(level_dir);
-        self.lasers = crate::lasers::load(level_dir);
+        self.doors = Doors::load(level_dir);
+        self.lasers = lasers::load(level_dir);
         self.placed.setups = objects::load(level_dir);
         self.placed.list.clear();
         let level = level_dir
@@ -1349,7 +1354,7 @@ impl World {
             .and_then(|n| n.to_str())
             .and_then(|n| n.parse().ok())
             .unwrap_or(0);
-        self.hud = crate::hud::Hud::load(&level_dir.join("../../common"), level);
+        self.hud = Hud::load(&level_dir.join("../../common"), level);
     }
 
     /// One tick of every laser trigger: its
@@ -1366,11 +1371,10 @@ impl World {
             }
             for e in 0..self.lasers[k].emitters.len() {
                 let (from, dir, frame) = self.lasers[k].beam(e);
-                let env = crate::chrphys::Env::new(&self.quads, &self.doors.boxes);
+                let env = Env::new(&self.quads, &self.doors.boxes);
                 let reach = self.lasers[k].reach(frame, || {
-                    let len = crate::lasers::BEAM_LENGTH;
-                    crate::chrphys::level_ray(&env, from, dir * len)
-                        .map_or(len, |h| h.fraction * len)
+                    let len = lasers::BEAM_LENGTH;
+                    chrphys::level_ray(&env, from, dir * len).map_or(len, |h| h.fraction * len)
                 });
                 let hit = self
                     .fighters
@@ -1379,15 +1383,13 @@ impl World {
                     .and_then(|p| {
                         p.body_spheres()
                             .iter()
-                            .filter_map(|&(_, c, r)| {
-                                crate::lasers::ray_sphere(from, dir, reach, c, r)
-                            })
+                            .filter_map(|&(_, c, r)| lasers::ray_sphere(from, dir, reach, c, r))
                             .min_by(f32::total_cmp)
                     });
                 let len = hit.unwrap_or(reach);
                 let l = &mut self.lasers[k];
                 self.beams
-                    .push((from, from + dir * crate::lasers::drawn(len), l.color));
+                    .push((from, from + dir * lasers::drawn(len), l.color));
                 if hit.is_some() {
                     if !l.triggered {
                         l.triggered = true;
@@ -1417,7 +1419,7 @@ impl World {
     /// for activate / deactivate, as in the original): "activate",
     /// "deactivate", "reset", "hide", "show", "speed" (by `factor`).
     pub fn laser_set(&mut self, id: i64, what: &str, factor: f32) {
-        let every = id == crate::lasers::ALL && !matches!(what, "activate" | "deactivate");
+        let every = id == lasers::ALL && !matches!(what, "activate" | "deactivate");
         for l in self
             .lasers
             .iter_mut()
@@ -1437,7 +1439,7 @@ impl World {
 
     /// An object animation by name (exactly, else ignoring case, as the
     /// original's template names go).
-    pub fn object_anim(&self, name: &str) -> Option<Rc<oni_geom::objanim::ObjectAnimation>> {
+    pub fn object_anim(&self, name: &str) -> Option<Rc<ObjectAnimation>> {
         self.placed
             .anims
             .get(name)
@@ -1460,7 +1462,7 @@ impl World {
             .iter()
             .any(|d| d.solid && d.meets_segment(a, b))
             || (0..self.placed.list.len()).any(|k| {
-                crate::geom::segment_meets_sphere(
+                geom::segment_meets_sphere(
                     a,
                     b,
                     self.object_matrix(k).w_axis.truncate(),
@@ -1478,9 +1480,9 @@ impl World {
             .filter_map(|k| {
                 let c = self.object_matrix(k).w_axis.truncate();
                 let r = self.placed.setups[self.placed.list[k].setup].radius;
-                match crate::geom::ray_sphere(from, dir, c, r)? {
-                    crate::geom::Entry::Inside => Some(0.0),
-                    crate::geom::Entry::At(t) => Some(t),
+                match geom::ray_sphere(from, dir, c, r)? {
+                    geom::Entry::Inside => Some(0.0),
+                    geom::Entry::At(t) => Some(t),
                 }
             })
             .filter(|&t| t <= max)
@@ -1496,19 +1498,14 @@ impl World {
     }
 
     /// The level's glass panes (`crate::glass_parts`): solid until broken.
-    pub fn attach_glass(&mut self, panes: Vec<(u32, Option<u32>, crate::Mesh)>) {
-        self.glass = crate::glass::Glass::new(panes);
+    pub fn attach_glass(&mut self, panes: Vec<(u32, Option<u32>, Mesh)>) {
+        self.glass = Glass::new(panes);
     }
 
     /// Pane `k` struck hard enough: broken, and burst into shards
     /// (`p3::glass`) — at the original's highest detail (graphics quality
     /// isn't applied yet, #37).
-    pub(crate) fn shatter(
-        &mut self,
-        k: usize,
-        damage: f32,
-        blast: Option<crate::p3::glass::Blast>,
-    ) {
+    pub(crate) fn shatter(&mut self, k: usize, damage: f32, blast: Option<Blast>) {
         let Some(quad) = self.glass.panes.get(k).map(|p| p.quad) else {
             return;
         };
@@ -1522,7 +1519,7 @@ impl World {
             return;
         };
         let (normal, d) = self.quads.plane(q.plane);
-        let pane = crate::p3::glass::Pane {
+        let pane = Pane {
             corners: std::array::from_fn(|i| self.quads.corner(q, i)),
             normal,
             d,
@@ -1550,9 +1547,9 @@ impl World {
         }
         for q in self.quads.quads.iter_mut().filter(|q| q.env_ref == Some(r)) {
             if on {
-                q.flags &= !crate::quads::flag::BROKEN_GLASS;
+                q.flags &= !quads::flag::BROKEN_GLASS;
             } else {
-                q.flags |= crate::quads::flag::BROKEN_GLASS;
+                q.flags |= quads::flag::BROKEN_GLASS;
             }
         }
         // (Hiding glass is breaking it, as in the original; showing mends it.)
@@ -1566,11 +1563,14 @@ impl World {
     fn doors_tick(&mut self) {
         for k in 0..self.doors.list.len() {
             let d = &self.doors.list[k];
-            let closed_manual = d.manual && d.state == crate::doors::State::Closed;
+            let closed_manual = d.manual && d.state == doors::State::Closed;
             let opener = self.fighters.iter().position(|f| {
-                let near = f.alive() && !f.gone && f.feet().distance(d.position) < d.radius && d.may_open(f.feet(), false);
-                let walking = matches!(&f.brain, Some(crate::ai::Brain::Agent(a))
-                    if a.nav.as_ref().is_some_and(|n| n.state == crate::ai::navigate::State::Following));
+                let near = f.alive()
+                    && !f.gone
+                    && f.feet().distance(d.position) < d.radius
+                    && d.may_open(f.feet(), false);
+                let walking = matches!(&f.brain, Some(Brain::Agent(a))
+                    if a.nav.as_ref().is_some_and(|n| n.state == navigate::State::Following));
                 near && (!closed_manual || walking)
             });
             let leaf0_only = self.quirks.door_first_leaf_only();
@@ -1578,7 +1578,7 @@ impl World {
             let (tick, mut opener) = if closed_manual && opener.is_some() {
                 d.open();
                 (
-                    crate::doors::Tick {
+                    Tick {
                         started: true,
                         reopen: false,
                     },
@@ -1659,7 +1659,7 @@ impl World {
     /// The name scripts know fighter `i` by.
     pub fn name_of(&self, i: usize) -> String {
         match self.fighters.get(i).and_then(|f| f.brain.as_ref()) {
-            Some(crate::ai::Brain::Agent(a)) => a.name.clone(),
+            Some(Brain::Agent(a)) => a.name.clone(),
             _ if i == 0 => self.player_name.clone(),
             _ => format!("fighter{i}"),
         }
@@ -1695,8 +1695,7 @@ impl World {
 
     /// Carries out an event list (`Oni_Event`), with `user` as its
     /// character.
-    pub fn run_events(&mut self, events: &[crate::consoles::Event], user: Option<usize>) {
-        use crate::consoles::{Event, ALL};
+    pub fn run_events(&mut self, events: &[consoles::Event], user: Option<usize>) {
         let who = user.map_or_else(|| "none".to_string(), |u| self.name_of(u));
         for e in events {
             match e {
@@ -1753,8 +1752,8 @@ impl World {
             p.perceive(
                 Some(cause),
                 Some(team),
-                crate::ai::perception::Stimulus::Alarm,
-                crate::ai::perception::Strength::Strong,
+                Stimulus::Alarm,
+                Strength::Strong,
                 at,
                 0,
                 now,
@@ -1781,14 +1780,10 @@ impl World {
     /// (`OCrConsole_*`): come to a stop, walk onto the
     /// marker, play the console animation, and use it on its action frame.
     fn console_tick(&mut self, i: usize) {
-        use crate::anim::motion::Urge;
-        use crate::anim::types::st;
-        use crate::consoles::Use;
         let Some(u) = self.fighters[i].console else {
             return;
         };
         let now = self.now as u64;
-        use crate::anim::types::ty;
         let Some(k) = self.consoles.get(u.console()).cloned() else {
             self.fighters[i].console = None;
             return;
@@ -1796,14 +1791,14 @@ impl World {
         let f = &mut self.fighters[i];
         let ch = f.character.clone();
         let kind = f.motion.kind;
-        if crate::anim::reaction::is_victim(kind) || kind == ty::BLOCK {
+        if reaction::is_victim(kind) || kind == ty::BLOCK {
             f.console = None; // knocked out of it
             return;
         }
         match u {
             Use::Stopping(c) => {
                 if f.motion.state == st::STANDING {
-                    f.console = Some(Use::Walking(c, now + crate::consoles::walk_in_ticks()));
+                    f.console = Some(Use::Walking(c, now + consoles::walk_in_ticks()));
                 }
             }
             Use::Walking(c, deadline) => {
@@ -1812,7 +1807,7 @@ impl World {
                     return;
                 }
                 f.facing.desired_facing = k.facing;
-                let (step, there) = crate::consoles::walk_in_step(f.feet(), k.stand());
+                let (step, there) = consoles::walk_in_step(f.feet(), k.stand());
                 if there {
                     f.facing.facing = k.facing;
                     f.facing.desired_facing = k.facing;
@@ -1844,7 +1839,7 @@ impl World {
                 if f.motion.frame >= fire {
                     f.console = None;
                     self.activate_console(c, Some(i));
-                    if matches!(self.fighters[i].brain, Some(crate::ai::Brain::Agent(_))) {
+                    if matches!(self.fighters[i].brain, Some(Brain::Agent(_))) {
                         self.with_agent(i, |a, cx| a.console_used(cx));
                     }
                 }
@@ -1860,7 +1855,7 @@ impl World {
         let f = self.fighters.get_mut(id)?;
         // (A film ends any environment animation.)
         f.env_anim = None;
-        let mut play = crate::fighter::FilmPlay {
+        let mut play = FilmPlay {
             film: film.clone(),
             frame: 0,
             interp: None,
@@ -1926,9 +1921,7 @@ impl World {
 
     /// What fighter `id` is doing becomes its job.
     pub fn make_job(&mut self, id: usize) {
-        if let Some(crate::ai::Brain::Agent(a)) =
-            self.fighters.get_mut(id).and_then(|f| f.brain.as_mut())
-        {
+        if let Some(Brain::Agent(a)) = self.fighters.get_mut(id).and_then(|f| f.brain.as_mut()) {
             a.make_job();
         }
     }
@@ -1953,7 +1946,7 @@ impl World {
         if on
             && matches!(
                 self.fighters.get(id).and_then(|f| f.brain.as_ref()),
-                Some(crate::ai::Brain::Agent(_))
+                Some(Brain::Agent(_))
             )
         {
             self.with_agent(id, |a, cx| a.stop(cx));
@@ -2010,8 +2003,8 @@ impl World {
                 p.perceive(
                     Some(target),
                     Some(team),
-                    crate::ai::perception::Stimulus::SightDefinite,
-                    crate::ai::perception::Strength::Definite,
+                    Stimulus::SightDefinite,
+                    Strength::Definite,
                     feet,
                     0,
                     now,
@@ -2021,11 +2014,9 @@ impl World {
         }
         if matches!(
             self.fighters.get(id).and_then(|f| f.brain.as_ref()),
-            Some(crate::ai::Brain::Agent(_))
+            Some(Brain::Agent(_))
         ) {
-            self.with_agent(id, |a, cx| {
-                a.notice(crate::ai::perception::Notice::Combat(target), cx)
-            });
+            self.with_agent(id, |a, cx| a.notice(Notice::Combat(target), cx));
         } else {
             self.fight(id, target);
         }
@@ -2037,7 +2028,7 @@ impl World {
     fn track_looks(&mut self) {
         for i in 0..self.fighters.len() {
             let Some(who) = (match &self.fighters[i].brain {
-                Some(crate::ai::Brain::Agent(a)) => a.looking_at_char(),
+                Some(Brain::Agent(a)) => a.looking_at_char(),
                 _ => None,
             }) else {
                 continue;
@@ -2050,15 +2041,14 @@ impl World {
             else {
                 continue;
             };
-            if let Some(crate::ai::Brain::Agent(a)) = self.fighters[i].brain.as_mut() {
+            if let Some(Brain::Agent(a)) = self.fighters[i].brain.as_mut() {
                 a.look_at_char(who, at);
             }
         }
     }
 
     /// The melee AIs decide (all against the same snapshot of the world).
-    fn melee_decisions(&mut self) -> Vec<Option<crate::ai::melee::brain::Output>> {
-        use crate::ai::melee::brain::view;
+    fn melee_decisions(&mut self) -> Vec<Option<brain::Output>> {
         let n = self.fighters.len();
         let positions: Vec<Vec3> = self.fighters.iter().map(|f| f.feet()).collect();
         let mut outs = vec![None; n];
@@ -2080,9 +2070,9 @@ impl World {
             let local = nav.map(|n| {
                 obstructions::local_view(&self.obstructions, n, self.now as u64, &snap, i, through)
             });
-            let env = crate::chrphys::Env::new(&self.quads, &self.doors.boxes);
+            let env = Env::new(&self.quads, &self.doors.boxes);
             let mut me = view(&self.fighters, nav, &env, i, target);
-            me.obstructed = local.as_ref().map(|f| f as crate::nav::Obstructed);
+            me.obstructed = local.as_ref().map(|f| f as Obstructed);
             let them = view(&self.fighters, nav, &env, target, i);
             if let Some(m) = brain.melee_mut() {
                 *out = Some(m.think(
@@ -2204,21 +2194,20 @@ impl World {
         // (Talking to a neutral character: what would end it, and what
         // would act, held back.)
         let controls = self.neutral_keys(controls);
-        let action = controls & crate::anim::input::key::ACTION != 0
-            && self.input.last & crate::anim::input::key::ACTION == 0;
+        let action = controls & key::ACTION != 0 && self.input.last & key::ACTION == 0;
         self.input.last = controls;
         let mut controls = controls;
         if let Some(p) = self.fighters.first_mut() {
-            p.look_tick(controls & crate::anim::input::key::LOOK != 0);
+            p.look_tick(controls & key::LOOK != 0);
         }
         // Tab pressed: a hypo (`LIc_BitMask_Hypo`).
-        if controls & crate::anim::input::key::HYPO != 0
+        if controls & key::HYPO != 0
             && self.input.last_hypo_key == 0
             && self.fighters.first().is_some_and(|p| p.alive())
         {
             self.use_hypo(0);
         }
-        self.input.last_hypo_key = controls & crate::anim::input::key::HYPO;
+        self.input.last_hypo_key = controls & key::HYPO;
         if action
             && self
                 .fighters
@@ -2226,10 +2215,10 @@ impl World {
                 .is_some_and(|p| p.console.is_none() && p.alive())
         {
             if let Some(c) = self.console_in_reach(0, false) {
-                self.fighters[0].console = Some(crate::consoles::Use::Stopping(c));
-                controls &= !crate::anim::input::key::ACTION;
+                self.fighters[0].console = Some(consoles::Use::Stopping(c));
+                controls &= !key::ACTION;
             } else if self.door_action(0) || self.neutral_action(0) {
-                controls &= !crate::anim::input::key::ACTION;
+                controls &= !key::ACTION;
             }
         }
         controls
@@ -2252,7 +2241,7 @@ impl World {
     }
 
     /// A melee AI ordering a throw may throw its target: its throw sense.
-    fn melee_throw_orders(&mut self, decisions: &[Option<crate::ai::melee::brain::Output>]) {
+    fn melee_throw_orders(&mut self, decisions: &[Option<brain::Output>]) {
         // A melee AI ordering a throw may throw its target.
         for (i, d) in decisions.iter().enumerate() {
             let order = d.and_then(|d| d.throw.map(|t| (t, d.throw_victim)));
@@ -2281,7 +2270,7 @@ impl World {
     fn plan_moves(
         &mut self,
         controls: u32,
-        decisions: &[Option<crate::ai::melee::brain::Output>],
+        decisions: &[Option<brain::Output>],
     ) -> Vec<Option<Vec3>> {
         let feet: Vec<(usize, Vec3)> = self
             .fighters
@@ -2295,7 +2284,6 @@ impl World {
         if let Some(p) = self.fighters.first_mut() {
             p.motion.throw_sense = sense;
         }
-        use crate::ai::perception::Relation;
         // With a gun, the fire buttons shoot instead of striking: an empty
         // one's fire 1 press marks it so (each by its own input — a film's
         // by this tick's frame, `ONrCharacter_HandleHeartbeatInput`).
@@ -2325,10 +2313,10 @@ impl World {
         for (i, f) in self.fighters.iter_mut().enumerate() {
             // Who its attacks may turn toward: the living who aren't
             // friends.
-            let others: Vec<crate::fighter::Opponent> = feet
+            let others: Vec<Opponent> = feet
                 .iter()
                 .filter(|(j, _)| *j != i && teams[*j].regards(teams[i]) != Relation::Friend)
-                .map(|&(j, p)| crate::fighter::Opponent {
+                .map(|&(j, p)| Opponent {
                     feet: p,
                     hostile: teams[i].regards(teams[j]) == Relation::Hostile,
                 })
@@ -2355,10 +2343,7 @@ impl World {
             let (held, pressed) = if i == 0 && ai_control {
                 (f.npc_controls(target), 0)
             } else if i == 0 {
-                (
-                    crate::anim::input::fire_as_melee(controls, armed, alternate),
-                    0,
-                )
+                (anim::input::fire_as_melee(controls, armed, alternate), 0)
             } else if let Some(d) = decisions[i] {
                 f.follow(&d);
                 (d.held | d.pressed, d.pressed)
@@ -2395,8 +2380,8 @@ impl World {
                 )
             }))
             .collect();
-        let mut env = crate::chrphys::Env::new(&self.quads, &self.doors.boxes);
-        let mut ai_env = crate::chrphys::Env::new(&self.quads, &self.doors.boxes);
+        let mut env = Env::new(&self.quads, &self.doors.boxes);
+        let mut ai_env = Env::new(&self.quads, &self.doors.boxes);
         ai_env.spheres = &with_guns;
         env.spheres = &spheres;
         let mut gun_pushes: Vec<(usize, usize, Vec3)> = Vec::new();
@@ -2408,18 +2393,14 @@ impl World {
                 // (The AI's own movement is told what it met.)
                 if matches!(
                     f.brain,
-                    Some(
-                        crate::ai::Brain::Agent(_)
-                            | crate::ai::Brain::GoTo(_)
-                            | crate::ai::Brain::Route(_)
-                    )
+                    Some(Brain::Agent(_) | Brain::GoTo(_) | Brain::Route(_))
                 ) {
                     let feet = f.feet();
                     for t in &c.touches {
                         let with = match (t.wall, t.door, t.object) {
-                            (Some(p), _, _) => crate::ai::avoid::With::Wall(p),
-                            (_, Some(k), _) => crate::ai::avoid::With::Door(k),
-                            (_, _, Some(k)) => crate::ai::avoid::With::Sphere(k),
+                            (Some(p), _, _) => With::Wall(p),
+                            (_, Some(k), _) => With::Door(k),
+                            (_, _, Some(k)) => With::Sphere(k),
                             _ => continue,
                         };
                         f.avoid.notify(with, t.point, t.normal, t.d, feet);
@@ -2444,7 +2425,7 @@ impl World {
         // Pushed guns (`WPiWeaponPhysics_Callback_ReceiveForce`): once they
         // have touched down, and not by an AI going for that very gun.
         for (who, w, push) in gun_pushes {
-            let wanted = matches!(&self.fighters[who].brain, Some(crate::ai::Brain::Agent(a)) if a.gun_wanted() == Some(w));
+            let wanted = matches!(&self.fighters[who].brain, Some(Brain::Agent(a)) if a.gun_wanted() == Some(w));
             let gun = &mut self.armory.weapons[w];
             if gun.hit_ground && !wanted {
                 if let Some(b) = gun.body.as_mut() {
@@ -2518,7 +2499,7 @@ impl World {
                 let material = f.last_floor.and_then(|q| self.quad_material(q));
                 if let (Some(impact), Some(material)) = (impact, material) {
                     let modifier = f.sounds.modifier;
-                    let data = crate::p3::effect::Data::new(self.armory.particles.tick, at);
+                    let data = effect::Data::new(self.armory.particles.tick, at);
                     self.impact_effect(impact, material, modifier, data, 1.0, Some(i), None);
                 }
             }
@@ -2542,7 +2523,7 @@ impl World {
                 let feet = p.feet();
                 let head = p
                     .bones()
-                    .get(crate::fighter::part::HEAD)
+                    .get(part::HEAD)
                     .map_or(feet.y + p.pelvis_height() * 2.0, |m| m.w_axis.y);
                 let f = p.facing.facing;
                 self.audio.listen(
@@ -2608,7 +2589,7 @@ impl World {
         impact: u16,
         material: u16,
         modifier: u8,
-        data: crate::p3::effect::Data,
+        data: effect::Data,
         ai_scale: f32,
         ai1: Option<usize>,
         ai2: Option<usize>,
@@ -2642,7 +2623,7 @@ impl World {
                 let Some(class) = self.armory.particles.classes.get(&p.class) else {
                     continue;
                 };
-                let spec = crate::p3::effect::Spec {
+                let spec = effect::Spec {
                     class,
                     orientation: p.orientation,
                     location: p.location,
@@ -2655,9 +2636,9 @@ impl World {
     /// Makes an effect's particle.
     pub(crate) fn create_effect(
         &mut self,
-        spec: &crate::p3::effect::Spec,
-        data: &crate::p3::effect::Data,
-    ) -> Option<crate::p3::Handle> {
+        spec: &effect::Spec,
+        data: &effect::Data,
+    ) -> Option<Handle> {
         self.with_shots(|a, host| a.particles.create_effect(spec, data, host))
     }
 
@@ -2679,13 +2660,12 @@ impl World {
             .find(|&k| v < ramp[k].0)
             .unwrap_or(ramp.len() - 1);
         let t = ((v - ramp[k - 1].0) / (ramp[k].0 - ramp[k - 1].0)).clamp(0.0, 1.0);
-        crate::decal::shade_lerp(ramp[k - 1].1, ramp[k].1, t)
+        decal::shade_lerp(ramp[k - 1].1, ramp[k].1, t)
     }
 
     /// The way fighter `a`'s current move strikes (`ONrCharacter_GetAttackVector`):
     /// its facing, turned by the move's direction.
     fn attack_vector(&self, a: usize) -> Vec3 {
-        use std::f32::consts::{FRAC_PI_2, PI};
         let fa = &self.fighters[a];
         let offset = match fa.motion.current().move_direction {
             2 => PI,
@@ -2718,7 +2698,7 @@ impl World {
             return;
         };
         let (fa, fb) = (&self.fighters[a], &self.fighters[b]);
-        let struck = crate::impacts::primary_part(struck_parts);
+        let struck = impacts::primary_part(struck_parts);
         let material = fb
             .sounds
             .part_materials
@@ -2727,7 +2707,7 @@ impl World {
             .flatten()
             .and_then(|m| impacts.material(&m))
             .or_else(|| impacts.material("Character"));
-        let mut modifier = crate::impacts::ANY;
+        let mut modifier = impacts::ANY;
         let special = (result != 1)
             .then(|| fa.sounds.attacks.get(&fa.motion.current().attack_name))
             .flatten()
@@ -2740,7 +2720,7 @@ impl World {
             None => (attack_parts != 0)
                 .then(|| {
                     fa.sounds.part_impacts[result]
-                        .get(crate::impacts::primary_part(attack_parts))
+                        .get(impacts::primary_part(attack_parts))
                         .cloned()
                         .flatten()
                 })
@@ -2748,8 +2728,8 @@ impl World {
                 .and_then(|n| impacts.impact(&n))
                 .or_else(|| impacts.impact("Melee")),
         };
-        if modifier == crate::impacts::ANY {
-            modifier = crate::impacts::damage_modifier(damage);
+        if modifier == impacts::ANY {
+            modifier = impacts::damage_modifier(damage);
         }
         let at = fb
             .bones()
@@ -2757,16 +2737,16 @@ impl World {
             .map_or(fb.feet(), |m| m.w_axis.truncate());
         let (hp, max_hp) = (fb.hp, fb.max_hp);
         let ai_scale = match modifier {
-            crate::impacts::HEAVY => 2.0,
-            crate::impacts::MEDIUM => 1.5,
+            impacts::HEAVY => 2.0,
+            impacts::MEDIUM => 1.5,
             _ => 1.0,
         };
         if let (Some(impact), Some(material)) = (impact, material) {
             // Back toward the attacker; flashes tinted by the victim's health.
             let normal = -self.attack_vector(a);
-            let mut data = crate::p3::effect::Data::new(self.armory.particles.tick, at);
-            data.cause = crate::p3::effect::Cause::MeleeHit;
-            data.owner = crate::p3::owner::CHARACTER_MELEE | a as u32;
+            let mut data = effect::Data::new(self.armory.particles.tick, at);
+            data.cause = Cause::MeleeHit;
+            data.owner = owner::CHARACTER_MELEE | a as u32;
             data.normal = normal;
             data.parent_velocity = Some(normal);
             self.armory.particles.global_tint = Some(self.health_shade(hp, max_hp));
@@ -2790,7 +2770,7 @@ impl World {
             .filter(|&(j, o)| {
                 j != me
                     // (The player never throws a friend.)
-                    && !(f.player && o.team().regards(f.team()) == crate::ai::perception::Relation::Friend)
+                    && !(f.player && o.team().regards(f.team()) == Relation::Friend)
                     && o.alive()
                     && !o.motion.dying
                     && !o.motion.corpse
@@ -2801,7 +2781,7 @@ impl World {
                         || self.quads.clear(
                             mine,
                             o.sight_points().pelvis,
-                            crate::quads::flag::CHR_COL_SKIP,
+                            quads::flag::CHR_COL_SKIP,
                         ))
             })
             .map(|(j, o)| throw::Candidate {
@@ -2834,12 +2814,11 @@ impl World {
             let c = fa.motion.current();
             let Some(info) = c.throw else { continue };
             let fight = c.varient & var::FIGHT != 0;
-            let dest =
-                fa.feet() + glam::Quat::from_rotation_y(fa.facing.facing) * info.target_offset;
+            let dest = fa.feet() + Quat::from_rotation_y(fa.facing.facing) * info.target_offset;
             let facing = fa.facing.facing + info.target_facing;
             let coll = fa.motion.coll.clone();
             let clip = coll.entries[t.target_clip].name.clone();
-            let env = crate::chrphys::Env::new(&self.quads, &self.doors.boxes);
+            let env = Env::new(&self.quads, &self.doors.boxes);
             let victim = &mut self.fighters[t.target];
             if victim.alive() && !victim.motion.dying {
                 victim.be_thrown(a, coll, t.target_clip, fight, dest, facing, &env);
@@ -2849,13 +2828,7 @@ impl World {
                 // (Both seen for a moment, if invisible.)
                 self.reveal(a, t.target);
                 let at = self.fighters[a].feet();
-                self.sound(
-                    crate::ai::perception::Stimulus::SoundMelee,
-                    at,
-                    150.0,
-                    Some(a),
-                    Some(t.target),
-                );
+                self.sound(Stimulus::SoundMelee, at, 150.0, Some(a), Some(t.target));
             } else {
                 self.fighters[a].throwing = None;
             }
@@ -2881,7 +2854,7 @@ impl World {
         }
         let spheres: Vec<Vec<(usize, Vec3, f32)>> =
             self.fighters.iter().map(|f| f.body_spheres()).collect();
-        let mut blows: Vec<(usize, usize, usize, crate::skel::Attack, u32, u32)> = Vec::new();
+        let mut blows: Vec<(usize, usize, usize, skel::Attack, u32, u32)> = Vec::new();
         for i in 0..n {
             for j in i + 1..n {
                 let (a, b) = (&self.fighters[i], &self.fighters[j]);
@@ -2934,22 +2907,13 @@ impl World {
                     let ai = !through
                         && matches!(
                             &f.brain,
-                            Some(
-                                crate::ai::Brain::Agent(_)
-                                    | crate::ai::Brain::GoTo(_)
-                                    | crate::ai::Brain::Route(_)
-                            )
+                            Some(Brain::Agent(_) | Brain::GoTo(_) | Brain::Route(_))
                         );
                     if ai {
                         let point = f.sight_points().pelvis - away * 0.5;
                         let feet = f.feet();
-                        f.avoid.notify(
-                            crate::ai::avoid::With::Character(other),
-                            point,
-                            away,
-                            -point.dot(away),
-                            feet,
-                        );
+                        f.avoid
+                            .notify(With::Character(other), point, away, -point.dot(away), feet);
                     }
                 }
 
@@ -2989,8 +2953,8 @@ impl World {
         }
         for (a, b, k, attack, attack_parts, struck_parts) in blows {
             // Friends' blows pass through each other (not a thrown body's).
-            let friends = self.fighters[a].team().regards(self.fighters[b].team())
-                == crate::ai::perception::Relation::Friend;
+            let friends =
+                self.fighters[a].team().regards(self.fighters[b].team()) == Relation::Friend;
             if friends
                 && !self.fighters[a]
                     .motion
@@ -3022,11 +2986,7 @@ impl World {
 
     /// Applies one landed attack from fighter `a` to fighter `b`; `parts`:
     /// the attacking parts that met, the parts they met.
-    fn land_hit(&mut self, a: usize, b: usize, attack: crate::skel::Attack, parts: (u32, u32)) {
-        use crate::anim::reaction::{self, Victim};
-        use crate::anim::types::{strike, ty};
-        use std::f32::consts::{FRAC_PI_2, PI, TAU};
-
+    fn land_hit(&mut self, a: usize, b: usize, attack: skel::Attack, parts: (u32, u32)) {
         use crate::angle::wrap_pi as wrap;
         // A blow shows them both for a moment, if invisible
         // (`ONiCharacter_BecomeTemporarilyVisible`).
@@ -3038,16 +2998,14 @@ impl World {
         let fb = &mut self.fighters[b];
         let to_attacker = {
             let d = attacker_feet - fb.feet();
-            crate::angle::yaw_of(d)
+            angle::yaw_of(d)
         };
         let mut damage = (attack.damage as f32 * potency).round() as i32;
         let mut shove = attack.knockback * KNOCKBACK_SCALE * potency;
 
         // Hit while lying dazed: the AI gets up at once.
         if let Some(m) = fb.brain.as_mut().and_then(|b| b.melee_mut()) {
-            if fb.motion.state == crate::anim::types::st::FALLEN_BACK
-                || fb.motion.state == crate::anim::types::st::FALLEN_FRONT
-            {
+            if fb.motion.state == st::FALLEN_BACK || fb.motion.state == st::FALLEN_FRONT {
                 m.daze = m.daze.min(1);
             }
         }
@@ -3165,10 +3123,7 @@ impl World {
         // The victim knows who hit it.
         let now = self.now as u64;
         if let Some(p) = fb.perception.as_mut() {
-            if p.team.regards(attacker_team) != crate::ai::perception::Relation::Friend
-                || p.about(a).is_some()
-            {
-                use crate::ai::perception::{Stimulus, Strength};
+            if p.team.regards(attacker_team) != Relation::Friend || p.about(a).is_some() {
                 p.perceive(
                     Some(a),
                     Some(attacker_team),
@@ -3200,8 +3155,7 @@ impl World {
 
 /// Whether a clip picks things up as it goes, for an AI
 /// (`ONcAnimFlag_Can_Pickup`, not `ONcAnimFlag_NoAIPickup`).
-fn picks_up(c: &crate::skel::Clip) -> bool {
-    use crate::anim::types::flag;
+fn picks_up(c: &Clip) -> bool {
     c.has_flag(flag::CAN_PICKUP) && !c.has_flag(flag::NO_AI_PICKUP)
 }
 

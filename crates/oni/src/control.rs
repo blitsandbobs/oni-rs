@@ -10,6 +10,8 @@
 
 use std::f32::consts::{PI, TAU};
 
+use crate::angle::wrap_2pi;
+
 /// Body turn cap per tick while running (Oni `iGetTurnPerFrame` `medTurn`).
 pub const MED_TURN: f32 = PI * 1.5 / 60.0;
 /// Body turn cap per tick while walking (Oni `slowTurn`).
@@ -17,7 +19,6 @@ pub const SLOW_TURN: f32 = PI * 1.5 / 120.0;
 /// Pending-turn threshold past which a turn-in-place clip plays
 /// (Oni `ONgAimingWidth` = 70°); smaller turns just slew.
 pub const TURN_DEADZONE: f32 = PI * 70.0 / 180.0;
-use crate::angle::wrap_2pi;
 
 /// Folds an angle difference into `[-π, π]` (Oni's `angle_to_relative_angle`;
 /// one correction, assuming the input is already within `[-2π, 2π]`).

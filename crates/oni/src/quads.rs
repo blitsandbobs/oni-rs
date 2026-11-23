@@ -5,6 +5,7 @@
 //!. The two queries are the original's
 //! (`BFW_Akira_Collision.c`): a sphere swept along a vector, and a ray.
 
+use std::cell::RefCell;
 use std::path::Path;
 
 use glam::Vec3;
@@ -120,7 +121,7 @@ const CELL: f32 = 32.0;
 
 thread_local! {
     /// [`Quads::candidates`]' scratch: per quad, the query that last saw it.
-    static SEEN: std::cell::RefCell<(Vec<u32>, u32)> = const { std::cell::RefCell::new((Vec::new(), 0)) };
+    static SEEN: RefCell<(Vec<u32>, u32)> = const { RefCell::new((Vec::new(), 0)) };
 }
 
 impl Grid {

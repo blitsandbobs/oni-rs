@@ -6,6 +6,7 @@
 use glam::Vec3;
 
 use super::World;
+use crate::fighter::part;
 
 /// Speech priorities, lowest first (the original's full set).
 #[allow(dead_code)]
@@ -167,7 +168,7 @@ impl World {
                 let eye = f.feet() + Vec3::Y * f.pelvis_height() * 2.0;
                 let eye = f
                     .bones()
-                    .get(crate::fighter::part::HEAD)
+                    .get(part::HEAD)
                     .map_or(eye, |m| m.w_axis.truncate());
                 let handle = self.audio.ambient_start(&sound, eye, Some(&self.quads));
                 let duration = match self.audio.ambient_duration(&sound) {
@@ -310,7 +311,7 @@ impl World {
         let f = &self.fighters[who];
         let eye = f
             .bones()
-            .get(crate::fighter::part::HEAD)
+            .get(part::HEAD)
             .map_or(f.feet(), |m| m.w_axis.truncate());
         self.audio
             .impulse_play(&name, Some(eye), volume, Some(&self.quads));

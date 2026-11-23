@@ -5,13 +5,17 @@
 //! with its sphere. Scripts start, swap and stop the clips (`env_anim`,
 //! `env_setanim`), hide and kill them.
 
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use glam::{Mat4, Quat, Vec3};
 use oni_geom::objanim::ObjectAnimation;
+use oni_schema::files::{EnvParticle, ObjectsFile};
 
 use super::World;
+use crate::{geom, json};
 
 /// `OBcFlags_*` the engine reads.
 pub(crate) mod oflag {
@@ -35,7 +39,7 @@ pub struct Placed {
     pub list: Vec<Object>,
     /// The object animations scripts name (`OBAN`, the level's and the
     /// common ones), by name.
-    pub anims: std::collections::HashMap<String, Rc<oni_geom::objanim::ObjectAnimation>>,
+    pub anims: HashMap<String, Rc<ObjectAnimation>>,
 }
 
 /// One placed object as the level authored it (`OBtObjectSetup`).
@@ -52,7 +56,7 @@ pub struct Setup {
     pub animation: Option<String>,
     pub models: Vec<PathBuf>,
     /// Its attached particles (`particleArray`), as `objects.json` has them.
-    pub particles: Vec<oni_schema::files::EnvParticle>,
+    pub particles: Vec<EnvParticle>,
     /// Its collision sphere's radius (as shipped: spec quirk 16, kept in
     /// both modes — the "largest coordinate" the code meant would wall off
     /// whole aisles round a truck).
@@ -63,17 +67,12 @@ pub struct Setup {
 }
 
 /// A model's first texture, by name (the glTF's first image).
-fn first_texture(path: &std::path::Path) -> Option<String> {
+fn first_texture(path: &Path) -> Option<String> {
     let b = std::fs::read(path).ok()?;
     let n = u32::from_le_bytes(b.get(12..16)?.try_into().ok()?) as usize;
     let j: serde_json::Value = serde_json::from_slice(b.get(20..20 + n)?).ok()?;
     let uri = j["images"][0]["uri"].as_str()?;
-    Some(
-        std::path::Path::new(uri)
-            .file_stem()?
-            .to_string_lossy()
-            .into_owned(),
-    )
+    Some(Path::new(uri).file_stem()?.to_string_lossy().into_owned())
 }
 
 /// A live object (`OBtObject` with its physics' animation context).
@@ -90,13 +89,12 @@ pub struct Object {
     /// Lit flat in this colour (`obj_shade`).
     pub shade: Option<[f32; 3]>,
     /// Its matrix as its particles ride it (kept up each tick).
-    pub cell: std::rc::Rc<std::cell::Cell<Mat4>>,
+    pub cell: Rc<Cell<Mat4>>,
 }
 
 /// Loads a level's object setups (`objects.json`).
 pub fn load(level_dir: &Path) -> Vec<Setup> {
-    let doc: oni_schema::files::ObjectsFile =
-        crate::json::read_file(level_dir.join("objects.json"));
+    let doc: ObjectsFile = json::read_file(level_dir.join("objects.json"));
     let common = level_dir.join("../../common");
     doc.objects
         .iter()
@@ -119,7 +117,7 @@ pub fn load(level_dir: &Path) -> Vec<Setup> {
                 // (Oni's quaternion-to-matrix is the transpose of the usual.)
                 rotation: Quat::from_xyzw(x, y, z, w).normalize().conjugate(),
                 scale: o.scale,
-                origin: crate::geom::mat4_4x3(&o.origin),
+                origin: geom::mat4_4x3(&o.origin),
                 animation: o.animation.clone(),
                 models: o.geometry.iter().map(|g| common.join(g)).collect(),
                 radius: o.radius.shipped.max(1.0),
@@ -200,7 +198,7 @@ impl World {
         let o = &self.placed.list[k];
         let s = &self.placed.setups[o.setup];
         match &o.anim {
-            Some(a) => crate::geom::placed_clip_matrix(a, o.frame, s.origin),
+            Some(a) => geom::placed_clip_matrix(a, o.frame, s.origin),
             None => {
                 Mat4::from_scale_rotation_translation(Vec3::splat(s.scale), s.rotation, s.position)
             }
@@ -228,7 +226,7 @@ impl World {
             }
             let flags = s.flags;
             let anim = s.animation.clone().and_then(|n| self.object_anim(&n));
-            let cell = std::rc::Rc::new(std::cell::Cell::new(Mat4::IDENTITY));
+            let cell = Rc::new(Cell::new(Mat4::IDENTITY));
             self.placed.list.push(Object {
                 setup: i,
                 anim,

@@ -7,8 +7,10 @@ use std::path::Path;
 use std::rc::Rc;
 
 use glam::Vec3;
+use oni_schema::files;
 
 use super::perception::{Alert, Team};
+use crate::json::read_file;
 
 /// A patrol waypoint.
 #[derive(Clone, Debug, PartialEq)]
@@ -262,8 +264,6 @@ impl LevelAi {
     /// Loads a level's AI data (`level_dir`) and the common combat profiles
     /// (`common_dir`). Missing files leave their part empty.
     pub fn load(level_dir: &Path, common_dir: &Path) -> LevelAi {
-        use crate::json::read_file;
-        use oni_schema::files;
         let mut out = LevelAi::default();
         let characters: files::CharactersFile = read_file(level_dir.join("characters.json"));
         for c in &characters.characters {
@@ -407,7 +407,7 @@ impl LevelAi {
     }
 }
 
-fn waypoint(w: &oni_schema::files::Waypoint) -> Option<Waypoint> {
+fn waypoint(w: &files::Waypoint) -> Option<Waypoint> {
     use oni_schema::files::Waypoint as W;
     let flag = |f: i16| Target::Flag(f);
     let point = |p: &[f32; 3]| Target::Point(Vec3::from(*p));

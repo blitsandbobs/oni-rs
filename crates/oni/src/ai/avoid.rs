@@ -10,6 +10,9 @@ use std::f32::consts::{PI, TAU};
 
 use glam::Vec3;
 
+use crate::angle;
+use crate::angle::wrap_2pi as wrap;
+
 /// At most this many records (`AI2cMovementState_MaxCollisions`).
 const MAX_COLLISIONS: usize = 16;
 /// Planes steeper than this (low ceilings) are left out.
@@ -88,8 +91,6 @@ pub struct Avoid {
     /// Wedged against something: its path should fail.
     pub stuck: bool,
 }
-
-use crate::angle::wrap_2pi as wrap;
 
 /// The yaw of a horizontal direction (x, z).
 fn yaw(x: f32, z: f32) -> f32 {
@@ -306,7 +307,7 @@ pub fn modified_way(
     if modifiers.is_empty() {
         return (path, false);
     }
-    let off = |a: f32, b: f32| crate::angle::wrap_pi(a - b).abs();
+    let off = |a: f32, b: f32| angle::wrap_pi(a - b).abs();
     let mut v = path.map_or(Vec3::ZERO, |p| Vec3::new(p.sin(), 0.0, p.cos()));
     let mut active = 0;
     for &(way, weight) in modifiers {
@@ -471,7 +472,7 @@ impl Ring {
             if v.next == 0 {
                 break;
             }
-            let delta = crate::angle::wrap_pi(v.angle - direction);
+            let delta = angle::wrap_pi(v.angle - direction);
             let this = v.value + HEURISTIC_THETA * delta.abs();
             if this < best {
                 best = this;

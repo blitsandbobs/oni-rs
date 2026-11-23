@@ -1,6 +1,10 @@
 //! Scenario functions: the run itself: ticks, mode, seed, camera, screenshots, images.
 
+use std::path::Path;
+use std::time::Instant;
+
 use super::*;
+use crate::render;
 
 pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // Switches reproducing the original's known bugs (`docs/deviations.md`) on
@@ -39,8 +43,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def(
         "image_mean",
         |_, _, (path, x0, y0, x1, y1): (String, f32, f32, f32, f32)| {
-            let (w, h, rgba) = crate::render::load_png(std::path::Path::new(&path))
-                .map_err(mlua::Error::external)?;
+            let (w, h, rgba) = render::load_png(Path::new(&path)).map_err(mlua::Error::external)?;
             let (ax, bx) = ((x0 * w as f32) as u32, ((x1 * w as f32) as u32).min(w));
             let (ay, by) = ((y0 * h as f32) as u32, ((y1 * h as f32) as u32).min(h));
             let mut sum = [0.0f64; 3];
@@ -130,7 +133,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def(
         "render_frames",
         |_, host, (n, w, h2, step): (u32, u32, u32, Option<bool>)| {
-            let start = std::time::Instant::now();
+            let start = Instant::now();
             for _ in 0..n {
                 if step == Some(true) {
                     host.step(1);

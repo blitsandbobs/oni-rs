@@ -5,10 +5,13 @@
 
 use std::path::{Path, PathBuf};
 
+use oni_schema::files::PartSpecsFile;
 use winit::dpi::PhysicalPosition;
 use winit::window::CursorGrabMode;
 
 use super::State;
+use crate::json;
+use crate::render::OverlayDraw;
 
 /// The arrow's size and the point of it on the mouse (`WMcCursor_Width`,
 /// `_Height`, `_Center_X`, `_Center_Y`).
@@ -43,8 +46,7 @@ impl Mouse {
 
 /// The arrow's texture: its part specification's (`common/part_specs.json`).
 fn arrow_texture(common: &Path) -> Option<PathBuf> {
-    let doc: oni_schema::files::PartSpecsFile =
-        crate::json::read_some(common.join("part_specs.json"))?;
+    let doc: PartSpecsFile = json::read_some(common.join("part_specs.json"))?;
     let name = &doc.part_specs.get("ps_cursor_arrow")?.texture;
     Some(common.join("textures").join(format!("{name}.png"))).filter(|p| p.exists())
 }
@@ -117,7 +119,7 @@ impl State {
         };
         let [x, y] = self.cursor;
         let (l, t) = (x - ARROW_CENTER, y - ARROW_CENTER);
-        self.renderer.overlay.push(crate::render::OverlayDraw {
+        self.renderer.overlay.push(OverlayDraw {
             texture: Some(path),
             tris: super::quad([l, t, l + ARROW, t + ARROW]),
             color: [1.0; 4],

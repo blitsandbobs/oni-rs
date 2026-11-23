@@ -6,7 +6,7 @@
 //! fade out when their time is up or their class has too many.
 
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use glam::{Mat3, Mat4, Vec3};
@@ -426,8 +426,7 @@ impl System {
     pub(super) fn update_decals(&mut self, tick: u32, host: &mut dyn Host) {
         let final_t = f64::from(tick) / HZ;
         let classes = self.classes.clone();
-        let mut by_class: std::collections::BTreeMap<ClassId, Vec<(u64, Handle)>> =
-            std::collections::BTreeMap::new();
+        let mut by_class: BTreeMap<ClassId, Vec<(u64, Handle)>> = BTreeMap::new();
         for (h, p) in self.iter() {
             if classes.list[p.class].has(cflag::DECAL) {
                 by_class.entry(p.class).or_default().push((p.serial, h));

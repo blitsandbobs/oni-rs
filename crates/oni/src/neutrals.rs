@@ -2,10 +2,13 @@
 //! `OBJtOSD_Neutral`): the conversations neutral characters start with the
 //! player.
 
-use oni_schema::files;
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
+
+use oni_schema::files;
+
+use crate::json;
 
 /// One line: who says it, its sound, the animations on each side.
 #[derive(Clone, Debug, Default)]
@@ -100,7 +103,7 @@ fn behavior(v: &files::Neutral) -> Behavior {
 
 /// The level's behaviours, by id (none without the file).
 pub fn load(level_dir: &Path) -> HashMap<u16, Rc<Behavior>> {
-    let doc: files::NeutralsFile = crate::json::read_file(level_dir.join("neutrals.json"));
+    let doc: files::NeutralsFile = json::read_file(level_dir.join("neutrals.json"));
     doc.neutrals
         .iter()
         .map(behavior)

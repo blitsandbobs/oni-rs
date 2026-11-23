@@ -2,11 +2,13 @@
 //! sounds like, the noise the AI hears from it, by impact type × material ×
 //! weight (`common/impacts.json`), and each character class's say in it.
 
-use oni_schema::files;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+use oni_schema::files;
+
 use crate::ai::perception::Stimulus;
+use crate::p3::effect::{Location, Orientation};
 
 /// Weights ("modifiers"): any matches every weight.
 pub const ANY: u8 = 0;
@@ -54,12 +56,11 @@ pub struct Entry {
 /// it goes.
 pub struct EffectParticle {
     pub class: String,
-    pub orientation: crate::p3::effect::Orientation,
-    pub location: crate::p3::effect::Location,
+    pub orientation: Orientation,
+    pub location: Location,
 }
 
 fn effect_particle(p: &files::ImpactParticle) -> EffectParticle {
-    use crate::p3::effect::{Location, Orientation};
     use files::ImpactLocation as L;
     let location = match &p.location {
         L::CollisionOffset { offset } => Location::CollisionOffset(*offset),
@@ -89,7 +90,7 @@ struct Tree {
 }
 
 impl Tree {
-    fn load(j: &std::collections::BTreeMap<String, Option<String>>) -> Tree {
+    fn load(j: &BTreeMap<String, Option<String>>) -> Tree {
         let mut t = Tree::default();
         for (k, n) in j.keys().enumerate() {
             t.ids.insert(n.clone(), k as u16);

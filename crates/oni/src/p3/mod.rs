@@ -13,11 +13,16 @@ mod emit;
 pub mod glass;
 
 use std::cell::Cell;
+use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::rc::Rc;
 
+use class::{cflag, Class, Rate, Value, VarKind};
 use glam::{Mat3, Mat4, Vec3};
 
-use class::{cflag, Class, Value, VarKind};
+use crate::decal::Mesh;
+use crate::{decal, geom};
+
 pub use class::{event, ClassId, Classes};
 
 /// Ticks per second.
@@ -163,9 +168,9 @@ pub struct Collision {
 /// (`PHrCollision_Point_SphereTree`): the fraction along it (0–1) and the
 /// normal there. Heading away from it, or starting inside, is no hit.
 pub fn ray_sphere_entry(from: Vec3, ray: Vec3, centre: Vec3, r: f32) -> Option<(f32, Vec3)> {
-    match crate::geom::ray_sphere(from, ray, centre, r)? {
-        crate::geom::Entry::Inside => None,
-        crate::geom::Entry::At(t) => {
+    match geom::ray_sphere(from, ray, centre, r)? {
+        geom::Entry::Inside => None,
+        geom::Entry::At(t) => {
             (t <= 1.0).then(|| (t, (from + ray * t - centre).normalize_or(Vec3::Y)))
         }
     }
@@ -327,7 +332,7 @@ pub trait Host {
         _surface: bool,
         _radius: f32,
         _r: [f32; 3],
-    ) -> Option<(Rc<Cell<Mat4>>, Vec3, Option<glam::Mat3>)> {
+    ) -> Option<(Rc<Cell<Mat4>>, Vec3, Option<Mat3>)> {
         None
     }
     /// Character `who`'s body part `part`, as a matrix that follows it (for
@@ -340,11 +345,7 @@ pub trait Host {
         None
     }
     /// Lays a decal on the level (`crate::decal::build`).
-    fn build_decal(
-        &mut self,
-        _quad: Option<u32>,
-        _params: &crate::decal::Params,
-    ) -> Option<crate::decal::Mesh> {
+    fn build_decal(&mut self, _quad: Option<u32>, _params: &decal::Params) -> Option<Mesh> {
         None
     }
 }
@@ -443,14 +444,14 @@ impl System {
     /// How many particles live, and the classes with the most (for
     /// finding a runaway emitter): (count, [(class index, count)], most first).
     pub fn census(&self) -> (usize, Vec<(ClassId, usize)>) {
-        let mut by: std::collections::HashMap<ClassId, usize> = Default::default();
+        let mut by: HashMap<ClassId, usize> = Default::default();
         let mut n = 0;
         for p in self.slots.iter().filter_map(|s| s.particle.as_ref()) {
             n += 1;
             *by.entry(p.class).or_default() += 1;
         }
         let mut top: Vec<_> = by.into_iter().collect();
-        top.sort_by_key(|a| std::cmp::Reverse(a.1));
+        top.sort_by_key(|a| Reverse(a.1));
         top.truncate(3);
         (n, top)
     }
@@ -990,7 +991,6 @@ impl System {
         cur: f64,
         run_t: f64,
     ) -> Option<f64> {
-        use class::Rate;
         let st = &p.emitters[e];
         if st.count == DISABLED {
             return None;

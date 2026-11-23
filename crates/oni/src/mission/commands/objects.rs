@@ -1,6 +1,7 @@
 //! Engine commands: placed objects, doors, consoles, lasers, turrets.
 
 use super::*;
+use crate::lasers;
 
 pub(super) fn dispatch(
     state: &mut State,
@@ -126,7 +127,7 @@ pub(super) fn dispatch(
         // id factor` scales its sweep speed.
         "trig_activate" | "trig_deactivate" | "trig_reset" | "trig_hide" | "trig_show"
         | "trig_speed" => {
-            let id = int(a(0)).unwrap_or(crate::lasers::ALL);
+            let id = int(a(0)).unwrap_or(lasers::ALL);
             let factor = a(1).and_then(|v| match v {
                 Value::Number(n) => Some(*n as f32),
                 Value::Integer(n) => Some(*n as f32),

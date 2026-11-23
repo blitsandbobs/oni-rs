@@ -5,14 +5,17 @@
 //! (and with them the level's quads), then the renderer's view of them.
 
 use std::path::Path;
+use std::rc::Rc;
 
 use glam::Vec3;
 
 use crate::classes::Classes;
+use crate::game;
 use crate::gltf::Scene;
+use crate::nav::Navigation;
+use crate::quirks::Quirks;
 use crate::render::{Gpu, Renderer};
-use crate::world::CharKind;
-use crate::world::World;
+use crate::world::{CharKind, World};
 
 /// What to open a level with.
 pub struct Opening<'a> {
@@ -36,20 +39,18 @@ pub fn open_world(
 ) -> World {
     let mut world = World::new();
     if o.faithful {
-        world.set_quirks(crate::quirks::Quirks::FAITHFUL);
+        world.set_quirks(Quirks::FAITHFUL);
     }
     world.difficulty = classes.difficulty(o.difficulty);
     progress(30);
-    world.nav = crate::nav::Navigation::load(o.level_dir)
-        .ok()
-        .map(std::rc::Rc::new);
+    world.nav = Navigation::load(o.level_dir).ok().map(Rc::new);
     if world.nav.is_none() {
         eprintln!("  (no navigation data for this level)");
     }
     progress(35);
     // The player is fighter 0.
     world.spawn(o.player, o.at, 0.0, false);
-    world.cheats_permitted = crate::game::cheats_permitted();
+    world.cheats_permitted = game::cheats_permitted();
     world.load_level(o.level_dir);
     world.attach_corpse_models(|c| {
         classes

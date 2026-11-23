@@ -1,6 +1,9 @@
 //! Engine commands: weapons.
 
 use super::*;
+use crate::ai::perception::Alert;
+use crate::ai::Brain;
+use crate::weapons;
 
 pub(super) fn dispatch(
     state: &mut State,
@@ -40,7 +43,7 @@ pub(super) fn dispatch(
                 world
                     .spawn_weapon(
                         &what,
-                        f.at + Vec3::Y * crate::weapons::PLACED_LIFT,
+                        f.at + Vec3::Y * weapons::PLACED_LIFT,
                         f.facing,
                         false,
                     )
@@ -254,8 +257,8 @@ pub(super) fn dispatch(
                 let alert = world.fighters[id]
                     .perception
                     .as_ref()
-                    .map_or(crate::ai::perception::Alert::Lull, |p| p.alert);
-                if let Some(crate::ai::Brain::Agent(ag)) = world.fighters[id].brain.as_mut() {
+                    .map_or(Alert::Lull, |p| p.alert);
+                if let Some(Brain::Agent(ag)) = world.fighters[id].brain.as_mut() {
                     ag.script_move(player, FOLLOW_DISTANCE, None, None, alert, Some(0));
                     if let Some(n) = ag.nav.as_mut() {
                         n.follow = Some(0);

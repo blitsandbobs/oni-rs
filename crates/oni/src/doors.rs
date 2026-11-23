@@ -7,14 +7,21 @@
 //! open, its leaves are objects animated by the class's clip, each a box that
 //! characters collide with and that pauses when one is in its way.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 
-use glam::{Mat4, Vec3};
-use oni_geom::objanim::ObjectAnimation;
-
-use crate::consoles::Event;
+use glam::{Mat3, Mat4, Vec3};
+use oni_geom::objanim::{ObjAnimKey, ObjectAnimation};
 use oni_schema::files;
+
+use crate::ai::perception::Stimulus;
+use crate::chrphys::{DoorBox, Touch};
+use crate::consoles::Event;
+use crate::gltf::Scene;
+use crate::nav::Navigation;
+use crate::quads::{flag, Quads};
+use crate::{angle, geom, json};
 
 /// Door animations: open at this frame, closed again at the last.
 pub const OPEN_FRAME: u16 = 50;
@@ -104,7 +111,7 @@ impl Door {
     /// Whether sound of kind `s` gets past it (`PHrGeneratePath`): open (or
     /// opening, or held open), anything; otherwise what its class allows,
     /// each step beyond counting `1 / (1 − muffle)` times. None: not at all.
-    pub fn sound_through(&self, s: crate::ai::perception::Stimulus) -> Option<f32> {
+    pub fn sound_through(&self, s: Stimulus) -> Option<f32> {
         use crate::ai::perception::Stimulus as S;
         if matches!(self.state, State::Opening(_) | State::Open(_)) {
             return Some(1.0);
@@ -157,7 +164,7 @@ impl Door {
     pub fn leaf_matrix(&self, k: usize, frame: i32) -> Mat4 {
         let origin = self.leaves.get(k).copied().unwrap_or(Mat4::IDENTITY);
         let Some(a) = &self.anim else { return origin };
-        crate::geom::placed_clip_matrix(a, frame, origin)
+        geom::placed_clip_matrix(a, frame, origin)
     }
 
     /// How leaf `k` has moved from where it stands closed (frame 0) to
@@ -263,7 +270,7 @@ impl Door {
         } else {
             i32::from(a.num_frames) - 1
         };
-        let anim = crate::geom::clip_matrix(a, frame);
+        let anim = geom::clip_matrix(a, frame);
         // (`center_offset`, `OBJiDoor_GetGeometryWidth`: the class's first
         // geometry, Max space with z up.)
         let width = (b[1][0] - b[0][0]).max(0.0);
@@ -277,7 +284,7 @@ impl Door {
         let max_to_oni = |v: Vec3| Vec3::new(v.x, v.z, -v.y);
         let turn_x = |v: Vec3| Vec3::new(v.x, -v.y, -v.z); // 180° about x
         let turn_y = |v: Vec3| Vec3::new(-v.x, v.y, -v.z); // 180° about y
-        let rotation = glam::Mat3::from_cols(self.axes[0], self.axes[1], self.axes[2]);
+        let rotation = Mat3::from_cols(self.axes[0], self.axes[1], self.axes[2]);
         let ends = [Vec3::X * (-width / 2.0), Vec3::X * (width / 2.0)];
         let leaves: &[bool] = if self.double {
             &[false, true]
@@ -423,12 +430,11 @@ impl Door {
 }
 
 pub fn load(level_dir: &Path) -> Vec<Door> {
-    let doc: files::DoorsFile = crate::json::read_file(level_dir.join("doors.json"));
+    let doc: files::DoorsFile = json::read_file(level_dir.join("doors.json"));
     // The classes' leaf animations and sounds (`common/door_classes.json`).
     let classes: files::DoorClassesFile =
-        crate::json::read_file(level_dir.join("../../common/door_classes.json"));
-    let mut anims: std::collections::HashMap<&str, Option<Rc<ObjectAnimation>>> =
-        Default::default();
+        json::read_file(level_dir.join("../../common/door_classes.json"));
+    let mut anims: HashMap<&str, Option<Rc<ObjectAnimation>>> = Default::default();
     doc.doors
         .iter()
         .map(|d| {
@@ -463,11 +469,7 @@ pub fn load(level_dir: &Path) -> Vec<Door> {
                 jammed: false,
                 events: d.events.iter().map(Into::into).collect(),
                 state: State::Closed,
-                leaves: d
-                    .leaves
-                    .iter()
-                    .map(|l| crate::geom::mat4_4x3(&l.origin))
-                    .collect(),
+                leaves: d.leaves.iter().map(|l| geom::mat4_4x3(&l.origin)).collect(),
                 anim,
                 paused: [0; 2],
                 blocked: 0,
@@ -504,7 +506,7 @@ pub fn object_animation(a: &files::ObjectAnimation) -> Rc<ObjectAnimation> {
         keys: a
             .keyframes
             .iter()
-            .map(|k| oni_geom::objanim::ObjAnimKey {
+            .map(|k| ObjAnimKey {
                 frame: k.frame,
                 translation: k.translation,
                 rotation: k.rotation,
@@ -517,9 +519,8 @@ pub fn object_animation(a: &files::ObjectAnimation) -> Rc<ObjectAnimation> {
 /// Splits each double door's closed leaves in the level's geometry into its
 /// two leaves (each triangle to the leaf it is nearest), so each can be drawn
 /// where it moves.
-pub fn split_leaves(scene: &mut crate::gltf::Scene, doors: &[Door]) {
-    let by_object: std::collections::HashMap<u32, &Door> =
-        doors.iter().map(|d| (d.object_id, d)).collect();
+pub fn split_leaves(scene: &mut Scene, doors: &[Door]) {
+    let by_object: HashMap<u32, &Door> = doors.iter().map(|d| (d.object_id, d)).collect();
     let mut out = Vec::with_capacity(scene.prims.len());
     for p in std::mem::take(&mut scene.prims) {
         let Some(d) = p
@@ -721,10 +722,10 @@ pub struct Doors {
     /// Each door's closed leaves (its level geometry: vertices, indices).
     meshes: Vec<(Vec<[f32; 3]>, Vec<u32>)>,
     /// Each door's flat shade (`ONrLevel_ObjectGunk_GetShade`), by object id.
-    pub shades: std::collections::HashMap<u32, [f32; 3]>,
+    pub shades: HashMap<u32, [f32; 3]>,
     /// The leaves' boxes where they stand this tick (solid while their door
     /// isn't closed).
-    pub boxes: Vec<crate::chrphys::DoorBox>,
+    pub boxes: Vec<DoorBox>,
     /// Each leaf's box in its own frame (what `boxes` places).
     leaf_boxes: Vec<LeafBox>,
     /// Each door's connections in the pathfinding graph.
@@ -748,8 +749,8 @@ impl Doors {
     /// bounds: the geometry's), moving with it.
     pub fn attach(
         &mut self,
-        mut meshes: std::collections::HashMap<u32, (Vec<[f32; 3]>, Vec<u32>)>,
-        quads: &mut crate::quads::Quads,
+        mut meshes: HashMap<u32, (Vec<[f32; 3]>, Vec<u32>)>,
+        quads: &mut Quads,
     ) {
         self.meshes = self
             .list
@@ -790,7 +791,7 @@ impl Doors {
     }
 
     /// Each door's flat shade from the level's quads (once they are loaded).
-    pub fn shade_from(&mut self, quads: &crate::quads::Quads) {
+    pub fn shade_from(&mut self, quads: &Quads) {
         self.shades = self
             .list
             .iter()
@@ -813,7 +814,7 @@ impl Doors {
                     m.z_axis.truncate(),
                 ];
                 let len = Vec3::new(axes[0].length(), axes[1].length(), axes[2].length());
-                crate::chrphys::DoorBox {
+                DoorBox {
                     center: m.transform_point3((b.lo + b.hi) * 0.5),
                     axes: axes.map(|a| a.normalize_or_zero()),
                     half: (b.hi - b.lo) * 0.5 * len,
@@ -854,7 +855,7 @@ impl Doors {
 
     /// How each moving door leaf (object id, leaf) has moved from closed,
     /// for drawing.
-    pub fn motions(&self) -> std::collections::HashMap<(u32, u8), Mat4> {
+    pub fn motions(&self) -> HashMap<(u32, u8), Mat4> {
         self.list
             .iter()
             .filter(|d| d.state != State::Closed)
@@ -867,11 +868,7 @@ impl Doors {
     /// Characters touched door leaves this tick (`OBrNotifyPhysicsCollision`;
     /// `feet`: where each toucher stands): a leaf moving into one in front of
     /// it pauses.
-    pub fn touched(
-        &mut self,
-        touches: &[(usize, crate::chrphys::Touch)],
-        feet: impl Fn(usize) -> Vec3,
-    ) {
+    pub fn touched(&mut self, touches: &[(usize, Touch)], feet: impl Fn(usize) -> Vec3) {
         for &(who, t) in touches {
             let Some(b) = t.door.and_then(|k| self.leaf_boxes.get(k)) else {
                 continue;
@@ -890,10 +887,10 @@ impl Doors {
     /// closed; invisible and passed through from the moment it starts to open
     /// until it has shut. (Exported without collision, so the pathfinding grid
     /// ignores them; a door's reset shows them.)
-    pub fn mark_quads(&mut self, quads: &mut crate::quads::Quads) {
-        let shown: std::collections::HashMap<u32, bool> =
+    pub fn mark_quads(&mut self, quads: &mut Quads) {
+        let shown: HashMap<u32, bool> =
             self.list.iter().map(|d| (d.object_id, d.solid())).collect();
-        let hide = crate::quads::flag::NO_COLLISION | crate::quads::flag::INVISIBLE;
+        let hide = flag::NO_COLLISION | flag::INVISIBLE;
         for q in &mut quads.quads {
             if q.object_tag >> 24 != 3 {
                 continue;
@@ -925,7 +922,7 @@ impl Doors {
     /// slot's; the dual of the other slot about as near and wide too. One
     /// replaced keeps its link to the door (the original never clears it): so a
     /// door can gate more than two connections, and some only one way.
-    pub fn portals(&mut self, nav: &crate::nav::Navigation) -> &Vec<Vec<(usize, usize)>> {
+    pub fn portals(&mut self, nav: &Navigation) -> &Vec<Vec<(usize, usize)>> {
         if self.links.len() != self.list.len() {
             type Slot = Option<((usize, usize), f32, f32)>; // (connection, dist², width)
             let mut slots: Vec<[Slot; 2]> = vec![[None, None]; self.list.len()];
@@ -989,9 +986,7 @@ impl Doors {
                 d.manual && d.state == State::Closed && feet.distance(d.position) < d.radius
             })
             .filter_map(|(k, d)| {
-                let off =
-                    crate::angle::relative(crate::angle::yaw_of(d.position - pelvis) - facing)
-                        .abs();
+                let off = angle::relative(angle::yaw_of(d.position - pelvis) - facing).abs();
                 (off <= MANUAL_FACING).then_some((k, off, d.may_open(feet, false)))
             })
             .min_by(|a, b| b.2.cmp(&a.2).then(a.1.total_cmp(&b.1)))
@@ -1030,7 +1025,7 @@ impl Doors {
 /// its level quads' corner shades (a triangle's three), counting only
 /// corners with a component over 0x3F, rounded; none such, 0x3F grey;
 /// no quads, white.
-fn shade(quads: &crate::quads::Quads, object_id: u32) -> [f32; 3] {
+fn shade(quads: &Quads, object_id: u32) -> [f32; 3] {
     const MIN: u32 = 0x3F;
     let tag = (3 << 24) | (object_id & 0x00FF_FFFF);
     let quads: Vec<_> = quads.quads.iter().filter(|q| q.object_tag == tag).collect();
@@ -1039,11 +1034,7 @@ fn shade(quads: &crate::quads::Quads, object_id: u32) -> [f32; 3] {
     }
     let (mut sum, mut n) = ([0u32; 3], 0u32);
     for q in quads {
-        let corners = if q.flags & crate::quads::flag::TRIANGLE != 0 {
-            3
-        } else {
-            4
-        };
+        let corners = if q.flags & flag::TRIANGLE != 0 { 3 } else { 4 };
         for &c in &q.shades[..corners] {
             let rgb = [(c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF];
             if rgb.iter().any(|&v| v > MIN) {

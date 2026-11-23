@@ -7,9 +7,11 @@
 //! renderer can treat the whole level as one flat list of primitives.
 
 use std::collections::BTreeMap;
+use std::io;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use serde_json::Value;
 
 /// A single vertex, matching the renderer's vertex buffer layout.
@@ -83,17 +85,17 @@ fn comp_count(ty: &str) -> usize {
 }
 
 /// A malformed file's error.
-pub(crate) fn bad(what: &str) -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::InvalidData, format!("glb: {what}"))
+pub(crate) fn bad(what: &str) -> io::Error {
+    io::Error::new(ErrorKind::InvalidData, format!("glb: {what}"))
 }
 
 /// A JSON index (`what` names it in the error).
-pub(crate) fn index(v: &Value, what: &str) -> std::io::Result<usize> {
+pub(crate) fn index(v: &Value, what: &str) -> io::Result<usize> {
     v.as_u64().map(|i| i as usize).ok_or_else(|| bad(what))
 }
 
 /// Splits a `.glb` into its JSON chunk and BIN chunk data.
-pub(crate) fn glb_json_bin(bytes: &[u8]) -> std::io::Result<(Value, &[u8])> {
+pub(crate) fn glb_json_bin(bytes: &[u8]) -> io::Result<(Value, &[u8])> {
     let len = bytes.get(12..16).ok_or_else(|| bad("truncated header"))?;
     let json_len = u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize;
     let chunk = bytes
@@ -106,7 +108,7 @@ pub(crate) fn glb_json_bin(bytes: &[u8]) -> std::io::Result<(Value, &[u8])> {
 
 /// An accessor's data: where it starts in the BIN chunk, and how many
 /// elements of how many components.
-fn accessor(json: &Value, acc_idx: usize) -> std::io::Result<(usize, usize, usize)> {
+fn accessor(json: &Value, acc_idx: usize) -> io::Result<(usize, usize, usize)> {
     let acc = &json["accessors"][acc_idx];
     let bv = &json["bufferViews"][index(&acc["bufferView"], "accessor's buffer view")?];
     let off = bv["byteOffset"].as_u64().unwrap_or(0) as usize
@@ -117,7 +119,7 @@ fn accessor(json: &Value, acc_idx: usize) -> std::io::Result<(usize, usize, usiz
 }
 
 /// `n` little-endian 4-byte words from `off` (none past the chunk's end).
-fn words(bin: &[u8], off: usize, n: usize) -> std::io::Result<impl Iterator<Item = [u8; 4]> + '_> {
+fn words(bin: &[u8], off: usize, n: usize) -> io::Result<impl Iterator<Item = [u8; 4]> + '_> {
     let data = bin
         .get(off..off + n * 4)
         .ok_or_else(|| bad("accessor past the BIN chunk"))?;
@@ -129,7 +131,7 @@ fn words(bin: &[u8], off: usize, n: usize) -> std::io::Result<impl Iterator<Item
 }
 
 /// Reads an accessor's floats (component type 5126) as rows of `comp` values.
-pub(crate) fn read_floats(json: &Value, bin: &[u8], acc_idx: usize) -> std::io::Result<Vec<f32>> {
+pub(crate) fn read_floats(json: &Value, bin: &[u8], acc_idx: usize) -> io::Result<Vec<f32>> {
     let (off, count, comp) = accessor(json, acc_idx)?;
     Ok(words(bin, off, count * comp)?
         .map(f32::from_le_bytes)
@@ -137,7 +139,7 @@ pub(crate) fn read_floats(json: &Value, bin: &[u8], acc_idx: usize) -> std::io::
 }
 
 /// Reads an index accessor (u32, component type 5125).
-pub(crate) fn read_indices(json: &Value, bin: &[u8], acc_idx: usize) -> std::io::Result<Vec<u32>> {
+pub(crate) fn read_indices(json: &Value, bin: &[u8], acc_idx: usize) -> io::Result<Vec<u32>> {
     let (off, count, _) = accessor(json, acc_idx)?;
     Ok(words(bin, off, count)?.map(u32::from_le_bytes).collect())
 }
@@ -150,7 +152,7 @@ pub(crate) fn check_primitive(
     n: usize,
     attrs: &[(Option<&Vec<f32>>, usize)],
     idx: &[u32],
-) -> std::io::Result<()> {
+) -> io::Result<()> {
     for &(a, per) in attrs {
         if a.is_some_and(|a| a.len() < n * per) {
             return Err(bad("attribute shorter than the positions"));
@@ -163,7 +165,7 @@ pub(crate) fn check_primitive(
 }
 
 /// Each node's parent (from the nodes' `children`).
-pub(crate) fn parents(nodes: &[Value]) -> std::io::Result<Vec<Option<usize>>> {
+pub(crate) fn parents(nodes: &[Value]) -> io::Result<Vec<Option<usize>>> {
     let mut parent = vec![None; nodes.len()];
     for (i, n) in nodes.iter().enumerate() {
         for c in n["children"].as_array().into_iter().flatten() {
@@ -184,7 +186,7 @@ pub(crate) struct Material {
     pub self_illum: bool,
 }
 
-pub(crate) fn material(json: &Value, idx: usize) -> std::io::Result<Material> {
+pub(crate) fn material(json: &Value, idx: usize) -> io::Result<Material> {
     let m = &json["materials"][idx];
     let uri = match m["pbrMetallicRoughness"]["baseColorTexture"]["index"].as_u64() {
         None => None,
@@ -207,7 +209,7 @@ pub(crate) fn material(json: &Value, idx: usize) -> std::io::Result<Material> {
 }
 
 /// Loads a `.glb` file into a [`Scene`].
-pub fn load(path: &Path) -> std::io::Result<Scene> {
+pub fn load(path: &Path) -> io::Result<Scene> {
     let bytes = std::fs::read(path)?;
     let dir = path.parent().unwrap_or(Path::new("."));
     let (json, bin) = glb_json_bin(&bytes)?;
@@ -244,19 +246,18 @@ pub fn load(path: &Path) -> std::io::Result<Scene> {
     let mut tex_index: BTreeMap<String, usize> = BTreeMap::new();
     // Returns (texture index, blend, additive, self_illuminated).
     // (Sidedness is read on its own, below.)
-    let mut material_texture =
-        |mat_idx: usize| -> std::io::Result<(Option<usize>, bool, bool, bool)> {
-            let m = material(&json, mat_idx)?;
-            let idx = m.uri.map(|uri| {
-                let path = normalize(dir, &uri);
-                let key = path.to_string_lossy().into_owned();
-                *tex_index.entry(key).or_insert_with(|| {
-                    tex_paths.push(path);
-                    tex_paths.len() - 1
-                })
-            });
-            Ok((idx, m.blend, m.additive, m.self_illum))
-        };
+    let mut material_texture = |mat_idx: usize| -> io::Result<(Option<usize>, bool, bool, bool)> {
+        let m = material(&json, mat_idx)?;
+        let idx = m.uri.map(|uri| {
+            let path = normalize(dir, &uri);
+            let key = path.to_string_lossy().into_owned();
+            *tex_index.entry(key).or_insert_with(|| {
+                tex_paths.push(path);
+                tex_paths.len() - 1
+            })
+        });
+        Ok((idx, m.blend, m.additive, m.self_illum))
+    };
 
     let mut prims = Vec::new();
     let mut min = Vec3::splat(f32::INFINITY);
@@ -303,7 +304,7 @@ pub fn load(path: &Path) -> std::io::Result<Scene> {
             })
         };
         let (env_ref, glass) = (number_after("__ref"), number_after("__glass"));
-        let normal_mat = Mat4::from_mat3(glam::Mat3::from_mat4(wm));
+        let normal_mat = Mat4::from_mat3(Mat3::from_mat4(wm));
         let prims_of = json["meshes"][mesh_idx]["primitives"].as_array();
         for prim in prims_of.into_iter().flatten() {
             let attrs = &prim["attributes"];

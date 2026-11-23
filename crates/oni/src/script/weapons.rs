@@ -1,6 +1,7 @@
 //! Scenario functions: guns: held, aimed, fired, dropped and lying about.
 
 use super::*;
+use crate::world::SightTarget;
 
 pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // Weapons: puts a new gun of `class` in fighter
@@ -119,10 +120,10 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         t.set(
             "target",
             match s.target {
-                crate::world::SightTarget::None => "none",
-                crate::world::SightTarget::Object => "object",
-                crate::world::SightTarget::Environment => "environment",
-                crate::world::SightTarget::Character => "character",
+                SightTarget::None => "none",
+                SightTarget::Object => "object",
+                SightTarget::Environment => "environment",
+                SightTarget::Character => "character",
             },
         )?;
         t.set("laser", s.laser.map(|c| c.to_vec()))?;

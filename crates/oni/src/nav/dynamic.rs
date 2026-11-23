@@ -6,10 +6,11 @@
 //! index of what stamped it; whether that blocks is decided per search, by
 //! who asks ([`Blocking`], `PHrIgnoreObstruction`).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 use super::{grid, Grid, Navigation};
 
@@ -70,7 +71,7 @@ pub struct DoorSource {
 /// A room's stamps.
 #[derive(Clone, Debug)]
 pub struct Stamps {
-    origin: glam::Vec2,
+    origin: Vec2,
     width: i32,
     height: i32,
     /// 0: nothing; k: `table[k - 1]`.
@@ -273,7 +274,7 @@ impl Blocking {
 /// in a tick, hence the cell).
 #[derive(Clone, Debug, Default)]
 pub struct Obstructions {
-    rooms: std::cell::RefCell<HashMap<usize, Rc<Stamps>>>,
+    rooms: RefCell<HashMap<usize, Rc<Stamps>>>,
 }
 
 impl Obstructions {

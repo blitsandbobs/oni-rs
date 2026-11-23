@@ -6,7 +6,13 @@
 //! out, stacked from the bottom).
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
+
+use oni_schema::files::FontsFile;
+
+use crate::json;
 
 /// One font: its metrics, and its glyphs' cells in its atlas.
 #[derive(Clone, Debug)]
@@ -53,9 +59,7 @@ pub struct Fonts {
 impl Fonts {
     /// Loads the default family (Tahoma) from `common/fonts.json`.
     pub fn load(common: &Path) -> Fonts {
-        let Some(doc) =
-            crate::json::read_some::<oni_schema::files::FontsFile>(common.join("fonts.json"))
-        else {
+        let Some(doc) = json::read_some::<FontsFile>(common.join("fonts.json")) else {
             return Fonts::default();
         };
         let Some(fam) = doc
@@ -124,10 +128,8 @@ impl Fonts {
 
 /// A PNG's width and height.
 fn image_size(path: &Path) -> Option<[f32; 2]> {
-    let d = std::fs::File::open(path).ok()?;
-    let r = png::Decoder::new(std::io::BufReader::new(d))
-        .read_info()
-        .ok()?;
+    let d = File::open(path).ok()?;
+    let r = png::Decoder::new(BufReader::new(d)).read_info().ok()?;
     let i = r.info();
     Some([i.width as f32, i.height as f32])
 }

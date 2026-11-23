@@ -4,19 +4,24 @@
 //! consoles), corpses and magic effects. Read-only: building a frame never
 //! changes the world.
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
-use glam::{Mat3, Mat4, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
+use p3::class::{cflag, Link, Value};
 
 use super::magic::{INVIS_AURA, PARTS, SHELL_SCALE};
 use super::objects::oflag;
 use super::weapons::{GunSight, LASER_WIDTH};
 use super::*;
-use crate::p3;
+use crate::decal::Mesh;
+use crate::draw::{CharDraw, DecalDraw, MagicDraw, MagicKind, Sprite, SpriteMode};
+use crate::quads::flag;
+use crate::{p3, weapons};
 
 impl World {
     /// What to draw for the powerups lying about: each one's model, turned.
-    pub fn powerup_draws(&self) -> Vec<(std::path::PathBuf, Mat4)> {
+    pub fn powerup_draws(&self) -> Vec<(PathBuf, Mat4)> {
         self.armory
             .powerups
             .iter()
@@ -24,10 +29,7 @@ impl World {
                 let model = self.armory.powerup_looks.get(p.kind)?.model.clone()?;
                 Some((
                     model,
-                    Mat4::from_rotation_translation(
-                        glam::Quat::from_rotation_y(p.rotation),
-                        p.position,
-                    ),
+                    Mat4::from_rotation_translation(Quat::from_rotation_y(p.rotation), p.position),
                 ))
             })
             .collect()
@@ -36,16 +38,16 @@ impl World {
     /// The glows lying under the powerups: flat sprites turned with them,
     /// at a third of full brightness, drawn without writing depth
     /// (`WPrPowerup_Draw`).
-    fn powerup_glows(&self) -> impl Iterator<Item = crate::draw::Sprite> + '_ {
+    fn powerup_glows(&self) -> impl Iterator<Item = Sprite> + '_ {
         self.armory.powerups.iter().filter_map(|p| {
             let look = self.armory.powerup_looks.get(p.kind)?;
             let texture = look.glow.clone()?;
             let turn = Mat3::from_rotation_y(p.rotation);
             let bright = 1.0 / 3.0;
-            Some(crate::draw::Sprite {
+            Some(Sprite {
                 at: p.position + Vec3::Y * look.glow_height,
                 size: look.glow_size,
-                mode: crate::draw::SpriteMode::Fixed([turn.x_axis, turn.z_axis]),
+                mode: SpriteMode::Fixed([turn.x_axis, turn.z_axis]),
                 rotation: 0.0,
                 color: [bright; 3],
                 texture,
@@ -57,8 +59,8 @@ impl World {
 
     /// What to draw of the guns: each one's model and world matrix (guns
     /// in hands, and guns lying about; holstered ones are not shown).
-    pub fn gun_draws(&self) -> Vec<(std::path::PathBuf, Mat4)> {
-        let holstered: std::collections::HashSet<usize> = self
+    pub fn gun_draws(&self) -> Vec<(PathBuf, Mat4)> {
+        let holstered: HashSet<usize> = self
             .fighters
             .iter()
             .flat_map(|f| [f.holster, f.magic])
@@ -84,7 +86,7 @@ impl World {
     /// The guns in the hands of bodies fading (invisibility): drawn with
     /// the body, at its alpha (the original's weapon is part of the body
     /// drawn); none once it is gone.
-    pub fn faded_gun_draws(&self) -> Vec<(std::path::PathBuf, Mat4, f32)> {
+    pub fn faded_gun_draws(&self) -> Vec<(PathBuf, Mat4, f32)> {
         self.fighters
             .iter()
             .filter_map(|f| {
@@ -100,8 +102,7 @@ impl World {
     /// The particles that are models (superballs, grenades, darts, shells,
     /// casings): each one's model and world matrix — its position, its
     /// orientation, its class's scale.
-    pub fn particle_models(&self) -> Vec<(std::path::PathBuf, Mat4)> {
-        use p3::class::{cflag, Value};
+    pub fn particle_models(&self) -> Vec<(PathBuf, Mat4)> {
         let sys = &self.armory.particles;
         let models = self.level_dir.join("../../common/models");
         sys.iter()
@@ -134,8 +135,7 @@ impl World {
     /// quad's see-through opacity while it is see-through, full otherwise
     /// (`P3iDisplayDecals`). Drawn opacity: the decal's times that, doubled,
     /// at most full (the original's draw doubles it).
-    pub fn decal_draws(&self, eye: Vec3) -> Vec<crate::draw::DecalDraw> {
-        use crate::quads::flag;
+    pub fn decal_draws(&self, eye: Vec3) -> Vec<DecalDraw> {
         let textures = self.level_dir.join("../../common/textures");
         let quads = &self.quads;
         // The quad's opacity this frame; none while it isn't drawn.
@@ -155,9 +155,9 @@ impl World {
                 255
             })
         };
-        let draw = |mesh: Rc<crate::decal::Mesh>, alpha: u16, texture: &str| {
+        let draw = |mesh: Rc<Mesh>, alpha: u16, texture: &str| {
             let shown = quad_alpha(mesh.quad)?;
-            Some(crate::draw::DecalDraw {
+            Some(DecalDraw {
                 positions: mesh,
                 alpha: ((u32::from(alpha) * shown * 2) >> 8).min(255) as f32 / 255.0,
                 texture: textures.join(format!("{texture}.png")),
@@ -190,8 +190,7 @@ impl World {
     /// frame showing, its time from the particle's birth (with a texture
     /// time) or the game's, started at its random index (with a texture
     /// index; `M3iResolveTexture`).
-    pub fn particle_texture(&self, p: &p3::Particle) -> std::path::PathBuf {
-        use p3::class::cflag;
+    pub fn particle_texture(&self, p: &p3::Particle) -> PathBuf {
         let sys = &self.armory.particles;
         let c = sys.class(p.class);
         match self.texture_anims.get(&c.instance) {
@@ -215,8 +214,7 @@ impl World {
         }
     }
 
-    pub fn sprites(&self) -> Vec<crate::draw::Sprite> {
-        use p3::class::{cflag, Value};
+    pub fn sprites(&self) -> Vec<Sprite> {
         let sys = &self.armory.particles;
         let textures = self.level_dir.join("../../common/textures");
         let read = |v: &Value, vars: &[p3::Val]| -> Option<f32> {
@@ -252,7 +250,6 @@ impl World {
                 // fixed kinds from its orientation's axes.
                 let o = c.has(cflag::ORIENTATION).then(|| sys.world_orientation(p));
                 let dir = o.map_or(p.velocity, |o| o.y_axis);
-                use crate::draw::SpriteMode;
                 use crate::p3::class::SpriteType as T;
                 let mode = match (c.sprite_type, o) {
                     (T::Rotated, _) => SpriteMode::Rotated(dir),
@@ -295,7 +292,7 @@ impl World {
                     * lens.unwrap_or(1.0)
                     * fog;
                 let channel = |shift: u32| ((shade >> shift) & 0xFF) as f32 / 255.0 * alpha;
-                Some(crate::draw::Sprite {
+                Some(Sprite {
                     at: sys.world_position(p),
                     size: [x, y],
                     mode,
@@ -356,8 +353,7 @@ impl World {
         self.contrails().len()
     }
 
-    fn contrails(&self) -> Vec<crate::draw::Sprite> {
-        use p3::class::{cflag, Link, Value};
+    fn contrails(&self) -> Vec<Sprite> {
         let sys = &self.armory.particles;
         let cam = self.camera.view.location;
         let read = |v: &Value, vars: &[p3::Val]| -> Option<f32> {
@@ -486,10 +482,10 @@ impl World {
                 [ch(16), ch(8), ch(0)]
             };
             let (c0, c1) = (rgb(tint(p)), rgb(tint(link)));
-            out.push(crate::draw::Sprite {
+            out.push(Sprite {
                 at,
                 size: [0.0, 0.0],
-                mode: crate::draw::SpriteMode::Quad([
+                mode: SpriteMode::Quad([
                     (at + w0, [0.0, start_v], c0),
                     (at - w0, [1.0, start_v], c0),
                     (to - w1, [1.0, 1.0], c1),
@@ -509,19 +505,14 @@ impl World {
     /// `ONiDrawTunnel`): the laser, a camera-facing contrail 0.2 to each
     /// side in the laser's colour (`laser_contrail`, additive); the tunnel's
     /// sprites at 5 × their scale, in their shade.
-    fn sight_sprites(
-        &self,
-        who: usize,
-        s: &GunSight,
-        textures: &std::path::Path,
-    ) -> Vec<crate::draw::Sprite> {
+    fn sight_sprites(&self, who: usize, s: &GunSight, textures: &Path) -> Vec<Sprite> {
         let mut out = Vec::new();
         let along = s.to - s.from;
         if let Some(color) = s.laser.filter(|_| along.length() > 1e-3) {
-            out.push(crate::draw::Sprite {
+            out.push(Sprite {
                 at: (s.from + s.to) * 0.5,
                 size: [along.length() * 0.5, LASER_WIDTH],
-                mode: crate::draw::SpriteMode::Billboard(along),
+                mode: SpriteMode::Billboard(along),
                 rotation: 0.0,
                 color,
                 texture: textures.join("laser_contrail.png"),
@@ -535,10 +526,10 @@ impl World {
         if let Some(t) = class.and_then(|c| c.tunnel.as_ref()) {
             for &at in &s.tunnel {
                 let size = 5.0 * t.scale;
-                out.push(crate::draw::Sprite {
+                out.push(Sprite {
                     at,
                     size: [size, size],
-                    mode: crate::draw::SpriteMode::Facing,
+                    mode: SpriteMode::Facing,
                     rotation: 0.0,
                     color: t.color,
                     texture: textures.join(format!("{}.png", t.texture)),
@@ -559,17 +550,17 @@ impl World {
             };
             if let Some(sp) = sprite {
                 let d = self.camera.view.location.distance(s.to);
-                let size = if c.has(crate::weapons::flag::NO_SCALE) {
+                let size = if c.has(weapons::flag::NO_SCALE) {
                     0.03 * d
-                } else if c.has(crate::weapons::flag::HALF_SCALE) {
+                } else if c.has(weapons::flag::HALF_SCALE) {
                     0.7 * d.powf(0.3)
                 } else {
                     5.0
                 } * sp.scale;
-                out.push(crate::draw::Sprite {
+                out.push(Sprite {
                     at: s.to,
                     size: [size * 0.5, size * 0.5],
-                    mode: crate::draw::SpriteMode::Facing,
+                    mode: SpriteMode::Facing,
                     rotation: 0.0,
                     color: sp.color,
                     texture: textures.join(format!("{}.png", sp.texture)),
@@ -631,7 +622,7 @@ impl World {
     /// What to draw of the consoles: each screen's model, its texture by
     /// the console's state (inactive, active, used; none set: `NONE`), and
     /// the console's matrix.
-    pub fn console_draws(&self) -> Vec<(std::path::PathBuf, std::path::PathBuf, glam::Mat4)> {
+    pub fn console_draws(&self) -> Vec<(PathBuf, PathBuf, Mat4)> {
         let common = self.level_dir.join("../../common");
         self.consoles
             .iter()
@@ -641,16 +632,16 @@ impl World {
                 Some((
                     model,
                     common.join("textures").join(format!("{name}.png")),
-                    glam::Mat4::from_mat3_translation(c.rotation, c.position),
+                    Mat4::from_mat3_translation(c.rotation, c.position),
                 ))
             })
             .collect()
     }
 
     /// The corpses to draw: each its model and parts' matrices.
-    pub fn corpse_draws(&self) -> impl Iterator<Item = crate::draw::CharDraw<'_>> {
+    pub fn corpse_draws(&self) -> impl Iterator<Item = CharDraw<'_>> {
         self.corpses.list.iter().filter_map(|c| {
-            Some(crate::draw::CharDraw {
+            Some(CharDraw {
                 model: c.model?,
                 bones: &c.bones,
                 see_through: false,
@@ -664,8 +655,7 @@ impl World {
     /// 1.4 about its origin — the shield's glow part by part, then
     /// invisibility's shimmer, as bright as the body is faded out (at most
     /// 22%).
-    pub fn magic_draws(&self, bones: &[Vec<glam::Mat4>]) -> Vec<crate::draw::MagicDraw> {
-        use crate::draw::MagicKind;
+    pub fn magic_draws(&self, bones: &[Vec<Mat4>]) -> Vec<MagicDraw> {
         let time = self.now as u32;
         let mut out = Vec::new();
         for (f, b) in self.fighters.iter().zip(bones) {
@@ -673,9 +663,9 @@ impl World {
             if f.gone || (!f.effects.shield_active && !f.effects.invis_active) {
                 continue;
             }
-            let scaled: Vec<glam::Mat4> = b
+            let scaled: Vec<Mat4> = b
                 .iter()
-                .map(|m| *m * glam::Mat4::from_scale(Vec3::splat(SHELL_SCALE)))
+                .map(|m| *m * Mat4::from_scale(Vec3::splat(SHELL_SCALE)))
                 .collect();
             if f.effects.shield_active {
                 // (A super shield's and a boss's red.)
@@ -689,7 +679,7 @@ impl World {
                     for (a, p) in alpha.iter_mut().zip(f.effects.shield_parts) {
                         *a = f32::from(p) / 255.0;
                     }
-                    out.push(crate::draw::MagicDraw {
+                    out.push(MagicDraw {
                         model,
                         bones: scaled.clone(),
                         texture,
@@ -702,7 +692,7 @@ impl World {
             if f.effects.invis_active {
                 if let Some(texture) = self.magic_textures[2].clone() {
                     let a = ((1.0 - f.effects.invis_alpha) * 255.0 * INVIS_AURA).round() / 255.0;
-                    out.push(crate::draw::MagicDraw {
+                    out.push(MagicDraw {
                         model,
                         bones: scaled,
                         texture,

@@ -4,6 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
+use glam::Vec3;
+
+use crate::hud::menu::LoadRow;
+use crate::{install, json};
+
 /// What happens once a splash screen is over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum After {
@@ -125,7 +130,7 @@ pub struct Continue {
     pub save_point: i64,
     pub hp: i32,
     pub max_hp: i32,
-    pub position: glam::Vec3,
+    pub position: Vec3,
     pub facing: f32,
     pub ammo: u16,
     pub cells: u16,
@@ -166,7 +171,7 @@ impl Continue {
             save_point: v["savePoint"].as_i64()?,
             hp: v["hp"].as_i64()? as i32,
             max_hp: v["maxHp"].as_i64()? as i32,
-            position: glam::Vec3::new(
+            position: Vec3::new(
                 p[0].as_f64()? as f32,
                 p[1].as_f64()? as f32,
                 p[2].as_f64()? as f32,
@@ -189,10 +194,10 @@ impl Continue {
 /// what the player has met and the levels unlocked (`unlocked`), the place
 /// last played (`place`) and the game's mode (`faithful`).
 fn continues_file() -> Option<PathBuf> {
-    Some(crate::install::data_dir()?.join("continues.json"))
+    Some(install::data_dir()?.join("continues.json"))
 }
 
-fn write_continues(path: &std::path::Path, doc: &serde_json::Value) {
+fn write_continues(path: &Path, doc: &serde_json::Value) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -277,11 +282,7 @@ pub fn level_unlocked(level: u16) -> bool {
 /// The load game list (`OWrLevelList_Initialize`): each level (of the
 /// descriptors `levels`, in their order) shipped and reached, then its
 /// continues; and the place last played.
-pub fn load_rows(
-    levels: &[(u16, String)],
-    oni_root: &Path,
-) -> (Vec<crate::hud::menu::LoadRow>, Option<(u16, i64)>) {
-    use crate::hud::menu::LoadRow;
+pub fn load_rows(levels: &[(u16, String)], oni_root: &Path) -> (Vec<LoadRow>, Option<(u16, i64)>) {
     let mut rows = Vec::new();
     for (level, name) in levels {
         let exists = oni_root
@@ -329,8 +330,8 @@ pub fn set_game_faithful(on: bool) {
     write_continues(&path, &doc);
 }
 
-fn read_continues(path: &std::path::Path) -> serde_json::Value {
-    crate::json::read(path).unwrap_or_else(|| serde_json::json!({}))
+fn read_continues(path: &Path) -> serde_json::Value {
+    json::read(path).unwrap_or_else(|| serde_json::json!({}))
 }
 
 /// What the game asks to keep between runs: the simulation queues it

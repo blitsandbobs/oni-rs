@@ -2,6 +2,8 @@
 //! 16 channels and how a sound gets one (the original's four passes), group
 //! plays, impulses, and the playing ambients' stages.
 
+use std::ops::Range;
+
 use glam::Vec3;
 
 use super::defs::{INTERRUPT_ON_STOP, PAN, PLAY_ONCE};
@@ -73,7 +75,7 @@ pub(super) struct Playing {
     pub ch2_looping: bool,
 }
 
-fn pool(stereo: bool) -> std::ops::Range<usize> {
+fn pool(stereo: bool) -> Range<usize> {
     if stereo {
         0..STEREO
     } else {

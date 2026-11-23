@@ -7,9 +7,13 @@ pub mod dynamic;
 pub mod grid;
 pub mod plan;
 
+use std::io;
 use std::path::Path;
 
 use glam::{Vec2, Vec3};
+use oni_schema::files::NavigationFile;
+
+use crate::chrphys::Probe;
 
 pub use grid::Square;
 
@@ -138,10 +142,10 @@ const OUTSIDE_ACCEPT: f32 = 5.0;
 
 impl Navigation {
     /// Loads `navigation.json` (+ its grids) from a level folder.
-    pub fn load(level_dir: &Path) -> std::io::Result<Navigation> {
+    pub fn load(level_dir: &Path) -> io::Result<Navigation> {
         let text = std::fs::read_to_string(level_dir.join("navigation.json"))?;
-        let doc: oni_schema::files::NavigationFile = serde_json::from_str(&text)
-            .map_err(|e| std::io::Error::other(format!("navigation.json: {e}")))?;
+        let doc: NavigationFile = serde_json::from_str(&text)
+            .map_err(|e| io::Error::other(format!("navigation.json: {e}")))?;
         let bin = std::fs::read(level_dir.join(&doc.grids))?;
         let mut rooms: Vec<Room> = Vec::new();
         let mut raw_links: Vec<Vec<RawLink>> = Vec::new();
@@ -278,20 +282,14 @@ impl Navigation {
     /// it may walk *out* of a bad area for a few squares at its start but
     /// stops on entering danger or a wall. Returns as a [`crate::chrphys::Probe`]: how far it
     /// is free, and whether (and where) the stop is danger rather than a wall.
-    pub fn look(
-        &self,
-        from: Vec3,
-        dir: Vec2,
-        dist: f32,
-        obstructed: Option<Obstructed>,
-    ) -> crate::chrphys::Probe {
+    pub fn look(&self, from: Vec3, dir: Vec2, dist: f32, obstructed: Option<Obstructed>) -> Probe {
         let l = self.probe(from, dir, dist, Square::Danger, obstructed);
         match l.stopped {
-            Some(sq) => crate::chrphys::Probe {
+            Some(sq) => Probe {
                 free: l.free,
                 ledge: (sq == Square::Danger).then_some(l.free),
             },
-            None => crate::chrphys::Probe {
+            None => Probe {
                 free: dist,
                 ledge: None,
             },

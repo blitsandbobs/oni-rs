@@ -1,6 +1,13 @@
 //! Scenario functions: the AI: orders, goals, perception, melee, pathfinding.
 
+use glam::{Vec2, Vec3};
+
 use super::*;
+use crate::ai::navigate::{Navigator, State};
+use crate::ai::perception::{Stimulus, Team};
+use crate::ai::{Brain, Direction, Orders, Pace, Route, Spar};
+use crate::chrphys;
+use crate::chrphys::Env;
 
 pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // AI: walk fighter `id` along `points` ({{x, z}, …}) at `pace` ("run",
@@ -11,10 +18,10 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
          host,
          (id, points, pace, looping): (usize, Vec<[f32; 2]>, Option<String>, Option<bool>)| {
             let pts = points.iter().map(|p| Vec3::new(p[0], 0.0, p[1])).collect();
-            let pace = crate::ai::Pace::from_name(pace.as_deref());
+            let pace = Pace::from_name(pace.as_deref());
             if let Some(f) = host.world.fighters.get_mut(id) {
-                let route = crate::ai::Route::new(pts, pace, looping.unwrap_or(false));
-                f.brain = Some(crate::ai::Brain::Route(route));
+                let route = Route::new(pts, pace, looping.unwrap_or(false));
+                f.brain = Some(Brain::Route(route));
             }
             Ok(())
         },
@@ -25,7 +32,6 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def(
         "ai_order",
         |_, host, (id, dir, pace, face): (usize, String, Option<String>, Option<f32>)| {
-            use crate::ai::{Brain, Direction, Orders, Pace};
             let direction = match dir.as_str() {
                 "forward" => Direction::Forward,
                 "backpedal" => Direction::Backpedal,
@@ -54,10 +60,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         // The class's melee AI; the stand-in sparring partner if it has none.
         if !host.world.fight(id, target) {
             if let Some(f) = host.world.fighters.get_mut(id) {
-                f.brain = Some(crate::ai::Brain::Spar(crate::ai::Spar::new(
-                    target,
-                    id as u32 + 1,
-                )));
+                f.brain = Some(Brain::Spar(Spar::new(target, id as u32 + 1)));
             }
         }
         Ok(())
@@ -67,7 +70,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // none).
     r.def("route_done", |_, host, id: usize| {
         Ok(host.world.fighters.get(id).is_some_and(|f| match &f.brain {
-            Some(crate::ai::Brain::Route(r)) => r.finished(),
+            Some(Brain::Route(r)) => r.finished(),
             _ => true,
         }))
     })?;
@@ -76,7 +79,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // (how strongly), projectiles (how many of the dangers are projectiles).
     r.def("dodge_of", |_, host, id: usize| {
         let (d, projectiles) = match host.world.fighters.get(id).and_then(|f| f.brain.as_ref()) {
-            Some(crate::ai::Brain::Agent(a)) => (a.dodging(), a.projectile_dodges()),
+            Some(Brain::Agent(a)) => (a.dodging(), a.projectile_dodges()),
             _ => (None, 0),
         };
         Ok((
@@ -89,7 +92,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
 
     // Sets agent `id`'s chance (percent) of going for a gun when it has none.
     r.def("gun_chance", |_, host, (id, percent): (usize, u32)| {
-        if let Some(crate::ai::Brain::Agent(a)) = host
+        if let Some(Brain::Agent(a)) = host
             .world
             .fighters
             .get_mut(id)
@@ -105,7 +108,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def(
         "running_pickup_chance",
         |_, host, (id, percent): (usize, u32)| {
-            if let Some(crate::ai::Brain::Agent(a)) = host
+            if let Some(Brain::Agent(a)) = host
                 .world
                 .fighters
                 .get_mut(id)
@@ -128,14 +131,14 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def(
         "look_at",
         |_, host, (id, x, y, z): (usize, Option<f32>, Option<f32>, Option<f32>)| {
-            if let Some(crate::ai::Brain::Agent(a)) = host
+            if let Some(Brain::Agent(a)) = host
                 .world
                 .fighters
                 .get_mut(id)
                 .and_then(|f| f.brain.as_mut())
             {
                 match (x, y, z) {
-                    (Some(x), Some(y), Some(z)) => a.look_at(glam::Vec3::new(x, y, z)),
+                    (Some(x), Some(y), Some(z)) => a.look_at(Vec3::new(x, y, z)),
                     _ => a.stop_looking(),
                 }
             }
@@ -156,7 +159,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def("eye_of", |_, host, id: usize| {
         Ok(
             match host.world.fighters.get(id).and_then(|f| f.brain.as_ref()) {
-                Some(crate::ai::Brain::Agent(a)) => a.eye.map(|e| e.to_degrees().rem_euclid(360.0)),
+                Some(Brain::Agent(a)) => a.eye.map(|e| e.to_degrees().rem_euclid(360.0)),
                 _ => None,
             },
         )
@@ -167,7 +170,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def("goal_of", |_, host, id: usize| {
         Ok(
             match host.world.fighters.get(id).and_then(|f| f.brain.as_ref()) {
-                Some(crate::ai::Brain::Agent(a)) => a.describe(),
+                Some(Brain::Agent(a)) => a.describe(),
                 Some(_) => "other".to_string(),
                 None => "none".to_string(),
             },
@@ -207,13 +210,13 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             return Ok((0.0, None));
         };
         let a = deg.to_radians();
-        let env = crate::chrphys::Env::new(&host.world.quads, &[]);
+        let env = Env::new(&host.world.quads, &[]);
         let radius = if f.player {
-            crate::chrphys::PLAYER_LEAF
+            chrphys::PLAYER_LEAF
         } else {
-            crate::chrphys::AI_LEAF
+            chrphys::AI_LEAF
         };
-        let p = crate::chrphys::probe(
+        let p = chrphys::probe(
             &env,
             f.feet(),
             radius,
@@ -234,7 +237,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             let a = deg.to_radians();
             let p = host
                 .world
-                .local_probe(id, glam::Vec2::new(a.sin(), a.cos()), dist);
+                .local_probe(id, Vec2::new(a.sin(), a.cos()), dist);
             Ok(p.map_or((0.0, None), |p| {
                 (p.free, p.stopped.map(|s| format!("{s:?}").to_lowercase()))
             }))
@@ -248,8 +251,8 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         "go_to",
         |_, host, (id, x, y, z, pace): (usize, f32, f32, f32, Option<String>)| {
             let pace = match pace.as_deref() {
-                Some("walk") => crate::ai::Pace::Walk,
-                _ => crate::ai::Pace::Run,
+                Some("walk") => Pace::Walk,
+                _ => Pace::Run,
             };
             if let Some(f) = host.world.fighters.get_mut(id) {
                 f.passive = false;
@@ -257,10 +260,10 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
                 // (Already walking somewhere: a new order, which may keep
                 // the path, as `AI2rPath_GoToPoint`.)
                 match f.brain.as_mut() {
-                    Some(crate::ai::Brain::GoTo(n)) => n.new_goal(at, 3.0, pace),
+                    Some(Brain::GoTo(n)) => n.new_goal(at, 3.0, pace),
                     _ => {
-                        let n = crate::ai::navigate::Navigator::new(at, 3.0, pace);
-                        f.brain = Some(crate::ai::Brain::GoTo(Box::new(n)));
+                        let n = Navigator::new(at, 3.0, pace);
+                        f.brain = Some(Brain::GoTo(Box::new(n)));
                     }
                 }
             }
@@ -273,8 +276,8 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def("nav_path", |lua, host, id: usize| {
         let t = lua.create_table()?;
         let nav = match host.world.fighters.get(id).and_then(|f| f.brain.as_ref()) {
-            Some(crate::ai::Brain::GoTo(n)) => Some(&**n),
-            Some(crate::ai::Brain::Agent(a)) => a.nav.as_ref(),
+            Some(Brain::GoTo(n)) => Some(&**n),
+            Some(Brain::Agent(a)) => a.nav.as_ref(),
             _ => None,
         };
         if let Some(n) = nav {
@@ -310,10 +313,9 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // Fighter `id`'s navigation → "planning", "following", "arrived", "failed:
     // …", or "none".
     r.def("nav_state", |_, host, id: usize| {
-        use crate::ai::navigate::State;
         let nav = match host.world.fighters.get(id).and_then(|f| f.brain.as_ref()) {
-            Some(crate::ai::Brain::GoTo(n)) => Some(&**n),
-            Some(crate::ai::Brain::Agent(a)) => a.nav.as_ref(),
+            Some(Brain::GoTo(n)) => Some(&**n),
+            Some(Brain::Agent(a)) => a.nav.as_ref(),
             _ => None,
         };
         Ok(match nav {
@@ -400,7 +402,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .get_mut(id)
             .and_then(|f| f.perception.as_mut())
         {
-            p.team = crate::ai::perception::Team::from_name(&name);
+            p.team = Team::from_name(&name);
         }
         Ok(())
     })?;
@@ -411,7 +413,6 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def(
         "noise",
         |_, host, (x, y, z, kind, volume, maker): (f32, f32, f32, String, f32, Option<usize>)| {
-            use crate::ai::perception::Stimulus;
             let stimulus = match kind.as_str() {
                 "interesting" => Stimulus::SoundInteresting,
                 "danger" => Stimulus::SoundDanger,

@@ -14,6 +14,8 @@ use winit::dpi::LogicalSize;
 use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowAttributes};
 
+use crate::settings;
+
 /// How the game is shown: kept in the settings, overridden by the command
 /// line.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -183,7 +185,7 @@ pub fn set_fullscreen(window: &Window, on: bool) {
 
 /// Keeps `d` in the settings file, the other options as they are.
 pub fn keep(d: &Display) {
-    let mut s = crate::settings::Settings::load();
+    let mut s = settings::Settings::load();
     s.set_display(d);
     s.store();
 }

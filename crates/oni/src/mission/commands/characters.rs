@@ -1,6 +1,8 @@
 //! Engine commands: characters, their scripted animation, waiting on one.
 
 use super::*;
+use crate::ai::perception::Team;
+use crate::game::Persist;
 
 pub(super) fn dispatch(
     state: &mut State,
@@ -168,7 +170,7 @@ pub(super) fn dispatch(
                 .and_then(|id| host.world().fighters.get_mut(id))
                 .and_then(|f| f.perception.as_mut())
             {
-                p.team = crate::ai::perception::Team::from_name(ours);
+                p.team = Team::from_name(ours);
             }
             nil()
         }
@@ -270,9 +272,7 @@ pub(super) fn dispatch(
             let world = host.world();
             world.progress.killed_griffin = Some(murder);
             if world.progress.persist_continues {
-                world
-                    .persist
-                    .push(crate::game::Persist::KilledGriffin(murder));
+                world.persist.push(Persist::KilledGriffin(murder));
             }
             nil()
         }

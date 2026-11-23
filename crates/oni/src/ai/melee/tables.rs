@@ -7,6 +7,10 @@
 //! Animation types and states are written by their schema names and resolved
 //! once ([`ty`], [`anim_state`]).
 
+use std::f32::consts::{FRAC_PI_2, PI};
+
+use MeleeState as S;
+
 use crate::anim::input::key as k;
 
 /// The coarse body states the melee AI plans in.
@@ -32,7 +36,6 @@ pub enum MeleeState {
     JumpingLeft,
     JumpingRight,
 }
-use MeleeState as S;
 
 /// A move's direction relative to the body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +50,6 @@ pub enum Dir {
 impl Dir {
     /// The yaw offset of this direction from the body's facing (+ = left).
     pub fn offset(self) -> Option<f32> {
-        use std::f32::consts::{FRAC_PI_2, PI};
         match self {
             Dir::Forward => Some(0.0),
             Dir::Left => Some(FRAC_PI_2),

@@ -8,6 +8,7 @@
 
 use glam::{Vec2, Vec3};
 
+use crate::quirks::Quirks;
 use crate::skel::Clip;
 
 /// A target as the attacker sees it.
@@ -36,7 +37,7 @@ pub struct Attacker<'a> {
     /// Its own body sphere (3 for an AI, 4 for the player).
     pub sphere: f32,
     /// Reproduce the original's slips (`crate::quirks`).
-    pub quirks: crate::quirks::Quirks,
+    pub quirks: Quirks,
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -6,14 +6,23 @@
 use std::f32::consts::PI;
 use std::rc::Rc;
 
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec2, Vec3};
 
 use super::fight::Fights;
 use super::geometry::{self, Attacker, Target};
 use super::profile::{Kind, Move, Profile, Technique};
 use super::tables::{self, Dir, MeleeState, ATTACKS, MANEUVERS, POSITIONS, THROWS};
-use crate::anim::motion::Motion;
-use crate::anim::types::{strike, var};
+use crate::angle::wrap_pi as wrap;
+use crate::anim::collection::AnimCollection;
+use crate::anim::input::key;
+use crate::anim::motion::{ClassTuning, Motion};
+use crate::anim::types::{flag, strike, var};
+use crate::anim::{reaction, rules};
+use crate::chrphys::{Env, Probe};
+use crate::fighter::{part, Fighter};
+use crate::nav::{Navigation, Obstructed};
+use crate::quirks::Quirks;
+use crate::{angle, chrphys};
 
 /// A fighter as the melee AI sees it this tick.
 pub struct View<'a> {
@@ -26,11 +35,11 @@ pub struct View<'a> {
     pub motion: &'a Motion,
     /// For looking ahead along the floor (walls, ledges): the level's grids
     /// when it has them, else the collision geometry.
-    pub env: &'a crate::chrphys::Env<'a>,
-    pub nav: Option<&'a crate::nav::Navigation>,
+    pub env: &'a Env<'a>,
+    pub nav: Option<&'a Navigation>,
     /// The grid squares obstructions hold against it (its own local view;
     /// None: none counted).
-    pub obstructed: Option<crate::nav::Obstructed<'a>>,
+    pub obstructed: Option<Obstructed<'a>>,
     /// The body's cylinder: radius and height span above the feet, for an
     /// attack against it (`full`) and for planning our own (`planning`).
     pub full: (f32, (f32, f32)),
@@ -166,8 +175,6 @@ const THROW_RAMP: f32 = 30.0 * PI / 180.0;
 const THROW_DIST_SAFETY: f32 = 0.9;
 const MIN_TOLERANCE: f32 = 5.0;
 
-use crate::angle::wrap_pi as wrap;
-
 /// A fighter's melee AI.
 #[derive(Clone, Debug)]
 pub struct Melee {
@@ -205,9 +212,9 @@ pub struct Melee {
     /// Test hook: use this technique next (by name), if it can be used.
     pub force: Option<String>,
     /// This tick's look along the floor toward the target.
-    ahead: Option<crate::chrphys::Probe>,
+    ahead: Option<Probe>,
     difficulty: Difficulty,
-    pub(super) quirks: crate::quirks::Quirks,
+    pub(super) quirks: Quirks,
     /// Its super shield is still charging: no super moves yet
     /// (`AI2rCombat_WaitingForShieldCharge`; Mutant Muro).
     pub shield_charging: bool,
@@ -277,10 +284,7 @@ impl Melee {
 
     /// The animations its techniques were planned with (their clip
     /// indices are into these).
-    pub(super) fn planned_coll<'a>(
-        &'a self,
-        me: &'a View,
-    ) -> &'a crate::anim::collection::AnimCollection {
+    pub(super) fn planned_coll<'a>(&'a self, me: &'a View) -> &'a AnimCollection {
         self.planned.as_deref().map_or(&me.motion.coll, |p| &p.coll)
     }
 
@@ -301,7 +305,7 @@ impl Melee {
         now: i64,
         positions: &[Vec3],
         difficulty: Difficulty,
-        quirks: crate::quirks::Quirks,
+        quirks: Quirks,
     ) -> Output {
         self.now = now;
         self.difficulty = difficulty;
@@ -324,7 +328,7 @@ impl Melee {
             self.jumps = Jumps::of(&plan.coll, plan.tuning);
             self.planned = Some(plan);
         }
-        if !me.alive || me.motion.dying || crate::anim::reaction::is_victim(me.motion.kind) {
+        if !me.alive || me.motion.dying || reaction::is_victim(me.motion.kind) {
             // Hit (or dead): the plan is off.
             self.drop_technique();
             self.blocking = None;
@@ -372,10 +376,7 @@ impl Melee {
 
         // Step the current move.
         let busy = !me.motion.current().attacks.is_empty()
-            || me
-                .motion
-                .current()
-                .has_flag(crate::anim::types::flag::THROW_SOURCE)
+            || me.motion.current().has_flag(flag::THROW_SOURCE)
             || me.airborne;
         let mut mid_move = false;
         if self.technique.is_some() {
@@ -429,7 +430,7 @@ impl Melee {
 
         if self.technique.is_none() {
             if me.fallen() {
-                out.held = crate::anim::input::key::FORWARD; // get up
+                out.held = key::FORWARD; // get up
                 return out;
             }
             fights.release(me.index);
@@ -439,7 +440,7 @@ impl Melee {
             if distance(me, target) > 8.0 {
                 if let Some(dev) = steer(me, bearing(me, target)) {
                     out.face = Some(bearing(me, target) + dev);
-                    out.held = crate::anim::input::key::FORWARD;
+                    out.held = key::FORWARD;
                 }
             }
             return out;
@@ -658,7 +659,7 @@ impl Melee {
         let keys = if flags & strike::HIGH != 0 {
             0
         } else if flags & strike::LOW != 0 || state.blocks_crouching() {
-            crate::anim::input::key::CROUCH
+            key::CROUCH
         } else {
             0
         };
@@ -1030,7 +1031,7 @@ impl Melee {
     }
 
     /// The floor toward the target, looked at once per tick.
-    fn look_ahead(&self, me: &View, target: &View) -> crate::chrphys::Probe {
+    fn look_ahead(&self, me: &View, target: &View) -> Probe {
         if let Some(p) = self.ahead {
             return p;
         }
@@ -1077,20 +1078,18 @@ impl Melee {
 /// Builds fighter `i`'s view, as seen by fighter `observer` (whether `i`
 /// could block `observer`'s attacks).
 pub fn view<'a>(
-    fighters: &'a [crate::fighter::Fighter],
-    nav: Option<&'a crate::nav::Navigation>,
-    env: &'a crate::chrphys::Env<'a>,
+    fighters: &'a [Fighter],
+    nav: Option<&'a Navigation>,
+    env: &'a Env<'a>,
     i: usize,
     observer: usize,
 ) -> View<'a> {
-    use crate::anim::types::flag;
     let f = &fighters[i];
     let feet = f.feet();
     let fallen = MeleeState::from_anim_state(f.motion.state) == MeleeState::Prone;
     // Core parts (pelvis, spine, chest, head, feet) — plus hands for an
     // incoming attack; planning our own, feet count only for height (unless
     // lying) and the radius is kept back to 0.75.
-    use crate::fighter::part;
     const CORE: [usize; 6] = [
         part::PELVIS,
         part::SPINE,
@@ -1125,7 +1124,7 @@ pub fn view<'a>(
     let could_block = {
         let o = &fighters[observer];
         let d = o.feet() - feet;
-        let toward = crate::angle::yaw_of(d);
+        let toward = angle::yaw_of(d);
         let facing_it = wrap(toward - f.facing.aim()).abs() <= 20.0f32.to_radians();
         match (f.motion.defensive() && facing_it, f.motion.block_clip()) {
             (true, Some(c)) => {
@@ -1172,10 +1171,7 @@ pub(super) struct Jumps {
 const STANDING_JUMP_HEIGHT: f32 = 7.0;
 
 impl Jumps {
-    fn of(
-        coll: &crate::anim::collection::AnimCollection,
-        t: crate::anim::motion::ClassTuning,
-    ) -> Jumps {
+    fn of(coll: &AnimCollection, t: ClassTuning) -> Jumps {
         let g = t.jump_gravity.max(1e-3);
         let min = 2.0 * t.jump_amount / g;
         let max = min + 2.0 * t.jump_accel_amount * f32::from(t.num_jump_accel_frames) / g;
@@ -1236,14 +1232,14 @@ impl Jumps {
 /// Identifies the target's current attack clip (one per started attack).
 pub(super) fn attack_id(target: &View) -> Option<u32> {
     let c = target.motion.current();
-    (!c.attacks.is_empty() && !c.has_flag(crate::anim::types::flag::THROW_SOURCE))
+    (!c.attacks.is_empty() && !c.has_flag(flag::THROW_SOURCE))
         .then_some(target.motion.attacks_started)
 }
 
 /// World yaw from `a` to `b`.
 pub(super) fn bearing(a: &View, b: &View) -> f32 {
     let d = b.feet - a.feet;
-    crate::angle::yaw_of(d)
+    angle::yaw_of(d)
 }
 
 pub(super) fn distance(a: &View, b: &View) -> f32 {
@@ -1350,21 +1346,21 @@ fn weigh_spacing(
 /// Looks along the floor (walls, and ledges deeper than `drop`): through
 /// the level's grids if it has them (their danger squares), else the
 /// collision geometry.
-pub(super) fn floor_probe(me: &View, dir: Vec3, dist: f32, drop: f32) -> crate::chrphys::Probe {
+pub(super) fn floor_probe(me: &View, dir: Vec3, dist: f32, drop: f32) -> Probe {
     match me.nav {
         Some(nav) => nav.look(
             me.feet + Vec3::Y * 2.0,
-            glam::Vec2::new(dir.x, dir.z),
+            Vec2::new(dir.x, dir.z),
             dist,
             me.obstructed,
         ),
         None => {
             let radius = if me.player {
-                crate::chrphys::PLAYER_LEAF
+                chrphys::PLAYER_LEAF
             } else {
-                crate::chrphys::AI_LEAF
+                chrphys::AI_LEAF
             };
-            crate::chrphys::probe(me.env, me.feet, radius, dir, dist, drop)
+            chrphys::probe(me.env, me.feet, radius, dir, dist, drop)
         }
     }
 }
@@ -1397,7 +1393,7 @@ pub(super) fn movement_safety(me: &View, dir: Vec3, dist: f32) -> f32 {
 }
 
 /// The danger cost of moving `dist` along a probed way.
-fn safety(probe: crate::chrphys::Probe, dist: f32) -> f32 {
+fn safety(probe: Probe, dist: f32) -> f32 {
     if dist <= 0.0 {
         return 1.0;
     }
@@ -1516,7 +1512,7 @@ fn crowd(
     let urgent = 30.0f32.to_radians();
     let from = |p: Vec3| {
         let d = p - target.feet;
-        (crate::angle::yaw_of(d), (d.x * d.x + d.z * d.z).sqrt())
+        (angle::yaw_of(d), (d.x * d.x + d.z * d.z).sqrt())
     };
     let (mine, my_dist) = from(me.feet);
     // Circling left (sidestepping left while facing the target) lowers the
@@ -1556,9 +1552,9 @@ fn crowd(
 }
 
 /// What's fixed about a technique for `motion`'s animation set.
-fn tech_info(t: &Technique, coll: &crate::anim::collection::AnimCollection) -> TechInfo {
+fn tech_info(t: &Technique, coll: &AnimCollection) -> TechInfo {
     let mut info = TechInfo::default();
-    let rules = crate::anim::rules::fighting();
+    let rules = rules::fighting();
     for (mi, m) in t.moves.iter().enumerate() {
         match *m {
             Move::Attack(a) => {
@@ -1585,8 +1581,7 @@ fn tech_info(t: &Technique, coll: &crate::anim::collection::AnimCollection) -> T
                             info.high = flags & strike::HIGH != 0;
                             info.low = flags & strike::LOW != 0;
                             info.unblockable = flags & strike::UNBLOCKABLE != 0;
-                            info.disables_shield =
-                                c.has_flag(crate::anim::types::flag::DISABLE_SHIELD);
+                            info.disables_shield = c.has_flag(flag::DISABLE_SHIELD);
                             info.block_stun = c
                                 .attacks
                                 .iter()
@@ -1625,9 +1620,8 @@ fn tech_info(t: &Technique, coll: &crate::anim::collection::AnimCollection) -> T
                             info.wave = Some((anim, clip));
                             info.damaging = true;
                             info.needs_slot = true;
-                            info.disables_shield |= coll.entries[clip]
-                                .clip
-                                .has_flag(crate::anim::types::flag::DISABLE_SHIELD);
+                            info.disables_shield |=
+                                coll.entries[clip].clip.has_flag(flag::DISABLE_SHIELD);
                         }
                         None => info.broken = true,
                     }
@@ -1666,7 +1660,6 @@ fn tech_info(t: &Technique, coll: &crate::anim::collection::AnimCollection) -> T
 /// Whether fighter `v` holds a pistol, a rifle, out (its animation variant:
 /// the gun in its hand).
 pub(super) fn held_gun(v: &View) -> (bool, bool) {
-    use crate::anim::types::var;
     let r = v.motion.varient;
     (
         r & (var::RIGHTY_PISTOL | var::LEFTY_PISTOL) != 0,

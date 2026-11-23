@@ -3,12 +3,15 @@
 //! blinking on and off, whose beams — when the trigger is active, on and
 //! shown — trip on the player and fire the trigger's event list.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use glam::Vec3;
+use glam::{Mat4, Vec3};
+use oni_schema::files::LasersFile;
 
 use crate::consoles::Event;
+use crate::{geom, json};
 
 /// How far a beam reaches.
 pub const BEAM_LENGTH: f32 = 500.0;
@@ -55,7 +58,7 @@ pub struct Laser {
     reach: Vec<Option<f32>>,
     /// Its emitters' eye (`OBJiTrigger_Draw`): the model, and per track
     /// frame the emitter's matrix in the trigger's space.
-    eye: Option<Rc<(std::path::PathBuf, Vec<glam::Mat4>)>>,
+    eye: Option<Rc<(PathBuf, Vec<Mat4>)>>,
 }
 
 impl Laser {
@@ -152,11 +155,11 @@ impl Laser {
     /// Its emitters' eyes to draw (unless hidden): the model and, for each
     /// emitter, its matrix in the world — the trigger's placement times its
     /// frame's (`OBJiTrigger_Draw`).
-    pub fn eye_draws(&self) -> Vec<(std::path::PathBuf, glam::Mat4)> {
+    pub fn eye_draws(&self) -> Vec<(PathBuf, Mat4)> {
         let Some(eye) = self.eye.as_ref().filter(|_| !self.hidden) else {
             return Vec::new();
         };
-        let place = glam::Mat4::from_cols(
+        let place = Mat4::from_cols(
             self.axes[0].extend(0.0),
             self.axes[1].extend(0.0),
             self.axes[2].extend(0.0),
@@ -206,25 +209,25 @@ pub fn drawn(len: f32) -> f32 {
 /// Where a ray from `from` along unit `dir` first enters a sphere, within
 /// `max` (a start inside counts as 0).
 pub fn ray_sphere(from: Vec3, dir: Vec3, max: f32, centre: Vec3, radius: f32) -> Option<f32> {
-    match crate::geom::ray_sphere(from, dir, centre, radius)? {
-        crate::geom::Entry::Inside => Some(0.0),
-        crate::geom::Entry::At(t) => (t <= max).then_some(t),
+    match geom::ray_sphere(from, dir, centre, radius)? {
+        geom::Entry::Inside => Some(0.0),
+        geom::Entry::At(t) => (t <= max).then_some(t),
     }
 }
 
 pub fn load(level_dir: &Path) -> Vec<Laser> {
-    let doc: oni_schema::files::LasersFile = crate::json::read_file(level_dir.join("lasers.json"));
+    let doc: LasersFile = json::read_file(level_dir.join("lasers.json"));
     let common = level_dir.join("../../common");
-    type Eye = Rc<(std::path::PathBuf, Vec<glam::Mat4>)>;
-    let eyes: std::collections::HashMap<&str, Eye> = doc
+    type Eye = Rc<(PathBuf, Vec<Mat4>)>;
+    let eyes: HashMap<&str, Eye> = doc
         .eyes
         .iter()
         .map(|(name, e)| {
-            let frames = e.frames.iter().map(|m| crate::geom::mat4_4x3(m)).collect();
+            let frames = e.frames.iter().map(|m| geom::mat4_4x3(m)).collect();
             (name.as_str(), Rc::new((common.join(&e.model), frames)))
         })
         .collect();
-    let tracks: std::collections::HashMap<&str, Rc<Vec<[f32; 6]>>> = doc
+    let tracks: HashMap<&str, Rc<Vec<[f32; 6]>>> = doc
         .classes
         .iter()
         .map(|(name, t)| (name.as_str(), Rc::new(t.clone())))

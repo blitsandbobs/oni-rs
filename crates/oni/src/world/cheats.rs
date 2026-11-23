@@ -3,7 +3,12 @@
 //! (here also with `ONI_CHEATS=1`), each toggling or giving something, its
 //! message shown in the pause screen's hint area until it closes.
 
+use std::sync::atomic::Ordering;
+
+use glam::Vec3;
+
 use super::World;
+use crate::ai::perception;
 
 /// The longest code the typing is kept for (`MAX_CHEAT_STRING`).
 const BUFFER: usize = 20;
@@ -283,7 +288,7 @@ impl World {
         let n = names.len().max(1) as f32;
         for (i, name) in names.iter().enumerate() {
             let theta = i as f32 * std::f32::consts::TAU / n;
-            let pos = at + glam::Vec3::new(8.0 * theta.sin(), 10.0, 8.0 * theta.cos());
+            let pos = at + Vec3::new(8.0 * theta.sin(), 10.0, 8.0 * theta.cos());
             let yaw = (theta + std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU);
             if let Some(w) = self.spawn_weapon(name, pos, yaw, false) {
                 let gun = &mut self.armory.weapons[w];
@@ -299,8 +304,7 @@ impl World {
         let c = &self.cheats;
         let (invincible, unstoppable, regeneration) = (c.invincible, c.unstoppable, c.regeneration);
         let (big_head, behemoth) = (c.big_head, c.behemoth);
-        crate::ai::perception::LAST_MAN_STANDING
-            .store(c.last_man_standing, std::sync::atomic::Ordering::Relaxed);
+        perception::LAST_MAN_STANDING.store(c.last_man_standing, Ordering::Relaxed);
         for f in &mut self.fighters {
             f.big_head = big_head;
         }

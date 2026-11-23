@@ -215,7 +215,7 @@ impl System {
         } else {
             None
         };
-        let m3 = applied.map(glam::Mat3::from_mat4);
+        let m3 = applied.map(Mat3::from_mat4);
         let tick = (t * HZ).round() as u32;
         let vars = parent.vars.clone();
 
@@ -368,7 +368,7 @@ impl System {
                     child.position = *at;
                 } else {
                     let m = cell.get();
-                    m3 = Some(glam::Mat3::from_mat4(m));
+                    m3 = Some(Mat3::from_mat4(m));
                     child.matrix = None;
                     child.position = m.transform_point3(*at);
                 }

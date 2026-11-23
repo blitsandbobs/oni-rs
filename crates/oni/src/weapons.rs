@@ -4,14 +4,20 @@
 //! them events, and the shooter's particles emit the shots (`crate::p3`).
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::OnceLock;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use oni_schema::files;
+use oni_schema::files::AiGunParams;
 
+use crate::ai::ranged::Gun;
+use crate::objphys::{Body, Contact, Obstacle};
 use crate::p3::{self, event, Handle, Host, System};
+use crate::quads::Quads;
+use crate::{angle, geom, json};
 
 /// Weapon class flags (`oni_schema::files::WeaponClass`).
 pub mod flag {
@@ -198,7 +204,7 @@ pub struct WeaponClasses {
 impl WeaponClasses {
     /// Loads `weapons.json`, resolving attachment particle classes.
     pub fn load(path: &Path, particles: &p3::Classes) -> WeaponClasses {
-        let doc: files::WeaponsFile = crate::json::read_file(path);
+        let doc: files::WeaponsFile = json::read_file(path);
         let dir = path.parent().unwrap_or(Path::new("."));
         let by_name = doc
             .classes
@@ -224,7 +230,7 @@ fn class(name: &str, c: &files::WeaponClass, dir: &Path, particles: &p3::Classes
         .iter()
         .map(|x| Attachment {
             class: particles.get(&x.class),
-            matrix: crate::geom::mat4_4x3(&x.matrix),
+            matrix: geom::mat4_4x3(&x.matrix),
             ammo_used: x.ammo_used,
             chamber_time: x.chamber_time,
             cheat_chamber_time: x.cheat_chamber_time,
@@ -298,7 +304,7 @@ fn class(name: &str, c: &files::WeaponClass, dir: &Path, particles: &p3::Classes
 /// What the AI knows of shooting a gun (its primary fire).
 #[derive(Clone, Copy, Debug)]
 pub struct AiGun {
-    pub aim: crate::ai::ranged::Gun,
+    pub aim: Gun,
     pub min_safe_distance: f32,
     /// 0 = unlimited.
     pub max_range: f32,
@@ -309,16 +315,16 @@ pub struct AiGun {
 }
 
 impl AiGun {
-    pub fn from_file(p: &oni_schema::files::AiGunParams) -> AiGun {
+    pub fn from_file(p: &AiGunParams) -> AiGun {
         let m = &p.shooter_inverse;
         AiGun {
-            aim: crate::ai::ranged::Gun {
+            aim: Gun {
                 aim_radius: p.aim_radius.max(0.1),
                 burst_radius: p.burst_radius,
                 prediction_speed: p.prediction_speed,
                 no_wild_shots: p.no_wild_shots,
                 shooter_offset: Vec3::from(p.shooter_offset),
-                shooter_inverse: glam::Mat3::from_cols(
+                shooter_inverse: Mat3::from_cols(
                     Vec3::new(m[0], m[1], m[2]),
                     Vec3::new(m[3], m[4], m[5]),
                     Vec3::new(m[6], m[7], m[8]),
@@ -366,7 +372,7 @@ pub struct Weapon {
     /// it was put until someone takes it).
     pub resting: bool,
     /// Its physics context while loose.
-    pub body: Option<crate::objphys::Body>,
+    pub body: Option<Body>,
     /// It has touched something since it was let go (only then can AIs
     /// kick it about).
     pub hit_ground: bool,
@@ -402,16 +408,14 @@ impl Weapon {
             infinite_ammo: false,
             gatling: false,
             matrix: Rc::new(Cell::new(Mat4::from_rotation_translation(
-                glam::Quat::from_rotation_y(yaw),
+                Quat::from_rotation_y(yaw),
                 position,
             ))),
             position,
             yaw,
             velocity: Vec3::ZERO,
             resting: placed,
-            body: (!placed).then(|| {
-                crate::objphys::Body::new(position, radius, STATIC_FRICTION, DYNAMIC_FRICTION)
-            }),
+            body: (!placed).then(|| Body::new(position, radius, STATIC_FRICTION, DYNAMIC_FRICTION)),
             hit_ground: false,
             chamber: 0,
             chamber_total: 0,
@@ -474,12 +478,12 @@ impl Weapon {
         let m = self.matrix.get();
         self.position = m.w_axis.truncate();
         let x = m.x_axis;
-        self.yaw = (crate::angle::yaw_of(x.truncate()) - std::f32::consts::FRAC_PI_2)
+        self.yaw = (angle::yaw_of(x.truncate()) - std::f32::consts::FRAC_PI_2)
             .rem_euclid(std::f32::consts::TAU);
         self.velocity = kick.map_or(Vec3::ZERO, |k| Vec3::Y * 1.5 + k);
         self.resting = false;
         self.hit_ground = false;
-        let mut body = crate::objphys::Body::new(
+        let mut body = Body::new(
             self.position,
             self.class.sphere_radius,
             STATIC_FRICTION,
@@ -542,7 +546,7 @@ impl Weapon {
             let Some(c) = a.class else { continue };
             let mut p = sys.create(c, sys.tick);
             p.position = a.matrix.w_axis.truncate();
-            p.orientation = glam::Mat3::from_mat4(a.matrix);
+            p.orientation = Mat3::from_mat4(a.matrix);
             p.matrix = Some(self.matrix.clone());
             p.lifetime = 0.0;
             self.particles[i] = sys.created(p, t, host);
@@ -626,9 +630,9 @@ impl Weapon {
         // (`ONI_TRACE_SHOTS=1`: each shot — the gun's barrel and the new
         // particles, where they start and which way they go — at the world's
         // tick: the particles' clock moves on later in the tick.)
-        static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        static TRACE: OnceLock<bool> = OnceLock::new();
         let trace = *TRACE.get_or_init(|| std::env::var_os("ONI_TRACE_SHOTS").is_some());
-        let before: std::collections::HashSet<p3::Handle> = if trace {
+        let before: HashSet<p3::Handle> = if trace {
             sys.iter().map(|(h, _)| h).collect()
         } else {
             Default::default()
@@ -873,11 +877,7 @@ impl Weapon {
     /// fading. Returns the surfaces it met hard enough for an impact
     /// (`WPiWeaponPhysics_PostCollision_Callback`: faster than 0.35 along a
     /// surface's normal; each surface each pass).
-    pub fn tick_free(
-        &mut self,
-        quads: &crate::quads::Quads,
-        others: &[crate::objphys::Obstacle],
-    ) -> Vec<crate::objphys::Contact> {
+    pub fn tick_free(&mut self, quads: &Quads, others: &[Obstacle]) -> Vec<Contact> {
         let mut impacts = Vec::new();
         if let Some(mut b) = self.body.filter(|_| !self.resting) {
             let mut touched = false;
@@ -902,7 +902,7 @@ impl Weapon {
             self.body = Some(b);
         }
         self.matrix.set(Mat4::from_rotation_translation(
-            glam::Quat::from_rotation_y(self.yaw),
+            Quat::from_rotation_y(self.yaw),
             self.position,
         ));
         if self.free_time > 0 {

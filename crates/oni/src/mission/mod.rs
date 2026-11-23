@@ -6,15 +6,26 @@
 //! the [`World`].
 
 mod commands;
-pub use commands::spawn_placed;
-mod fixes;
-
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::rc::Rc;
 
+use glam::Vec3;
 use mlua::{Function, Lua, MultiValue, Thread, ThreadStatus, Value, Variadic};
+use oni_schema::files::MessagesFile;
 
+use crate::ai::melee::profile::Profile;
+use crate::ai::Brain;
+use crate::anim::collection::AnimCollection;
+use crate::classes::Classes;
+use crate::hud::Subtitles;
 use crate::world::{CharKind, World};
+use crate::{game, hud, json};
+
+pub use commands::spawn_placed;
+
+mod fixes;
 
 /// One game tick, as the play app and the scenario host both run it: the
 /// world steps with the player's `controls`, then the level's scripts run.
@@ -24,7 +35,7 @@ pub fn game_tick(host: &mut dyn Host, mission: Option<&mut Mission>, controls: u
         m.tick(host);
     }
     // (What the tick asked to keep between runs, written.)
-    crate::game::persist(std::mem::take(&mut host.world().persist));
+    game::persist(std::mem::take(&mut host.world().persist));
 }
 
 /// What the mission needs from whoever runs it.
@@ -33,17 +44,14 @@ pub trait Host {
     /// The spawnable kind for a character class (loading it if need be).
     fn kind(&mut self, class: &str) -> Result<CharKind, String>;
     /// A melee profile by id.
-    fn melee(&mut self, id: u16) -> Option<std::rc::Rc<crate::ai::melee::profile::Profile>>;
+    fn melee(&mut self, id: u16) -> Option<Rc<Profile>>;
     /// A clip by name from any character's animations (as a one-clip
     /// collection), for a script playing it on someone else.
-    fn clip(
-        &mut self,
-        _name: &str,
-    ) -> Option<std::rc::Rc<crate::anim::collection::AnimCollection>> {
+    fn clip(&mut self, _name: &str) -> Option<Rc<AnimCollection>> {
         None
     }
     /// The character classes (a placement's costume, its default melee).
-    fn classes(&self) -> Option<&crate::classes::Classes> {
+    fn classes(&self) -> Option<&Classes> {
         None
     }
 }
@@ -76,7 +84,7 @@ pub struct State {
     pub message_until: HashMap<String, u64>,
     /// The game's message texts (`message`), and dialogue subtitles.
     pub texts: HashMap<String, String>,
-    pub subtitles: crate::hud::Subtitles,
+    pub subtitles: Subtitles,
     /// Errors that stopped a script (logged once each).
     pub errors: Vec<String>,
     /// Commands that reported a problem and carried on (the original logs
@@ -177,10 +185,9 @@ impl Mission {
             .map_err(|e| e.to_string())?;
         let mut state = State::default();
         state.vars.insert("save_point".into(), Value::Integer(0));
-        let doc: oni_schema::files::MessagesFile =
-            crate::json::read_file(level_dir.join("../../common/messages.json"));
-        state.texts = crate::hud::messages_by_name(&doc, "messages");
-        state.subtitles = crate::hud::Subtitles::from_table(doc.tables.get("subtitles"));
+        let doc: MessagesFile = json::read_file(level_dir.join("../../common/messages.json"));
+        state.texts = hud::messages_by_name(&doc, "messages");
+        state.subtitles = Subtitles::from_table(doc.tables.get("subtitles"));
         Ok(Mission {
             lua,
             tasks: Vec::new(),
@@ -205,7 +212,7 @@ impl Mission {
             self.state.spawned.insert(k);
             let world = host.world();
             world.player_name = p.name.clone();
-            world.teleport(0, p.at + glam::Vec3::Y * 2.0, Some(p.facing));
+            world.teleport(0, p.at + Vec3::Y * 2.0, Some(p.facing));
             let scale = world.difficulty.player_hp;
             if let Some(f) = world.fighters.first_mut() {
                 f.max_hp = ((f.max_hp + p.hp_offset) as f32 * scale) as i32;
@@ -319,16 +326,14 @@ impl Mission {
         }
         // Patrol scripts (`patrolscriptNNNN`, with the character's name).
         for id in 0..host.world().fighters.len() {
-            let Some(crate::ai::Brain::Agent(a)) = host.world().fighters[id].brain.as_mut() else {
+            let Some(Brain::Agent(a)) = host.world().fighters[id].brain.as_mut() else {
                 continue;
             };
             let (asked, who) = (std::mem::take(&mut a.scripts), a.name.clone());
             for name in asked {
                 if !self.start_for(&name, &[&who], Some(id)) {
                     eprintln!("script: no patrol script {name}");
-                    if let Some(crate::ai::Brain::Agent(a)) =
-                        host.world().fighters[id].brain.as_mut()
-                    {
+                    if let Some(Brain::Agent(a)) = host.world().fighters[id].brain.as_mut() {
                         a.script_done();
                     }
                 }
@@ -337,7 +342,7 @@ impl Mission {
         let mut finished_waits = Vec::new();
         let Mission { lua, tasks, state } = self;
         // (The dispatcher and the loop below share the state.)
-        let cell = std::cell::RefCell::new(std::mem::take(state));
+        let cell = RefCell::new(std::mem::take(state));
         let result = lua.scope(|scope| {
             let dispatch =
                 scope.create_function_mut(|lua, (name, args): (String, Variadic<Value>)| {
@@ -409,7 +414,7 @@ impl Mission {
             Ok(())
         });
         for id in finished_waits {
-            if let Some(crate::ai::Brain::Agent(a)) = host
+            if let Some(Brain::Agent(a)) = host
                 .world()
                 .fighters
                 .get_mut(id)

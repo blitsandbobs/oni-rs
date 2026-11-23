@@ -18,9 +18,11 @@
 //!
 //! Without a throw the strike plays as normal.
 
-use glam::Vec3;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
+use glam::Vec3;
+
+use crate::angle::wrap_pi as wrap;
 use crate::anim::collection::AnimCollection;
 use crate::anim::types::{ty, var};
 
@@ -72,8 +74,6 @@ pub struct Started {
     /// How far the thrower turns to face the victim squarely (radians).
     pub turn: f32,
 }
-
-use crate::angle::wrap_pi as wrap;
 
 /// The front / behind throw types a strike can become, if any.
 pub fn throw_types(strike: u16) -> Option<(u16, u16)> {

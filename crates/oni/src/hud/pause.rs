@@ -9,10 +9,13 @@
 use std::path::Path;
 use std::time::Instant;
 
+use oni_schema::files;
+
 use super::console::{self, button_draws, lines_draws, page_draws, Page};
 use super::text::Fonts;
 use super::{rect, PartSpec};
 use crate::draw::OverlayDraw;
+use crate::json;
 
 /// The sections, in their buttons' order (101–105).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,10 +76,8 @@ pub struct Data {
 
 impl Data {
     pub fn load(common: &Path, level_dir: &Path) -> Data {
-        use oni_schema::files;
-        let c: Option<files::PauseScreenFile> =
-            crate::json::read_some(common.join("pause_screen.json"));
-        let l: files::PausePagesFile = crate::json::read_file(level_dir.join("pause_pages.json"));
+        let c: Option<files::PauseScreenFile> = json::read_some(common.join("pause_screen.json"));
+        let l: files::PausePagesFile = json::read_file(level_dir.join("pause_pages.json"));
         let pages = |v: &[files::Page]| v.iter().map(console::page).collect::<Vec<_>>();
         let Some(c) = c else {
             return Data {

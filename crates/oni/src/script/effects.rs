@@ -1,6 +1,7 @@
 //! Scenario functions: sound, particles, decals, lens flares, fog and magic effects.
 
 use super::*;
+use crate::p3::{class, Val};
 
 pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // fog() → r, g, b, start, end: the fog now (screen depth: −1 near, 1 far).
@@ -185,8 +186,8 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
                 f64::from(o.y),
                 f64::from(o.z),
             ];
-            if let crate::p3::class::Value::Var(k) = sys.classes.list[p.class].tint {
-                if let Some(crate::p3::Val::U(t)) = p.vars.get(k) {
+            if let class::Value::Var(k) = sys.classes.list[p.class].tint {
+                if let Some(Val::U(t)) = p.vars.get(k) {
                     v.push(f64::from(*t));
                 }
             }

@@ -1,13 +1,24 @@
 //! wgpu renderer: loads a [`Scene`] onto the GPU and draws it with a textured,
 //! baked-lit shader. Works both windowed and headless (offscreen).
 
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::File;
+use std::io;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 use bytemuck::{Pod, Zeroable};
-use glam::Mat4;
+use glam::{Mat4, Vec3};
+use oni_schema::files::SkyFile;
 use wgpu::util::DeviceExt;
 
+use crate::gamma::GammaPass;
 use crate::gltf::{Prim, Scene, Vertex};
+use crate::particles::Particle;
+use crate::quads::Quads;
+use crate::skel::Character;
+use crate::texanim::TexAnim;
+use crate::{draw, gamma, json, skel};
 
 pub use crate::draw::*;
 
@@ -171,7 +182,7 @@ fn shade_extra(shade: Option<[f32; 3]>) -> [f32; 4] {
 
 pub struct Renderer {
     /// The world as this frame shows it (`frame.rs` fills it).
-    pub scene: crate::draw::Scene,
+    pub scene: draw::Scene,
     opaque_pipeline: wgpu::RenderPipeline,
     blend_pipeline: wgpu::RenderPipeline,
     jello_pipeline: wgpu::RenderPipeline,
@@ -187,7 +198,7 @@ pub struct Renderer {
     overlay_pipeline: wgpu::RenderPipeline,
     overlay_additive_pipeline: wgpu::RenderPipeline,
     /// The HUD's textures (unfiltered, as the original draws it), by file.
-    overlay_textures: std::collections::HashMap<std::path::PathBuf, usize>,
+    overlay_textures: HashMap<PathBuf, usize>,
     /// The movie playing's picture (`movie.rs`): its texture (rewritten each
     /// frame), its place in `tex_bgs`, its size. An overlay draws it by
     /// naming [`MOVIE_TEXTURE`].
@@ -200,13 +211,13 @@ pub struct Renderer {
     pub overlay_size: [f32; 2],
     /// The gamma option (0–1; 0.5 leaves the frame as drawn): `gamma.rs`.
     pub gamma: f32,
-    gamma_pass: crate::gamma::GammaPass,
+    gamma_pass: GammaPass,
     /// The level's prims' triangles by quad (`attach_quads`), for drawing
     /// some quads see-through.
     tri_quads: Vec<Option<TriQuads>>,
     /// Index buffers for the jello last built: for it, per prim, the solid
     /// rest and the see-through part.
-    jello_cache: (Vec<u32>, std::collections::HashMap<usize, JelloSplit>),
+    jello_cache: (Vec<u32>, HashMap<usize, JelloSplit>),
     additive_pipeline: wgpu::RenderPipeline,
     flare_pipeline: wgpu::RenderPipeline,
     particle_pipeline: wgpu::RenderPipeline,
@@ -221,15 +232,15 @@ pub struct Renderer {
     prims: Vec<GpuPrim>,
     char_models: Vec<CharModel>,
     /// Rigid models loaded by file (guns), drawn as one-bone characters.
-    models_by_path: std::collections::HashMap<std::path::PathBuf, Option<usize>>,
-    textures_by_path: std::collections::HashMap<std::path::PathBuf, usize>,
+    models_by_path: HashMap<PathBuf, Option<usize>>,
+    textures_by_path: HashMap<PathBuf, usize>,
     /// The scene's and models' textures by index, their files (to find the
     /// animated ones).
-    tex_paths: std::collections::HashMap<usize, std::path::PathBuf>,
+    tex_paths: HashMap<usize, PathBuf>,
     /// The animated textures (by file stem) and, for each loaded one, its
     /// frames' texture indices (`texanim`).
-    tex_anims: std::collections::HashMap<String, crate::texanim::TexAnim>,
-    animated: std::collections::HashMap<usize, (crate::texanim::TexAnim, Vec<usize>)>,
+    tex_anims: HashMap<String, TexAnim>,
+    animated: HashMap<usize, (TexAnim, Vec<usize>)>,
     particles: Vec<ParticleGroup>,
     depth: Option<(wgpu::TextureView, u32, u32)>,
     /// The characters' depth alone, for the lens flares when characters hide
@@ -253,7 +264,7 @@ impl Renderer {
     pub fn new(
         gpu: &Gpu,
         scene: &Scene,
-        particles: &[crate::particles::Particle],
+        particles: &[Particle],
         format: wgpu::TextureFormat,
     ) -> Renderer {
         let device = &gpu.device;
@@ -706,7 +717,7 @@ impl Renderer {
         // Textures (missing/unreadable → magenta placeholder). Scene textures
         // keep their indices; character textures are appended and mapped.
         let mut tex_bgs = Vec::with_capacity(scene.textures.len());
-        let mut tex_paths = std::collections::HashMap::new();
+        let mut tex_paths = HashMap::new();
         for path in &scene.textures {
             let (w, h, rgba) = load_png(path).unwrap_or_else(|_| (1, 1, vec![255, 0, 255, 255]));
             tex_paths.insert(tex_bgs.len(), path.clone());
@@ -732,10 +743,8 @@ impl Renderer {
 
         // Billboard particles, batched by texture. Each particle contributes a
         // quad (4 verts / 6 indices); the quad is oriented in the vertex shader.
-        let mut particle_tex: std::collections::BTreeMap<std::path::PathBuf, usize> =
-            std::collections::BTreeMap::new();
-        let mut batches: std::collections::BTreeMap<usize, (Vec<ParticleVertex>, Vec<u32>)> =
-            std::collections::BTreeMap::new();
+        let mut particle_tex: BTreeMap<PathBuf, usize> = BTreeMap::new();
+        let mut batches: BTreeMap<usize, (Vec<ParticleVertex>, Vec<u32>)> = BTreeMap::new();
         for p in particles {
             let Some(path) = &p.texture else { continue };
             let tex = *particle_tex.entry(path.clone()).or_insert_with(|| {
@@ -801,11 +810,11 @@ impl Renderer {
             movie: None,
             overlay_white,
             nearest,
-            scene: crate::draw::Scene::default(),
+            scene: draw::Scene::default(),
             overlay: Vec::new(),
             overlay_size: [640.0, 480.0],
             gamma: 0.5,
-            gamma_pass: crate::gamma::GammaPass::new(device, format),
+            gamma_pass: GammaPass::new(device, format),
             tri_quads: Vec::new(),
             jello_cache: Default::default(),
             additive_pipeline,
@@ -841,13 +850,8 @@ impl Renderer {
     /// rides the first bone — loaded once per file; None if it won't load.
     /// A model with every part's texture replaced by `texture` (a console's
     /// screen in its state), loaded once per pair.
-    pub fn model_textured(
-        &mut self,
-        gpu: &Gpu,
-        path: &std::path::Path,
-        texture: &std::path::Path,
-    ) -> Option<usize> {
-        let key = std::path::PathBuf::from(format!("{}#{}", path.display(), texture.display()));
+    pub fn model_textured(&mut self, gpu: &Gpu, path: &Path, texture: &Path) -> Option<usize> {
+        let key = PathBuf::from(format!("{}#{}", path.display(), texture.display()));
         if let Some(m) = self.models_by_path.get(&key) {
             return *m;
         }
@@ -856,7 +860,7 @@ impl Renderer {
         } else {
             texture.with_file_name("NONE.png")
         };
-        let m = crate::skel::load_character(path).ok().map(|mut ch| {
+        let m = skel::load_character(path).ok().map(|mut ch| {
             for p in &mut ch.parts {
                 p.bone = 0;
                 p.texture = Some(texture.clone());
@@ -867,11 +871,11 @@ impl Renderer {
         m
     }
 
-    pub fn model_from(&mut self, gpu: &Gpu, path: &std::path::Path) -> Option<usize> {
+    pub fn model_from(&mut self, gpu: &Gpu, path: &Path) -> Option<usize> {
         if let Some(m) = self.models_by_path.get(path) {
             return *m;
         }
-        let m = crate::skel::load_character(path).ok().map(|mut ch| {
+        let m = skel::load_character(path).ok().map(|mut ch| {
             for p in &mut ch.parts {
                 p.bone = 0;
             }
@@ -890,11 +894,9 @@ impl Renderer {
     /// eye, its top, left, right, front and back faces each one texture
     /// across it (clamped at the edges, so the faces meet cleanly). None
     /// without the file.
-    pub fn attach_sky(&mut self, gpu: &Gpu, level_dir: &std::path::Path) {
+    pub fn attach_sky(&mut self, gpu: &Gpu, level_dir: &Path) {
         self.sky.clear();
-        let Some(doc) =
-            crate::json::read_some::<oni_schema::files::SkyFile>(level_dir.join("sky.json"))
-        else {
+        let Some(doc) = json::read_some::<SkyFile>(level_dir.join("sky.json")) else {
             return;
         };
         const D: f32 = 5.0;
@@ -1030,10 +1032,9 @@ impl Renderer {
         );
     }
 
-    pub fn add_character(&mut self, gpu: &Gpu, ch: &crate::skel::Character) -> usize {
+    pub fn add_character(&mut self, gpu: &Gpu, ch: &Character) -> usize {
         let device = &gpu.device;
-        let mut char_tex: std::collections::BTreeMap<std::path::PathBuf, usize> =
-            std::collections::BTreeMap::new();
+        let mut char_tex: BTreeMap<PathBuf, usize> = BTreeMap::new();
         let mut prims = Vec::with_capacity(ch.parts.len());
         for part in &ch.parts {
             let texture = part.texture.as_ref().map(|path| {
@@ -1141,12 +1142,12 @@ impl Renderer {
         h: u32,
         view_proj: Mat4,
         characters: &[CharDraw],
-        cam_right: glam::Vec3,
-        cam_up: glam::Vec3,
+        cam_right: Vec3,
+        cam_up: Vec3,
     ) {
         self.ensure_depth(&gpu.device, w, h);
         // (Gamma set: the frame drawn into a texture, then through the ramp.)
-        let power = crate::gamma::power(self.gamma);
+        let power = gamma::power(self.gamma);
         let ramp = (power - 1.0).abs() > 1e-3;
         let screen = target;
         let frame = ramp.then(|| self.gamma_pass.frame(&gpu.device, w, h));
@@ -1590,7 +1591,7 @@ impl Renderer {
     /// Learns which level quad each of the scene's level triangles came
     /// from (matching their corners exactly: the converter copies them),
     /// so quads can be drawn see-through.
-    pub fn attach_quads(&mut self, scene: &Scene, quads: &crate::quads::Quads) {
+    pub fn attach_quads(&mut self, scene: &Scene, quads: &Quads) {
         // (A triangle by its corners in any order: a quad may be wound
         // either way round to face along its plane.)
         let key = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| -> [u32; 9] {
@@ -1598,7 +1599,7 @@ impl Renderer {
             t.sort_unstable();
             std::array::from_fn(|i| t[i / 3][i % 3])
         };
-        let mut by_tri = std::collections::HashMap::new();
+        let mut by_tri = HashMap::new();
         for (qi, q) in quads.quads.iter().enumerate() {
             let p = |k: usize| quads.corner(q, k).to_array();
             by_tri.insert(key(p(0), p(1), p(2)), qi as u32);
@@ -1655,8 +1656,8 @@ impl Renderer {
         if want == self.jello_cache.0 {
             return;
         }
-        let set: std::collections::HashSet<u32> = want.iter().copied().collect();
-        let mut split = std::collections::HashMap::new();
+        let set: HashSet<u32> = want.iter().copied().collect();
+        let mut split = HashMap::new();
         for (k, tq) in self.tri_quads.iter().enumerate() {
             let Some(tq) = tq else { continue };
             if !tq.quads.iter().any(|q| set.contains(q)) {
@@ -1792,13 +1793,12 @@ impl Renderer {
         }
         let [w, h] = self.overlay_size;
         let mut verts: Vec<OverlayVertex> = Vec::new();
-        let mut batches: Vec<(Option<usize>, bool, std::ops::Range<u32>)> = Vec::new();
+        let mut batches: Vec<(Option<usize>, bool, Range<u32>)> = Vec::new();
         for d in &draws {
             let tex = d.texture.as_ref().map(|p| {
-                if let (true, Some((_, i, _))) = (
-                    p.as_path() == std::path::Path::new(MOVIE_TEXTURE),
-                    &self.movie,
-                ) {
+                if let (true, Some((_, i, _))) =
+                    (p.as_path() == Path::new(MOVIE_TEXTURE), &self.movie)
+                {
                     return *i;
                 }
                 if let Some(&i) = self.overlay_textures.get(p) {
@@ -1874,11 +1874,7 @@ impl Renderer {
     /// Takes the animated textures (`common/texture_animations.json`) and
     /// loads the frames of those among the scene's and models' textures;
     /// models added later get theirs as they load.
-    pub fn attach_texture_anims(
-        &mut self,
-        gpu: &Gpu,
-        anims: &std::collections::HashMap<String, crate::texanim::TexAnim>,
-    ) {
+    pub fn attach_texture_anims(&mut self, gpu: &Gpu, anims: &HashMap<String, TexAnim>) {
         self.tex_anims = anims.clone();
         let loaded: Vec<usize> = self.tex_paths.keys().copied().collect();
         for i in loaded {
@@ -1947,7 +1943,7 @@ impl Renderer {
     pub fn overlay_texture(
         &mut self,
         gpu: &Gpu,
-        name: &std::path::Path,
+        name: &Path,
         w: u32,
         h: u32,
         rgba: &[u8],
@@ -1961,12 +1957,12 @@ impl Renderer {
     }
 
     /// Whether an overlay texture `name` is there (made or loaded).
-    pub fn has_overlay_texture(&self, name: &std::path::Path) -> bool {
+    pub fn has_overlay_texture(&self, name: &Path) -> bool {
         self.overlay_textures.contains_key(name)
     }
 
     /// A texture from a PNG file, loaded once.
-    fn texture_index(&mut self, gpu: &Gpu, path: &std::path::Path) -> usize {
+    fn texture_index(&mut self, gpu: &Gpu, path: &Path) -> usize {
         if let Some(&i) = self.textures_by_path.get(path) {
             return i;
         }
@@ -1986,10 +1982,9 @@ impl Renderer {
 
     /// This frame's particle sprites as additive textured quads, one mesh
     /// per texture.
-    fn sprite_prims(&mut self, gpu: &Gpu, right: glam::Vec3, up: glam::Vec3) -> Vec<GpuPrim> {
+    fn sprite_prims(&mut self, gpu: &Gpu, right: Vec3, up: Vec3) -> Vec<GpuPrim> {
         let sprites = std::mem::take(&mut self.scene.sprites);
-        let mut by_texture: std::collections::BTreeMap<(usize, bool), (Vec<Vertex>, Vec<u32>)> =
-            Default::default();
+        let mut by_texture: BTreeMap<(usize, bool), (Vec<Vertex>, Vec<u32>)> = Default::default();
         for s in &sprites {
             let t = self.texture_index(gpu, &s.texture);
             if let SpriteMode::Quad(corners) = s.mode {
@@ -2022,7 +2017,7 @@ impl Renderer {
                 // Along its direction; across it, square to the line of
                 // sight to it.
                 SpriteMode::Billboard(d) => {
-                    let x = d.try_normalize().unwrap_or(glam::Vec3::Y);
+                    let x = d.try_normalize().unwrap_or(Vec3::Y);
                     (
                         x,
                         x.cross(s.at - self.scene.eye).try_normalize().unwrap_or(up),
@@ -2135,12 +2130,7 @@ impl Renderer {
     }
 
     /// This frame's laser beams as one additive strip mesh.
-    fn beam_prim(
-        &self,
-        device: &wgpu::Device,
-        right: glam::Vec3,
-        up: glam::Vec3,
-    ) -> Option<GpuPrim> {
+    fn beam_prim(&self, device: &wgpu::Device, right: Vec3, up: Vec3) -> Option<GpuPrim> {
         if self.scene.beams.is_empty() {
             return None;
         }
@@ -2330,12 +2320,12 @@ fn generate_mips(w: u32, h: u32, base: Vec<u8>) -> Vec<(u32, u32, Vec<u8>)> {
 }
 
 /// Loads a PNG as RGBA8.
-pub(crate) fn load_png(path: &Path) -> std::io::Result<(u32, u32, Vec<u8>)> {
-    let file = std::fs::File::open(path)?;
+pub(crate) fn load_png(path: &Path) -> io::Result<(u32, u32, Vec<u8>)> {
+    let file = File::open(path)?;
     let decoder = png::Decoder::new(file);
-    let mut reader = decoder.read_info().map_err(std::io::Error::other)?;
+    let mut reader = decoder.read_info().map_err(io::Error::other)?;
     let mut buf = vec![0; reader.output_buffer_size()];
-    let info = reader.next_frame(&mut buf).map_err(std::io::Error::other)?;
+    let info = reader.next_frame(&mut buf).map_err(io::Error::other)?;
     buf.truncate(info.buffer_size());
     let rgba = match info.color_type {
         png::ColorType::Rgba => buf,
@@ -2346,7 +2336,7 @@ pub(crate) fn load_png(path: &Path) -> std::io::Result<(u32, u32, Vec<u8>)> {
             .flat_map(|c| [c[0], c[1], c[2], 255])
             .collect(),
         png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        _ => return Err(std::io::Error::other("unsupported PNG color type")),
+        _ => return Err(io::Error::other("unsupported PNG color type")),
     };
     Ok((info.width, info.height, rgba))
 }

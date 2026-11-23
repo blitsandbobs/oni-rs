@@ -1,6 +1,7 @@
 //! Scenario functions: the player's controls and state (fighter 0).
 
 use super::*;
+use crate::control::Facing;
 
 pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // Holds (or lets go of) the forward / backward move keys (W / S) for the
@@ -133,7 +134,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // (degrees).
     r.def("facing", |_, host, deg: f32| {
         if let Some(p) = host.world.fighters.first_mut() {
-            p.facing = crate::control::Facing::new(deg.to_radians());
+            p.facing = Facing::new(deg.to_radians());
         }
         Ok(())
     })?;

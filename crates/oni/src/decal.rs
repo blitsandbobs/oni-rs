@@ -6,6 +6,7 @@
 //! baked shades, welded where pieces meet, and lifted a little off the wall.
 
 use glam::Vec3;
+use oni_schema::files::ClassShadow;
 
 use crate::quads::{flag, Quad, Quads};
 
@@ -63,7 +64,7 @@ pub struct Shadow {
 
 impl Shadow {
     /// A class's (`classes.json`'s `shadow`; none without a texture).
-    pub fn from_class(j: Option<&oni_schema::files::ClassShadow>) -> Option<Shadow> {
+    pub fn from_class(j: Option<&ClassShadow>) -> Option<Shadow> {
         let j = j?;
         Some(Shadow {
             texture: j.texture.clone()?,

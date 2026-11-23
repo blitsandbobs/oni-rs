@@ -3,9 +3,11 @@
 //! surface), and projectiles whizzing past the listener.
 
 use glam::Vec3;
+use p3::effect::{Cause, Data};
 
 use super::World;
 use crate::p3::{self, SoundEvent};
+use crate::quads::{flag, Quads};
 
 /// Projectiles followed for flybys at once.
 const FLYBYS: usize = 24;
@@ -75,7 +77,6 @@ impl World {
                     }
                     .or_else(|| impacts.material("Default"));
                     if let Some(material) = material {
-                        use p3::effect::{Cause, Data};
                         let who = p3::owner::character(owner);
                         let mut data = Data::new(self.armory.particles.tick, at);
                         data.owner = owner;
@@ -199,13 +200,9 @@ impl World {
 
 /// The quad just behind `point` along `-normal` (skipping what objects
 /// pass through).
-pub(super) fn struck_quad(quads: &crate::quads::Quads, point: Vec3, normal: Vec3) -> Option<u32> {
+pub(super) fn struck_quad(quads: &Quads, point: Vec3, normal: Vec3) -> Option<u32> {
     quads
-        .ray(
-            point + normal * 0.5,
-            normal * -1.0,
-            crate::quads::flag::OBJ_COL_SKIP,
-        )
+        .ray(point + normal * 0.5, normal * -1.0, flag::OBJ_COL_SKIP)
         .map(|h| h.quad)
 }
 

@@ -1,6 +1,7 @@
 //! Engine commands: environmental particles and sound.
 
 use super::*;
+use crate::world::{speech, Line};
 
 pub(super) fn dispatch(
     state: &mut State,
@@ -116,7 +117,7 @@ pub(super) fn dispatch(
                 return nil();
             };
             let kind = match a(4).and_then(text) {
-                None => crate::world::speech::OVERRIDE,
+                None => speech::OVERRIDE,
                 Some(t) => match [
                     "none", "idle", "chatter", "say", "call", "pain", "yell", "override",
                 ]
@@ -127,7 +128,7 @@ pub(super) fn dispatch(
                     None => return nil(),
                 },
             };
-            let line = crate::world::Line {
+            let line = Line {
                 sound,
                 kind,
                 pre_pause: int(a(2)).unwrap_or(0).max(0) as u32,

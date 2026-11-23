@@ -1,6 +1,7 @@
 //! Engine commands: films, the countdown timer and trigger volumes.
 
 use super::*;
+use crate::ai::{level, Brain};
 
 pub(super) fn dispatch(
     state: &mut State,
@@ -62,8 +63,8 @@ pub(super) fn dispatch(
             if let Some(p) = world.fighters.first_mut() {
                 if on {
                     p.facing.facing_modifier = 0.0;
-                    p.brain = Some(crate::ai::Brain::Steer(Box::default()));
-                } else if matches!(p.brain, Some(crate::ai::Brain::Steer(_))) {
+                    p.brain = Some(Brain::Steer(Box::default()));
+                } else if matches!(p.brain, Some(Brain::Steer(_))) {
                     p.brain = None;
                 }
             }
@@ -122,8 +123,7 @@ pub(super) fn dispatch(
                 None => (1..host.world().fighters.len()).collect(),
             };
             for id in who {
-                if let Some(crate::ai::Brain::Agent(ag)) = host.world().fighters[id].brain.as_mut()
-                {
+                if let Some(Brain::Agent(ag)) = host.world().fighters[id].brain.as_mut() {
                     ag.look_at_char(0, player);
                 }
             }
@@ -178,7 +178,7 @@ pub(super) fn dispatch(
         "ai2_setalert" => {
             if let (Some(id), Some(level)) = (ai(host, a(0)), a(1).and_then(text)) {
                 if let Some(p) = host.world().fighters[id].perception.as_mut() {
-                    p.alert = crate::ai::level::alert_named(&level);
+                    p.alert = level::alert_named(&level);
                 }
             }
             nil()

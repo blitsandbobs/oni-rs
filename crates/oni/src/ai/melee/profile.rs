@@ -2,12 +2,18 @@
 //! `common/characters/melee_profiles.json`
 //! (`oni_schema::files::MeleeProfilesFile`).
 
-use oni_schema::files;
+use std::cell::OnceCell;
 use std::collections::HashMap;
+use std::fmt::Formatter;
+use std::io;
 use std::path::Path;
 use std::rc::Rc;
 
 use oni_schema as sc;
+use oni_schema::files;
+
+use crate::anim::collection::AnimCollection;
+use crate::anim::motion::ClassTuning;
 
 /// One step of a technique. Indices are into the tables of
 /// [`super::tables`]; times are ticks, angles radians, distances units.
@@ -74,12 +80,12 @@ pub struct GuardWeights {
 /// What a profile plans its techniques with (`AI2rMelee_PrepareForUse`):
 /// its class's animations and jumping.
 pub struct Planning {
-    pub coll: Rc<crate::anim::collection::AnimCollection>,
-    pub tuning: crate::anim::motion::ClassTuning,
+    pub coll: Rc<AnimCollection>,
+    pub tuning: ClassTuning,
 }
 
 impl std::fmt::Debug for Planning {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str("Planning")
     }
 }
@@ -92,7 +98,7 @@ pub struct Profile {
     /// (`char_classname`), and those once loaded (`Classes::plan`; none: the
     /// fighter's own).
     pub class: String,
-    pub plan: std::cell::OnceCell<Rc<Planning>>,
+    pub plan: OnceCell<Rc<Planning>>,
     pub notice_percent: f32,
     pub dodge_base: f32,
     pub dodge_additional: f32,
@@ -115,10 +121,10 @@ impl Profile {
 }
 
 /// All profiles by name.
-pub fn load(path: &Path) -> std::io::Result<HashMap<String, Rc<Profile>>> {
+pub fn load(path: &Path) -> io::Result<HashMap<String, Rc<Profile>>> {
     let text = std::fs::read_to_string(path)?;
     let doc: files::MeleeProfilesFile = serde_json::from_str(&text)
-        .map_err(|e| std::io::Error::other(format!("{}: {e}", path.display())))?;
+        .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
     Ok(doc
         .profiles
         .iter()

@@ -13,13 +13,20 @@ pub mod menu;
 pub mod pause;
 pub mod text;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use glam::Vec3;
+use oni_schema::files;
+use oni_schema::files::{
+    GameSettingsFile, MessageTable, MessagesFile, PartSpecsFile, TextureFlagsFile,
+};
+use text::{Align, Fonts, TextArea};
 
 use crate::draw::OverlayDraw;
-use text::{Align, Fonts, TextArea};
+use crate::{angle, frame, json};
 
 /// The HUD's elements (`ONcIGUIElement_*`), as the scripts name them.
 pub const ELEMENTS: [&str; 12] = [
@@ -194,7 +201,7 @@ pub struct Hud {
     consoles: HashMap<String, Vec<console::Page>>,
     console_dialog: Option<console::Dialog>,
     /// `part_specs.json`: the part specifications by name.
-    part_specs: oni_schema::files::PartSpecsFile,
+    part_specs: PartSpecsFile,
     /// The pause screen up (F1), and what it can show.
     pub pause: Option<pause::Pause>,
     pause_data: pause::Data,
@@ -216,7 +223,7 @@ pub struct Hud {
     pub new_move: bool,
     border: Option<PartSpec>,
     /// The textures flagged additive (`texture_flags.json`).
-    additive: std::collections::HashSet<String>,
+    additive: HashSet<String>,
     fonts: Fonts,
     texture_sizes: HashMap<String, [f32; 2]>,
     /// The message tables (`messages`, `subtitles`), by lowercase name.
@@ -320,12 +327,9 @@ impl Default for Hud {
 pub struct Subtitles(Vec<(String, String)>);
 
 /// A message table by name (`messages`), its names in lower case.
-pub fn messages_by_name(
-    doc: &oni_schema::files::MessagesFile,
-    table: &str,
-) -> HashMap<String, String> {
+pub fn messages_by_name(doc: &MessagesFile, table: &str) -> HashMap<String, String> {
     match doc.tables.get(table) {
-        Some(oni_schema::files::MessageTable::ByName(m)) => m
+        Some(MessageTable::ByName(m)) => m
             .iter()
             .map(|(n, v)| (n.to_ascii_lowercase(), v.clone()))
             .collect(),
@@ -335,9 +339,9 @@ pub fn messages_by_name(
 
 impl Subtitles {
     /// From `messages.json`'s `subtitles`: `[key, text]` pairs in order.
-    pub fn from_table(t: Option<&oni_schema::files::MessageTable>) -> Subtitles {
+    pub fn from_table(t: Option<&MessageTable>) -> Subtitles {
         match t {
-            Some(oni_schema::files::MessageTable::Ordered(pairs)) => Subtitles(pairs.clone()),
+            Some(MessageTable::Ordered(pairs)) => Subtitles(pairs.clone()),
             _ => Subtitles::default(),
         }
     }
@@ -367,21 +371,17 @@ impl Hud {
     /// The HUD for a level: its textures, fonts and message tables from
     /// `common`.
     pub fn load(common: &Path, level: u16) -> Hud {
-        let doc: oni_schema::files::MessagesFile =
-            crate::json::read_file(common.join("messages.json"));
+        let doc: MessagesFile = json::read_file(common.join("messages.json"));
         let table = |k: &str| messages_by_name(&doc, k);
-        let settings: oni_schema::files::GameSettingsFile =
-            crate::json::read_file(common.join("game_settings.json"));
+        let settings: GameSettingsFile = json::read_file(common.join("game_settings.json"));
         let autoprompts = settings
             .autoprompts
             .iter()
             .map(|a| (a.event.clone(), a.levels, a.message.clone()))
             .collect();
-        let flags: oni_schema::files::TextureFlagsFile =
-            crate::json::read_file(common.join("texture_flags.json"));
+        let flags: TextureFlagsFile = json::read_file(common.join("texture_flags.json"));
         let additive = flags.additive.into_iter().collect();
-        let specs: oni_schema::files::PartSpecsFile =
-            crate::json::read_file(common.join("part_specs.json"));
+        let specs: PartSpecsFile = json::read_file(common.join("part_specs.json"));
         let border = PartSpec::from_file(
             specs.part_specs.get("cinematic_border"),
             &common.join("textures"),
@@ -867,10 +867,10 @@ impl Hud {
         if let Some(s) = self.texture_sizes.get(name) {
             return *s;
         }
-        let s = std::fs::File::open(self.texture(name))
+        let s = File::open(self.texture(name))
             .ok()
             .and_then(|f| {
-                png::Decoder::new(std::io::BufReader::new(f))
+                png::Decoder::new(BufReader::new(f))
                     .read_info()
                     .ok()
                     .map(|r| [r.info().width as f32, r.info().height as f32])
@@ -969,8 +969,8 @@ impl Hud {
             }
         }
         // A data console's text, or the pause screen, over everything.
-        let size = |p: &std::path::Path| -> Option<[f32; 2]> {
-            let r = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(p).ok()?))
+        let size = |p: &Path| -> Option<[f32; 2]> {
+            let r = png::Decoder::new(BufReader::new(File::open(p).ok()?))
                 .read_info()
                 .ok()?;
             Some([r.info().width as f32, r.info().height as f32])
@@ -1481,9 +1481,9 @@ impl Hud {
                     - std::f32::consts::FRAC_PI_2 * (d2 / t.max_d2.max(1e-6))
             }
             .clamp(20.0 * DEG, std::f32::consts::PI);
-            let toward = crate::angle::yaw_of(to);
+            let toward = angle::yaw_of(to);
             let mut a = p.facing - toward;
-            a = crate::angle::wrap_pi(a);
+            a = angle::wrap_pi(a);
             Some((
                 a - len + std::f32::consts::FRAC_PI_2 * 3.0,
                 a + len + std::f32::consts::FRAC_PI_2 * 3.0,
@@ -1544,16 +1544,11 @@ pub struct PartSpec {
 }
 
 impl PartSpec {
-    fn from_file(
-        v: Option<&oni_schema::files::PartSpec>,
-        textures: &std::path::Path,
-    ) -> Option<PartSpec> {
+    fn from_file(v: Option<&files::PartSpec>, textures: &Path) -> Option<PartSpec> {
         let v = v?;
         let texture = textures.join(format!("{}.png", v.texture));
-        let f = std::fs::File::open(&texture).ok()?;
-        let r = png::Decoder::new(std::io::BufReader::new(f))
-            .read_info()
-            .ok()?;
+        let f = File::open(&texture).ok()?;
+        let r = png::Decoder::new(BufReader::new(f)).read_info().ok()?;
         let size = [r.info().width as f32, r.info().height as f32];
         let p = |k: &str, i: usize| -> [f32; 2] {
             let points = if k == "tl" { &v.tl } else { &v.br };
@@ -1602,7 +1597,7 @@ impl PartSpec {
         let [w, h] = self.size;
         OverlayDraw {
             texture: Some(self.texture.clone()),
-            tris: crate::frame::uv_quad(
+            tris: frame::uv_quad(
                 [at[0], at[1], at[0] + width, at[1] + height],
                 [u0 / w, v0 / h, u1 / w, v1 / h],
             ),
@@ -1676,7 +1671,7 @@ impl PartSpec {
 pub(super) fn rect(texture: Option<PathBuf>, r: [f32; 4], color: [f32; 4]) -> OverlayDraw {
     OverlayDraw {
         texture,
-        tris: crate::frame::quad(r),
+        tris: frame::quad(r),
         color,
         additive: false,
     }

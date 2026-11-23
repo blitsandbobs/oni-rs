@@ -1,9 +1,16 @@
 //! Scenario functions: the HUD, pause screen, text consoles and main menu.
 
-use super::*;
+use std::time::{Duration, Instant};
 
-fn act(a: Option<crate::hud::menu::Action>) -> Option<String> {
-    use crate::hud::menu::Action;
+use super::*;
+use crate::app::launcher::Launcher;
+use crate::hud::menu;
+use crate::hud::menu::{Action, Command, Ctl, Key, MainMenu, Window};
+use crate::hud::text::TextArea;
+use crate::world::World;
+use crate::{game, settings};
+
+fn act(a: Option<menu::Action>) -> Option<String> {
     a.map(|a| match a {
         Action::NewGame { faithful } => {
             if faithful {
@@ -19,10 +26,10 @@ fn act(a: Option<crate::hud::menu::Action>) -> Option<String> {
         Action::Display(_) => "display".into(),
     })
 }
-fn run(host: &mut ScriptHost, cmds: Vec<crate::hud::menu::Command>) -> Option<String> {
+fn run(host: &mut ScriptHost, cmds: Vec<Command>) -> Option<String> {
     let root = host.oni_root.clone();
     let (data, m) = host.menu.as_mut()?;
-    let rows = || crate::game::load_rows(&data.levels, &root);
+    let rows = || game::load_rows(&data.levels, &root);
     let mut out = None;
     for c in cmds {
         out = act(m.command(data, c, &rows)).or(out);
@@ -137,9 +144,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def("hud", |lua, host, ()| {
         let hud = &host.world.hud;
         let t = lua.create_table()?;
-        let lines = |a: &crate::hud::text::TextArea| {
-            a.entries.iter().map(|e| e.text.clone()).collect::<Vec<_>>()
-        };
+        let lines = |a: &TextArea| a.entries.iter().map(|e| e.text.clone()).collect::<Vec<_>>();
         t.set("messages", lines(&hud.messages))?;
         t.set("subtitles", lines(&hud.subtitles))?;
         t.set("console", lines(&hud.console))?;
@@ -182,7 +187,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .consoles
             .iter()
             .find(|c| c.id == id)
-            .map(crate::world::World::screen_of))
+            .map(World::screen_of))
     })?;
 
     // set_gamma(g): the gamma option for frames drawn (0–1; 0.5 as drawn).
@@ -194,14 +199,14 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // The main menu: brings it up (`in_game`: the in-game
     // menu, with Resume); screenshots then draw it.
     r.def("menu_open", |_, host, in_game: Option<bool>| {
-        let data = crate::hud::menu::Data::load(&host.oni_root.join("common"));
+        let data = menu::Data::load(&host.oni_root.join("common"));
         if !data.has("mainmenu") {
             return Err(mlua::Error::external("no menus (common/menus.json)"));
         }
-        let mut m = crate::hud::menu::MainMenu::open(
+        let mut m = MainMenu::open(
             &data,
             in_game.unwrap_or(false),
-            crate::settings::Settings::default(),
+            settings::Settings::default(),
         );
         m.quirks = host.world.quirks;
         host.menu = Some((data, m));
@@ -236,10 +241,10 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
                 visible.set(c.def.id, c.def.title.clone())?;
             }
             match &c.ctl {
-                crate::hud::menu::Ctl::Check(on) => checks.set(c.def.id, *on)?,
-                crate::hud::menu::Ctl::Slider { value, .. } => sliders.set(c.def.id, *value)?,
-                crate::hud::menu::Ctl::Popup { .. } => popups.set(c.def.id, w.popup(c.def.id))?,
-                crate::hud::menu::Ctl::List { .. } => {
+                Ctl::Check(on) => checks.set(c.def.id, *on)?,
+                Ctl::Slider { value, .. } => sliders.set(c.def.id, *value)?,
+                Ctl::Popup { .. } => popups.set(c.def.id, w.popup(c.def.id))?,
+                Ctl::List { .. } => {
                     t.set("rows", w.rows(c.def.id))?;
                     t.set(
                         "selected",
@@ -303,7 +308,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             let at = [o[0] + x + cw * f, o[1] + y + ch * 0.5];
             (win.mouse_down(&data.look, w, hh, at[0], at[1]), at)
         };
-        host.menu_held = Some((at, std::time::Instant::now()));
+        host.menu_held = Some((at, Instant::now()));
         Ok(run(host, cmds))
     })?;
 
@@ -317,7 +322,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         if let Some((data, m)) = host.menu.as_mut() {
             if let Some(win) = m.top_mut() {
                 for _ in 0..n {
-                    clock += std::time::Duration::from_millis(200);
+                    clock += Duration::from_millis(200);
                     cmds.extend(win.tick(&data.look, 640.0, 480.0, at[0], at[1], clock));
                 }
             }
@@ -350,7 +355,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // (`{step = "…", done = 0.4}`; none runs); launcher_show(false) hides
     // it. Screenshots draw it.
     r.def("launcher_show", |_, host, state: mlua::Value| {
-        let mut l = crate::app::launcher::Launcher::new();
+        let mut l = Launcher::new();
         match state {
             mlua::Value::Boolean(false) => {
                 host.launcher = None;
@@ -378,13 +383,13 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             return Ok(());
         };
         if host.loading.is_none() {
-            let data = crate::hud::menu::Data::load(&host.oni_root.join("common"));
+            let data = menu::Data::load(&host.oni_root.join("common"));
             if !data.has("Progress") {
                 return Err(mlua::Error::external(
                     "no level-load dialog (common/menus.json); reconvert the assets",
                 ));
             }
-            let w = crate::hud::menu::Window::new(&data, "Progress");
+            let w = Window::new(&data, "Progress");
             host.loading = Some((data, w));
         }
         if let Some((_, w)) = host.loading.as_mut() {
@@ -397,7 +402,6 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // "right", "home", "end", "pageup", "pagedown" → what the menu asks for, as
     // menu_click.
     r.def("menu_key", |_, host, name: String| {
-        use crate::hud::menu::Key;
         let key = match name.as_str() {
             "enter" => Key::Enter,
             "escape" => Key::Escape,

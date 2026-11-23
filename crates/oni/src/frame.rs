@@ -6,6 +6,7 @@
 
 use glam::{Mat4, Vec3};
 
+use crate::draw::Scene;
 use crate::render::{CharDraw, Gpu, ModelDraw, OverlayDraw, Renderer};
 use crate::world::World;
 
@@ -26,7 +27,7 @@ impl WorldFrame {
         decals: bool,
     ) -> Self {
         let bones: Vec<Vec<Mat4>> = world.fighters.iter().map(|f| f.bones()).collect();
-        renderer.scene = crate::draw::Scene {
+        renderer.scene = Scene {
             door_motion: world.doors.motions(),
             beams: world.beams.clone(),
             sprites: world.sprites(),

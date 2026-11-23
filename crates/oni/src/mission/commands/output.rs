@@ -1,6 +1,7 @@
 //! Engine commands: the prelude's requests and output.
 
 use super::*;
+use crate::world::cutscene::CutsceneKeeps;
 
 pub(super) fn dispatch(
     state: &mut State,
@@ -240,8 +241,7 @@ pub(super) fn dispatch(
         "begin_cutscene" => {
             // (`World::begin_cutscene`.)
             let names: Vec<String> = args.iter().filter_map(text).collect();
-            let (keep, unknown) =
-                crate::world::cutscene::CutsceneKeeps::parse(names.iter().map(String::as_str));
+            let (keep, unknown) = CutsceneKeeps::parse(names.iter().map(String::as_str));
             for k in unknown {
                 state.warn(format!("begin_cutscene: unknown flag {k}"));
             }

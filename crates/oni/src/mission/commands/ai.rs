@@ -1,6 +1,8 @@
 //! Engine commands: AI orders.
 
 use super::*;
+use crate::ai::goals::MoveMode;
+use crate::ai::Brain;
 
 pub(super) fn dispatch(
     state: &mut State,
@@ -95,10 +97,10 @@ pub(super) fn dispatch(
         "ai2_setmovementmode" => {
             // (The player too, while the AI moves her: `ai2_takecontrol`.)
             if let (Some(id), Some(mode)) = (fighter(host, a(0)), a(1).and_then(text)) {
-                let mode = crate::ai::goals::MoveMode::from_script(&mode);
+                let mode = MoveMode::from_script(&mode);
                 match host.world().fighters[id].brain.as_mut() {
-                    Some(crate::ai::Brain::Agent(ag)) => ag.mode = mode,
-                    Some(crate::ai::Brain::Steer(s)) => s.mode = mode,
+                    Some(Brain::Agent(ag)) => ag.mode = mode,
+                    Some(Brain::Steer(s)) => s.mode = mode,
                     _ if id == 0 => state.warn(
                         "ai2_setmovementmode: cannot move the player without ai2_takecontrol 1"
                             .into(),

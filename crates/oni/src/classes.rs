@@ -10,13 +10,26 @@
 //! its model uploaded for rendering.
 
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use oni_schema::files::{CharacterClass, CharacterClassesFile, GameSettingsFile};
+
+use crate::ai::goals::ClassCombat;
+use crate::ai::melee::brain::Difficulty;
+use crate::ai::melee::profile;
+use crate::ai::melee::profile::{Planning, Profile};
+use crate::ai::{perception, ranged};
+use crate::anim::aim;
 use crate::anim::collection::AnimCollection;
 use crate::anim::motion::ClassTuning;
+use crate::decal::Shadow;
+use crate::impacts::ClassSounds;
+use crate::json;
 use crate::skel::{self, Character};
-use crate::world::CharKind;
+use crate::world::anim_particles::ClassPart;
+use crate::world::{anim_particles, CharKind};
 
 /// The classes of one converted game, loaded on demand.
 pub struct Classes {
@@ -25,26 +38,25 @@ pub struct Classes {
     anim_dir: PathBuf,
     /// The level being played (clips introduced later are unavailable).
     level: u16,
-    entries: Vec<oni_schema::files::CharacterClass>,
+    entries: Vec<CharacterClass>,
     collections: HashMap<String, Rc<AnimCollection>>,
     kinds: HashMap<String, CharKind>,
     /// Clips loaded on their own (`clip`).
     singles: HashMap<String, Rc<AnimCollection>>,
     /// AI melee profiles by name.
-    melee: HashMap<String, Rc<crate::ai::melee::profile::Profile>>,
+    melee: HashMap<String, Rc<Profile>>,
     /// The game settings (`common/game_settings.json`).
-    settings: oni_schema::files::GameSettingsFile,
+    settings: GameSettingsFile,
 }
 
 impl Classes {
     /// Opens the class list under the converted-asset root `oni_root`.
-    pub fn open(oni_root: &Path, level: u16) -> std::io::Result<Classes> {
+    pub fn open(oni_root: &Path, level: u16) -> io::Result<Classes> {
         let dir = oni_root.join("common/characters");
-        let melee =
-            crate::ai::melee::profile::load(&dir.join("melee_profiles.json")).unwrap_or_default();
+        let melee = profile::load(&dir.join("melee_profiles.json")).unwrap_or_default();
         let text = std::fs::read_to_string(dir.join("classes.json"))?;
-        let doc: oni_schema::files::CharacterClassesFile = serde_json::from_str(&text)
-            .map_err(|e| std::io::Error::other(format!("classes.json: {e}")))?;
+        let doc: CharacterClassesFile = serde_json::from_str(&text)
+            .map_err(|e| io::Error::other(format!("classes.json: {e}")))?;
         Ok(Classes {
             dir,
             anim_dir: oni_root.join("common/animations"),
@@ -54,7 +66,7 @@ impl Classes {
             kinds: HashMap::new(),
             singles: HashMap::new(),
             melee,
-            settings: crate::json::read_file(oni_root.join("common/game_settings.json")),
+            settings: json::read_file(oni_root.join("common/game_settings.json")),
         })
     }
 
@@ -115,41 +127,39 @@ impl Classes {
                 .and_then(|n| self.melee.get(n))
                 .cloned(),
             daze,
-            perception: crate::ai::perception::Tuning::from_class(c.perception.as_ref()),
-            class_combat: crate::ai::goals::ClassCombat::from_class(c.perception.as_ref()),
+            perception: perception::Tuning::from_class(c.perception.as_ref()),
+            class_combat: ClassCombat::from_class(c.perception.as_ref()),
             death_delete: c
                 .stats
                 .as_ref()
                 .map_or(0, |s| u32::from(s.death_delete_delay)),
-            aiming: Rc::new(crate::anim::aim::load(&c.aiming, &self.anim_dir)),
+            aiming: Rc::new(aim::load(&c.aiming, &self.anim_dir)),
             shooting: Rc::new(
                 c.perception
                     .iter()
                     .flat_map(|p| &p.shooting_skill)
-                    .map(crate::ai::ranged::Skill::from_file)
+                    .map(ranged::Skill::from_file)
                     .collect(),
             ),
             targeting: c
                 .perception
                 .as_ref()
-                .map(|p| crate::ai::ranged::Params::from_file(&p.targeting))
+                .map(|p| ranged::Params::from_file(&p.targeting))
                 .unwrap_or_default(),
-            sounds: Rc::new(crate::impacts::ClassSounds::from_class(&c)),
-            shadow: crate::decal::Shadow::from_class(c.shadow.as_ref()).map(Rc::new),
+            sounds: Rc::new(ClassSounds::from_class(&c)),
+            shadow: Shadow::from_class(c.shadow.as_ref()).map(Rc::new),
             // (Its super particles: those named `super…`, on a body part.)
             super_particles: Rc::new(
-                crate::world::anim_particles::class_particles(&c)
+                anim_particles::class_particles(&c)
                     .into_iter()
                     .filter(|p| p.name.len() >= 5 && p.name[..5].eq_ignore_ascii_case("super"))
                     .filter_map(|p| match p.part {
-                        crate::world::anim_particles::ClassPart::Part(k) if k < 19 => {
-                            Some((p.class, k))
-                        }
+                        ClassPart::Part(k) if k < 19 => Some((p.class, k)),
                         _ => None,
                     })
                     .collect(),
             ),
-            class_particles: Rc::new(crate::world::anim_particles::class_particles(&c)),
+            class_particles: Rc::new(anim_particles::class_particles(&c)),
         };
         if let Some(p) = &kind.melee {
             self.plan(p);
@@ -181,7 +191,7 @@ impl Classes {
     /// Gives melee profile `p` what it plans with: its class's animations
     /// and jumping (`AI2rMelee_PrepareForUse`), once. A class not found (or
     /// without animations) leaves the fighter's own to plan with.
-    fn plan(&mut self, p: &Rc<crate::ai::melee::profile::Profile>) {
+    fn plan(&mut self, p: &Rc<Profile>) {
         if p.plan.get().is_some() {
             return;
         }
@@ -197,7 +207,7 @@ impl Classes {
             return;
         };
         if let Ok(coll) = self.collection(&p.class, coll_name) {
-            let _ = p.plan.set(Rc::new(crate::ai::melee::profile::Planning {
+            let _ = p.plan.set(Rc::new(Planning {
                 coll,
                 tuning: tuning(&c),
             }));
@@ -270,18 +280,18 @@ impl Classes {
     }
 
     /// A melee profile by id (what a placed character names).
-    pub fn melee_by_id(&mut self, id: u16) -> Option<Rc<crate::ai::melee::profile::Profile>> {
+    pub fn melee_by_id(&mut self, id: u16) -> Option<Rc<Profile>> {
         let p = self.melee.values().find(|p| p.id == id).cloned()?;
         self.plan(&p);
         Some(p)
     }
 
     /// The AI's difficulty multipliers for `level` ("easy", "normal", "hard").
-    pub fn difficulty(&self, level: &str) -> crate::ai::melee::brain::Difficulty {
+    pub fn difficulty(&self, level: &str) -> Difficulty {
         let d = &self.settings.difficulty;
         let i = d.levels.iter().position(|v| v == level);
         let pick = |m: &[f32]| i.and_then(|i| m.get(i).copied()).unwrap_or(1.0);
-        crate::ai::melee::brain::Difficulty {
+        Difficulty {
             notice: pick(&d.notice_multiplier),
             dodge: pick(&d.dodge_multiplier),
             block: pick(&d.block_multiplier),
@@ -294,7 +304,7 @@ impl Classes {
 }
 
 /// The movement model's tuning from a class entry's `stats` and `air`.
-fn tuning(c: &oni_schema::files::CharacterClass) -> ClassTuning {
+fn tuning(c: &CharacterClass) -> ClassTuning {
     let mut t = ClassTuning::default();
     if let Some(s) = &c.stats {
         t.fight_mode_duration = s.fight_mode_duration.min(u32::from(u16::MAX)) as u16;

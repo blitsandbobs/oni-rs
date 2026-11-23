@@ -15,6 +15,7 @@
 
 use glam::Vec3;
 
+use crate::geom;
 use crate::quads::{flag, Quad, Quads};
 
 /// A floor faces up more than this (`ONcMinFloorNormalY`).
@@ -152,7 +153,7 @@ impl DoorBox {
     /// Whether the segment from `a` to `b` meets it (either end inside, or
     /// crossing it).
     pub fn meets_segment(&self, a: Vec3, b: Vec3) -> bool {
-        crate::geom::segment_box(a, b - a, self.center, self.axes, -self.half, self.half).is_some()
+        geom::segment_box(a, b - a, self.center, self.axes, -self.half, self.half).is_some()
     }
 
     /// Its six faces: outward normal and corners.
@@ -797,14 +798,7 @@ pub struct Probe {
 /// knees, could go before a wall or a closed door, and where (if anywhere
 /// before that) the floor drops away by more than `drop` — a ledge (a ray
 /// down every 2 units). (An AI's own look; the original's AI uses its grids.)
-pub fn probe(
-    env: &Env,
-    at: Vec3,
-    radius: f32,
-    dir: Vec3,
-    max: f32,
-    drop: f32,
-) -> crate::chrphys::Probe {
+pub fn probe(env: &Env, at: Vec3, radius: f32, dir: Vec3, max: f32, drop: f32) -> Probe {
     const STEP: f32 = 2.0;
     const SAMPLE: f32 = 2.0;
     let dir = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero();
@@ -841,7 +835,7 @@ pub fn probe(
         }
         d += SAMPLE;
     }
-    crate::chrphys::Probe { free, ledge }
+    Probe { free, ledge }
 }
 
 /// What a ray meets first in the level: how far along it (0–1), the
@@ -887,7 +881,7 @@ impl DoorBox {
     /// fraction along it and the face's normal.
     pub fn ray(&self, from: Vec3, ray: Vec3, grow: f32) -> Option<(f32, Vec3)> {
         let half = self.half + Vec3::splat(grow);
-        let (t, normal) = crate::geom::segment_box(from, ray, self.center, self.axes, -half, half)?;
+        let (t, normal) = geom::segment_box(from, ray, self.center, self.axes, -half, half)?;
         Some((t, normal?))
     }
 }

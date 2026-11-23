@@ -6,7 +6,11 @@ use std::rc::Rc;
 use glam::Vec3;
 use serde_json::json;
 
+use super::effect::{Cause, Data, Location, Orientation, Spec};
+use super::glass::{Blast, Pane};
 use super::*;
+use crate::decal;
+use crate::decal::Mesh;
 
 /// A flat floor at y = 0 and one character: a sphere of radius 5 at
 /// `target`.
@@ -128,13 +132,9 @@ impl Host for Fake {
     fn clear(&mut self, _from: Vec3, _to: Vec3) -> bool {
         true
     }
-    fn build_decal(
-        &mut self,
-        quad: Option<u32>,
-        p: &crate::decal::Params,
-    ) -> Option<crate::decal::Mesh> {
+    fn build_decal(&mut self, quad: Option<u32>, p: &decal::Params) -> Option<Mesh> {
         let corners = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
-        Some(crate::decal::Mesh {
+        Some(Mesh {
             quad,
             positions: corners
                 .iter()
@@ -333,7 +333,6 @@ fn an_instant_emitter_fires_one_burst() {
 
 /// A decal's effect at a wall hit (on a floor facing up).
 fn hole(sys: &mut System, name: &str, host: &mut Fake) -> Option<Handle> {
-    use super::effect::{Cause, Data, Location, Orientation, Spec};
     let class = sys.classes.get(name).unwrap();
     let mut data = Data::new(sys.tick, Vec3::ZERO);
     data.cause = Cause::HitWall(Some(0));
@@ -425,7 +424,6 @@ fn a_decal_with_a_lifetime_fades_when_it_runs_out() {
 
 #[test]
 fn a_decal_needs_a_wall_and_a_decal_place() {
-    use super::effect::{Cause, Data, Location, Orientation, Spec};
     let mut sys = System::new(classes());
     let mut host = Fake::default();
     let class = sys.classes.get("hole").unwrap();
@@ -458,7 +456,6 @@ fn a_decal_needs_a_wall_and_a_decal_place() {
 
 #[test]
 fn effect_orientations_fall_back_without_a_cause() {
-    use super::effect::{Cause, Data, Location, Orientation, Spec};
     let mut sys = System::new(classes());
     let mut host = Fake::default();
     let class = sys.classes.get("flash").unwrap();
@@ -665,7 +662,6 @@ fn motion_and_texture_actions_follow_the_original() {
 
 #[test]
 fn broken_glass_bursts_into_shards_over_the_pane_blown_away_from_a_blast() {
-    use super::glass::{Blast, Pane};
     // A 40 × 40 pane upright in z = 0, facing +z.
     let pane = Pane {
         corners: [
@@ -711,7 +707,6 @@ fn broken_glass_bursts_into_shards_over_the_pane_blown_away_from_a_blast() {
 
 #[test]
 fn temporary_particles_go_together() {
-    use super::effect::{Data, Location, Orientation, Spec};
     let mut sys = System::new(classes());
     let mut host = Fake::default();
     let class = sys.classes.get("shard").unwrap();

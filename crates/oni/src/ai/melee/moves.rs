@@ -6,14 +6,18 @@
 
 use std::f32::consts::PI;
 
+use glam::Vec3;
+
 use super::brain::{bearing, distance, relative_turned, Melee, Output, View};
 use super::geometry::{self, Attacker, Miss, Target};
 use super::profile::Move;
 use super::tables::{
     self, Dir, MeleeState, ATTACKS, EVADES, MANEUVERS, POSITIONS, THROWS, TRANSITIONS,
 };
+use crate::angle;
 use crate::anim::input::key as k;
-use crate::anim::types::{flag, var};
+use crate::anim::rules;
+use crate::anim::types::{flag, ty, var};
 
 /// An attack waits for this many ticks left of an uninterruptible clip when
 /// it follows directly, or this many via a shortcut.
@@ -77,7 +81,7 @@ fn busy(me: &View) -> bool {
 fn facing_delta(me: &View, target: &View, dir: Dir) -> f32 {
     let off = dir.offset().unwrap_or(0.0);
     let d = bearing(me, target) - (me.facing + off);
-    (crate::angle::wrap_pi(d)).abs()
+    (angle::wrap_pi(d)).abs()
 }
 
 /// May the current move be cut short by an evasion?
@@ -162,9 +166,9 @@ fn commit(m: &mut Melee) {
 /// attack that must come first), or the table's own.
 fn attack_keys(anim: u16, fixed: Option<(u32, u32)>) -> Option<(u32, u32, u16)> {
     if let Some((hold, press)) = fixed {
-        return Some((hold, press, crate::anim::types::ty::NONE));
+        return Some((hold, press, ty::NONE));
     }
-    crate::anim::rules::fighting()
+    rules::fighting()
         .into_iter()
         .find(|r| r.anim == anim)
         .map(|r| (r.hold, r.press, r.after))
@@ -271,12 +275,12 @@ fn attack(m: &mut Melee, me: &View, target: &View, out: &mut Output, index: usiz
         }
     }
     // A combo follow-up needs its opener.
-    if after != crate::anim::types::ty::NONE && me.motion.last_attack != after {
+    if after != ty::NONE && me.motion.last_attack != after {
         return Step::Abort;
     }
     out.held = hold;
     out.pressed = press;
-    out.fresh_attack = after == crate::anim::types::ty::NONE;
+    out.fresh_attack = after == ty::NONE;
     m.mv.launched = true;
     m.mv.requested = anim;
     m.mv.ticks = 0;
@@ -317,7 +321,7 @@ fn position(
     // strike would land soon enough, then strike.
     // (Any jump counts: the original resolves a directionless jump from the
     // keys held.)
-    let jumping = cur.is_jumping() || me.airborne || me.motion.kind == crate::anim::types::ty::JUMP;
+    let jumping = cur.is_jumping() || me.airborne || me.motion.kind == ty::JUMP;
     if p.jump != tables::JumpKind::None && goal.is_jumping() && jumping {
         if me.airborne && air_strike_ready(m, me, target, p) {
             m.mv.state_index = p.states.len();
@@ -367,7 +371,7 @@ fn position(
                     && super::brain::steer(me, want) != Some(0.0)
                     && super::brain::floor_probe(
                         me,
-                        glam::Vec3::new(want.sin(), 0.0, want.cos()),
+                        Vec3::new(want.sin(), 0.0, want.cos()),
                         distance(me, target),
                         super::brain::fall_danger(me),
                     )
@@ -507,7 +511,7 @@ fn in_reach_after_run_in(m: &Melee, me: &View, target: &View) -> bool {
         let dir = info.dir.and_then(Dir::offset).unwrap_or(0.0);
         let turn = {
             let d = bearing(me, target) - (me.facing + dir);
-            crate::angle::wrap_pi(d)
+            angle::wrap_pi(d)
         };
         let (rel, vel) = relative_turned(me, target, turn);
         let attacker = Attacker {
@@ -695,7 +699,6 @@ fn throw(m: &mut Melee, me: &View, target: &View, out: &mut Output, index: usize
     // (A disarm wants the victim's side for that gun: `AI2iMelee_FindThrow`'s
     // desired variant.)
     out.throw_victim = {
-        use crate::anim::types::var;
         match th.disarm {
             tables::Disarm::Pistol => var::RIGHTY_PISTOL | var::LEFTY_PISTOL,
             tables::Disarm::Rifle => var::RIGHTY_RIFLE | var::LEFTY_RIFLE,
@@ -733,7 +736,7 @@ fn throw(m: &mut Melee, me: &View, target: &View, out: &mut Output, index: usize
     }
     let rel = {
         let d = target.facing - me.facing;
-        (crate::angle::wrap_pi(d)).abs()
+        (angle::wrap_pi(d)).abs()
     };
     if (th.from_behind && rel >= THROW_FACING) || (!th.from_behind && rel <= PI - THROW_FACING) {
         return Step::Abort;

@@ -9,6 +9,8 @@ use std::rc::Rc;
 
 use oni_schema::files;
 
+use crate::json;
+
 /// A class index into [`Classes::list`].
 pub type ClassId = usize;
 
@@ -591,7 +593,7 @@ impl Classes {
 
     /// Loads `particle_classes.json`; empty when missing.
     pub fn load(path: &Path) -> Classes {
-        Classes::from_file(&crate::json::read_file(path))
+        Classes::from_file(&json::read_file(path))
     }
 
     pub fn from_file(doc: &files::ParticleClassesFile) -> Classes {

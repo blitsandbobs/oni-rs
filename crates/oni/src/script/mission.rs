@@ -1,6 +1,10 @@
 //! Scenario functions: the level's own scripts, cutscenes, dialogue and the game flow.
 
 use super::*;
+use crate::ai::Brain;
+use crate::mission::Mission;
+use crate::world::skip::Skip;
+use crate::world::timer;
 
 pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // The level's own scripts (`docs/lua.md`): begins the level (the
@@ -10,8 +14,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def(
         "mission_begin",
         |_, host, (run, save_point): (Option<bool>, Option<i64>)| {
-            let mut m = crate::mission::Mission::load(&host.world.level_dir)
-                .map_err(mlua::Error::runtime)?;
+            let mut m = Mission::load(&host.world.level_dir).map_err(mlua::Error::runtime)?;
             // (`mission_begin(true, n)`: from the level's save point n.)
             if let Some(n) = save_point {
                 m.state
@@ -58,9 +61,11 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // The fighter id of the live scripted character called `name` (its
     // `chr_create` name; case matters), or nil.
     r.def("named", |_, host, name: String| {
-        Ok(host.world.fighters.iter().position(|f| {
-            !f.gone && matches!(&f.brain, Some(crate::ai::Brain::Agent(a)) if a.name == name)
-        }))
+        Ok(host
+            .world
+            .fighters
+            .iter()
+            .position(|f| !f.gone && matches!(&f.brain, Some(Brain::Agent(a)) if a.name == name)))
     })?;
 
     // Plays a level film on fighter `id` (mode "", "fromhere", "interp");
@@ -135,7 +140,6 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // The cutscene skip → mode ("idle" / "starting" / "black" / "skipping" /
     // "fading in") and the screen's black (0–1; nil: none).
     r.def("cutscene_skip", |_, host, ()| {
-        use crate::world::skip::Skip;
         let w = &host.world;
         let mode = match w.cutscene.skip {
             Skip::Idle => "idle",
@@ -182,7 +186,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             Some(t) => (
                 w.timer_text(),
                 Some(t.ticks),
-                Some(if t.mode == crate::world::timer::Mode::On {
+                Some(if t.mode == timer::Mode::On {
                     "on"
                 } else {
                     "fail"

@@ -7,8 +7,9 @@
 //! `source/` the game data and scripts it was made from, `continues.json`
 //! the saved game; the options (`settings.json`) in its config folder.
 
-use oni_convert::source::{self, Problem};
 use std::path::{Path, PathBuf};
+
+use oni_convert::source::{self, Problem};
 
 /// The folders by platform, from the environment `var` gives.
 fn folders(os: &str, var: &dyn Fn(&str) -> Option<PathBuf>) -> Option<(PathBuf, PathBuf)> {

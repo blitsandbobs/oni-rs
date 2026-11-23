@@ -4,6 +4,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use oni_schema::files::TextureAnimationsFile;
+
+use crate::json;
+
 /// An animated texture (`common/texture_animations.json`).
 #[derive(Clone, Debug, Default)]
 pub struct TexAnim {
@@ -62,8 +66,7 @@ impl TexAnim {
 /// The animated textures by file stem, their frames under `oni` (the
 /// converted tree's root).
 pub fn load(oni: &Path) -> HashMap<String, TexAnim> {
-    let doc: oni_schema::files::TextureAnimationsFile =
-        crate::json::read_file(oni.join("common/texture_animations.json"));
+    let doc: TextureAnimationsFile = json::read_file(oni.join("common/texture_animations.json"));
     doc.animations
         .into_iter()
         .filter_map(|(name, a)| {

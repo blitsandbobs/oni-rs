@@ -6,13 +6,15 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use glam::Vec3;
-
-use crate::nav::dynamic::{Blocking, DoorSource, Mode, Obstruction, Obstructions, Sources};
-use crate::nav::Navigation;
+use glam::{Vec2, Vec3};
 
 use super::objects::oflag;
 use super::World;
+use crate::ai::navigate::Navigator;
+use crate::ai::{navigate, Brain};
+use crate::nav::dynamic::{Blocking, DoorSource, Mode, Obstruction, Obstructions, Sources};
+use crate::nav::{grid, plan, LocalProbe, Navigation, Square};
+use crate::{doors, nav};
 
 /// What decides whether a stamp blocks, all but who asks: taken once a
 /// tick (`World::tick_snapshot`), or fresh.
@@ -121,10 +123,7 @@ impl World {
                 .list
                 .iter()
                 .map(|d| {
-                    let open = matches!(
-                        d.state,
-                        crate::doors::State::Opening(_) | crate::doors::State::Open(_)
-                    );
+                    let open = matches!(d.state, doors::State::Opening(_) | doors::State::Open(_));
                     (open || !d.may_open_either_side(), d.manual)
                 })
                 .collect(),
@@ -178,7 +177,7 @@ impl World {
         };
         (0..self.fighters.len())
             .filter(|&j| match b {
-                crate::ai::Brain::Agent(a) => a.paths_through(j, j == 0),
+                Brain::Agent(a) => a.paths_through(j, j == 0),
                 b => {
                     b.navigator().is_some_and(|n| n.ignore == Some(j))
                         || b.melee().is_some_and(|m| m.target == j)
@@ -190,7 +189,7 @@ impl World {
     /// What is stamped at world point `p` (in its room, made now if old),
     /// and whether it blocks fighter `asker` planning a path (as things
     /// stand now).
-    pub fn obstruction_at(&mut self, p: glam::Vec3, asker: usize) -> Option<(Obstruction, bool)> {
+    pub fn obstruction_at(&mut self, p: Vec3, asker: usize) -> Option<(Obstruction, bool)> {
         let nav = self.nav.clone()?;
         let room = nav.room_at(p)?;
         let cell = nav.rooms[room].grid.as_ref()?.cell_of(p.x, p.z)?;
@@ -209,14 +208,9 @@ impl World {
     /// Fighter `id`'s local probe along the floor in direction `dir` up to
     /// `dist`, as its AI's local movement sees it (`AI2rTryLocalMovement`:
     /// obstructions counted, stopping at border 3).
-    pub fn local_probe(
-        &mut self,
-        id: usize,
-        dir: glam::Vec2,
-        dist: f32,
-    ) -> Option<crate::nav::LocalProbe> {
+    pub fn local_probe(&mut self, id: usize, dir: Vec2, dist: f32) -> Option<LocalProbe> {
         let nav = self.nav.clone()?;
-        let from = self.fighters.get(id)?.feet() + glam::Vec3::Y * 2.0;
+        let from = self.fighters.get(id)?.feet() + Vec3::Y * 2.0;
         let snap = self.tick_snapshot();
         let through = self.paths_through(id);
         let view = local_view(
@@ -227,7 +221,7 @@ impl World {
             id,
             through,
         );
-        Some(nav.probe(from, dir, dist, crate::nav::Square::Border3, Some(&view)))
+        Some(nav.probe(from, dir, dist, Square::Border3, Some(&view)))
     }
 
     /// An AI just come into play standing inside an obstruction steps out
@@ -251,10 +245,8 @@ impl World {
             return false;
         };
         let cell = (
-            (((feet.x - g.origin.x) / crate::nav::grid::SQUARE).floor() as i32)
-                .clamp(0, g.width - 1),
-            (((feet.z - g.origin.y) / crate::nav::grid::SQUARE).floor() as i32)
-                .clamp(0, g.height - 1),
+            (((feet.x - g.origin.x) / grid::SQUARE).floor() as i32).clamp(0, g.width - 1),
+            (((feet.z - g.origin.y) / grid::SQUARE).floor() as i32).clamp(0, g.height - 1),
         );
         let snap = self.snapshot();
         let now = self.now as u64;
@@ -289,26 +281,19 @@ impl World {
         );
         let facing = self.fighters[id].facing.facing;
         let step = std::f32::consts::PI / ATTEMPTS as f32;
-        let from = feet + glam::Vec3::Y * 2.0;
+        let from = feet + Vec3::Y * 2.0;
         let found = std::iter::once(0.0)
             .chain((1..=ATTEMPTS).flat_map(|k| [k as f32 * step, -(k as f32) * step]))
             .map(|off| facing + off)
             .find(|&a| {
-                let dir = glam::Vec2::new(a.sin(), a.cos());
-                nav.probe_escaping(
-                    from,
-                    dir,
-                    DISTANCE,
-                    crate::nav::Square::Danger,
-                    Some(&view),
-                    5,
-                )
-                .stopped
-                .is_none()
+                let dir = Vec2::new(a.sin(), a.cos());
+                nav.probe_escaping(from, dir, DISTANCE, Square::Danger, Some(&view), 5)
+                    .stopped
+                    .is_none()
             });
         drop(view);
         let Some(a) = found else { return false };
-        let to = feet + glam::Vec3::new(a.sin(), 0.0, a.cos()) * DISTANCE;
+        let to = feet + Vec3::new(a.sin(), 0.0, a.cos()) * DISTANCE;
         self.teleport(id, to, None);
         true
     }
@@ -327,7 +312,7 @@ impl World {
             if n.retarget && !self.keep_path(&nav, i) {
                 if let Some(n) = self.navigator_of(i) {
                     n.retarget = false;
-                    n.state = crate::ai::navigate::State::Planning;
+                    n.state = navigate::State::Planning;
                 }
             }
             let Some(n) = self.fighters[i].brain.as_ref().and_then(|b| b.navigator()) else {
@@ -341,7 +326,7 @@ impl World {
         }
     }
 
-    fn navigator_of(&mut self, i: usize) -> Option<&mut crate::ai::navigate::Navigator> {
+    fn navigator_of(&mut self, i: usize) -> Option<&mut Navigator> {
         self.fighters[i]
             .brain
             .as_mut()
@@ -351,7 +336,7 @@ impl World {
     /// What blocks fighter `i` planning a path in a room.
     fn planning_view<'a>(
         &'a self,
-        nav: &'a crate::nav::Navigation,
+        nav: &'a nav::Navigation,
         snap: &'a Snapshot,
         i: usize,
     ) -> impl FnMut(usize) -> Option<Blocking> + 'a {
@@ -366,8 +351,7 @@ impl World {
     }
 
     /// A whole new path for fighter `i` (`AI2iPath_MakePath`).
-    fn plan_whole(&mut self, nav: &crate::nav::Navigation, i: usize) {
-        use crate::nav::plan;
+    fn plan_whole(&mut self, nav: &nav::Navigation, i: usize) {
         let now = self.now as u64;
         let from = self.fighters[i].feet();
         let Some(n) = self.fighters[i].brain.as_ref().and_then(|b| b.navigator()) else {
@@ -402,7 +386,7 @@ impl World {
     }
 
     /// The stretch of the room fighter `i` has come into (`AI2iPath_NextNode`).
-    fn plan_leg(&mut self, nav: &crate::nav::Navigation, i: usize) {
+    fn plan_leg(&mut self, nav: &nav::Navigation, i: usize) {
         let now = self.now as u64;
         let from = self.fighters[i].feet();
         let Some(n) = self.fighters[i].brain.as_ref().and_then(|b| b.navigator()) else {
@@ -414,7 +398,7 @@ impl World {
         let snap = self.tick_snapshot();
         let result = {
             let mut view = self.planning_view(nav, &snap, i);
-            crate::nav::plan::leg(nav, &g, k, from, &mut view, careful)
+            plan::leg(nav, &g, k, from, &mut view, careful)
         };
         if let Err(e) = &result {
             eprintln!(
@@ -433,7 +417,7 @@ impl World {
     /// started from and going to the same room — and then its first room's
     /// stretch too, if its ends move little (`AI2iMovementState_AdjustPathPoint`);
     /// else that stretch is planned again. False: it needs a new path.
-    fn keep_path(&mut self, nav: &crate::nav::Navigation, i: usize) -> bool {
+    fn keep_path(&mut self, nav: &nav::Navigation, i: usize) -> bool {
         const MAX_REUSE_TIME: u64 = 90; // AI2cNewPath_MaxReuseTime
         const MAX_REUSE_DIST: f32 = 20.0; // AI2cNewPath_MaxReuseDist
         let now = self.now as u64;
@@ -455,7 +439,7 @@ impl World {
         }
         let (goal, (old_start, old_end), careful) = (n.goal, n.leg_ends, n.careful);
         g.to = goal;
-        let new_end = crate::nav::plan::leg_end(nav, &g, 0, feet);
+        let new_end = plan::leg_end(nav, &g, 0, feet);
         let snap = self.tick_snapshot();
         let grid_ok = {
             let mut view = self.planning_view(nav, &snap, i);
@@ -473,7 +457,7 @@ impl World {
         // The rooms kept; the first room's stretch planned again.
         let result = {
             let mut view = self.planning_view(nav, &snap, i);
-            crate::nav::plan::leg(nav, &g, 0, feet, &mut view, careful)
+            plan::leg(nav, &g, 0, feet, &mut view, careful)
         };
         if let Some(n) = self.navigator_of(i) {
             n.global = Some(g);
@@ -489,7 +473,7 @@ impl World {
 /// never, else if the grid line between is clear (no worse than border 2,
 /// no escaping).
 fn adjust_point(
-    nav: &crate::nav::Navigation,
+    nav: &nav::Navigation,
     room: usize,
     old: Vec3,
     new: Vec3,
@@ -510,7 +494,7 @@ fn adjust_point(
     let (Some(a), Some(b)) = (g.cell_of(old.x, old.z), g.cell_of(new.x, new.z)) else {
         return false;
     };
-    let line = crate::nav::grid::line(g, a, b, crate::nav::Square::Border2, 3, blocked);
+    let line = grid::line(g, a, b, Square::Border2, 3, blocked);
     line.reached && !line.escaping
 }
 

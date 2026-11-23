@@ -1,6 +1,9 @@
 //! Scenario functions: any fighter: spawning, inspecting, test hooks.
 
 use super::*;
+use crate::ai::Brain;
+use crate::control::Facing;
+use crate::mission;
 
 pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // Whether fighter `id` is still in the level (not removed).
@@ -43,7 +46,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // Test hook: turn any fighter to an absolute yaw (body and target).
     r.def("set_facing", |_, host, (id, deg): (usize, f32)| {
         if let Some(f) = host.world.fighters.get_mut(id) {
-            f.facing = crate::control::Facing::new(deg.to_radians());
+            f.facing = Facing::new(deg.to_radians());
         }
         Ok(())
     })?;
@@ -113,7 +116,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def("boss_of", |_, host, id: usize| {
         Ok(
             match host.world.fighters.get(id).and_then(|f| f.brain.as_ref()) {
-                Some(crate::ai::Brain::Agent(a)) => a.boss_mode().map(|m| format!("{m:?}")),
+                Some(Brain::Agent(a)) => a.boss_mode().map(|m| format!("{m:?}")),
                 _ => None,
             },
         )
@@ -169,7 +172,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .find(|c| c.name.eq_ignore_ascii_case(&name))
             .cloned()
             .ok_or_else(|| mlua::Error::runtime(format!("no placed character {name:?}")))?;
-        let id = crate::mission::spawn_placed(&mut *host, &placed).map_err(mlua::Error::runtime)?;
+        let id = mission::spawn_placed(&mut *host, &placed).map_err(mlua::Error::runtime)?;
         Ok(id as u32)
     })?;
 

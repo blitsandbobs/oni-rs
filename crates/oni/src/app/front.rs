@@ -6,10 +6,16 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use glam::{Mat4, Vec3};
 use winit::keyboard::KeyCode;
 
 use super::{mission_level, State};
+use crate::audio::{output, Audio};
+use crate::game::Continue;
 use crate::hud::menu::{self, Action, Data, Key, MainMenu, Window};
+use crate::quirks::Quirks;
+use crate::render::OverlayDraw;
+use crate::{display, game, settings};
 
 /// The main menu's music (`OScMusicScore_Win`).
 const MUSIC: &str = "main_menu_win";
@@ -27,13 +33,9 @@ pub(super) struct Front {
     pub menu: Option<MainMenu>,
     pub oni_root: PathBuf,
     /// The player's options (`settings.json`).
-    pub user: crate::settings::Settings,
+    pub user: settings::Settings,
     /// The menus' sound with no level: its engine, output, real time banked.
-    audio: Option<(
-        crate::audio::Audio,
-        Option<crate::audio::output::Output>,
-        f32,
-    )>,
+    audio: Option<(Audio, Option<output::Output>, f32)>,
     /// What to do once the music has faded (`ONiOGU_MainMenu_FadeMusic`).
     pending: Option<(Action, Instant)>,
     /// The left button down (for drags).
@@ -43,7 +45,7 @@ pub(super) struct Front {
 }
 
 impl Front {
-    pub fn new(oni_root: PathBuf, user: crate::settings::Settings, started_here: bool) -> Front {
+    pub fn new(oni_root: PathBuf, user: settings::Settings, started_here: bool) -> Front {
         Front {
             data: Data::load(&oni_root.join("common")),
             menu: None,
@@ -80,7 +82,7 @@ impl State {
     }
 
     /// The sound the menu plays through: the level's, else its own.
-    fn menu_audio(&mut self) -> Option<&mut crate::audio::Audio> {
+    fn menu_audio(&mut self) -> Option<&mut Audio> {
         if let Some(pw) = self.play.as_mut() {
             return Some(&mut pw.world.audio);
         }
@@ -93,9 +95,9 @@ impl State {
     pub(super) fn open_menu(&mut self) {
         let in_game = self.play.is_some();
         let quirks = if self.settings.faithful {
-            crate::quirks::Quirks::FAITHFUL
+            Quirks::FAITHFUL
         } else {
-            crate::quirks::Quirks::FIXED
+            Quirks::FIXED
         };
         let Some(front) = self.front.as_mut() else {
             return;
@@ -108,12 +110,12 @@ impl State {
         menu.quirks = quirks;
         // (The window as it is now, the sizes its display offers.)
         menu.settings.set_display(&self.display);
-        menu.resolutions = crate::display::resolutions(self.window.current_monitor().as_ref());
+        menu.resolutions = display::resolutions(self.window.current_monitor().as_ref());
         front.menu = Some(menu);
         if !in_game && front.audio.is_none() {
             let common = front.oni_root.join("common");
-            let mut audio = crate::audio::Audio::menus(&common);
-            let output = crate::audio::output::Output::open(audio.mixer.clone());
+            let mut audio = Audio::menus(&common);
+            let output = output::Output::open(audio.mixer.clone());
             audio.realtime = output.is_some();
             audio.set_volume(front.user.overall_volume);
             front.audio = Some((audio, output, 0.0));
@@ -157,7 +159,7 @@ impl State {
             let Some(front) = self.front.as_mut() else {
                 return;
             };
-            let rows = || crate::game::load_rows(&front.data.levels, &front.oni_root);
+            let rows = || game::load_rows(&front.data.levels, &front.oni_root);
             let Some(menu) = front.menu.as_mut() else {
                 return;
             };
@@ -334,14 +336,14 @@ impl State {
         match action {
             Action::Quit => self.quit = true,
             Action::NewGame { faithful } => {
-                crate::game::set_game_faithful(faithful);
+                game::set_game_faithful(faithful);
                 self.start_level(1, 0, None, faithful);
             }
             Action::Load { level, save_point } => {
                 let saved = (save_point > 0)
-                    .then(|| crate::game::load_continue(level, save_point))
+                    .then(|| game::load_continue(level, save_point))
                     .flatten();
-                self.start_level(level, save_point, saved, crate::game::game_faithful());
+                self.start_level(level, save_point, saved, game::game_faithful());
             }
             _ => {}
         }
@@ -353,7 +355,7 @@ impl State {
         &mut self,
         level: u16,
         save_point: i64,
-        saved: Option<crate::game::Continue>,
+        saved: Option<Continue>,
         faithful: bool,
     ) {
         let Some(front) = self.front.as_mut() else {
@@ -387,7 +389,7 @@ impl State {
         root: &Path,
         level: u16,
         save_point: i64,
-        saved: Option<crate::game::Continue>,
+        saved: Option<Continue>,
     ) -> Result<(), String> {
         let format = self.config.format;
         let scale = self.ui_scale();
@@ -405,7 +407,7 @@ impl State {
             };
             d.set_progress(PROGRESS_BAR, percent);
             let (w, h) = (config.width as f32 / scale, config.height as f32 / scale);
-            let mut overlay = vec![crate::render::OverlayDraw {
+            let mut overlay = vec![OverlayDraw {
                 texture: None,
                 tris: super::quad([0.0, 0.0, w, h]),
                 color: [0.0, 0.0, 0.0, 1.0],
@@ -424,10 +426,10 @@ impl State {
                 &view,
                 config.width,
                 config.height,
-                glam::Mat4::IDENTITY,
+                Mat4::IDENTITY,
                 &[],
-                glam::Vec3::X,
-                glam::Vec3::Y,
+                Vec3::X,
+                Vec3::Y,
             );
             frame.present();
         };
@@ -448,7 +450,7 @@ impl State {
     }
 
     /// The menu drawn over everything.
-    pub(super) fn menu_overlay(&self) -> Option<Vec<crate::render::OverlayDraw>> {
+    pub(super) fn menu_overlay(&self) -> Option<Vec<OverlayDraw>> {
         let front = self.front.as_ref()?;
         let menu = front.menu.as_ref()?;
         let (w, h) = self.screen();

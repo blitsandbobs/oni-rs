@@ -4,9 +4,12 @@
 //! the shield's display amount and how long a character has been
 //! invisible (`WPrInventory_Update`).
 
-use glam::Vec3;
+use glam::{Mat3, Mat4, Vec3};
 
 use super::World;
+use crate::anim::types::ty;
+use crate::p3::effect::{Location, Orientation};
+use crate::p3::{effect, event, owner};
 
 /// Body parts.
 pub const PARTS: usize = 19;
@@ -210,7 +213,6 @@ impl World {
         // A teleport's fade (`ONrCharacter_Invis_Update`): out over the
         // teleport-in clip from its action frame; back in over the
         // teleport-out up to its action frame (Q20: as shipped, never).
-        use crate::anim::types::ty;
         let (kind, frame) = (f.motion.kind, f32::from(f.motion.frame));
         let c = f.motion.current();
         let action = f32::from(c.action_frame.unwrap_or(0));
@@ -247,7 +249,6 @@ impl World {
     /// a tick, down 0.06; while it has any, its super particles (the class's
     /// `super…` ones, each on its body part) run. Dead, they go.
     pub(super) fn super_tick(&mut self, who: usize) {
-        use crate::p3::{event, owner};
         let Some(f) = self.fighters.get_mut(who) else {
             return;
         };
@@ -296,17 +297,15 @@ impl World {
                 let Some(attach) = self.fighters[who].part_matrix(*part) else {
                     continue;
                 };
-                let spec = crate::p3::effect::Spec {
+                let spec = effect::Spec {
                     class: id,
-                    orientation: crate::p3::effect::Orientation::Unchanged,
-                    location: crate::p3::effect::Location::Default,
+                    orientation: Orientation::Unchanged,
+                    location: Location::Default,
                 };
-                let mut data = crate::p3::effect::Data::new(
-                    self.armory.particles.tick,
-                    centre.unwrap_or(Vec3::ZERO),
-                );
+                let mut data =
+                    effect::Data::new(self.armory.particles.tick, centre.unwrap_or(Vec3::ZERO));
                 data.owner = owner::CHARACTER_MELEE | who as u32;
-                data.parent_orientation = Some(glam::Mat3::IDENTITY);
+                data.parent_orientation = Some(Mat3::IDENTITY);
                 data.attach = Some(attach);
                 if let Some(h) = self.create_effect(&spec, &data) {
                     handles.push(h);
@@ -333,7 +332,7 @@ impl World {
         let Some(f) = self.fighters.get(who) else {
             return;
         };
-        if f.motion.kind != crate::anim::types::ty::TELEPORT_OUT {
+        if f.motion.kind != ty::TELEPORT_OUT {
             return;
         }
         let Some((at, facing)) = self.fighters[who].teleport_dest.take() else {
@@ -377,12 +376,7 @@ impl World {}
 /// `ONrCharacter_FindParts`: the body parts whose bounds come within
 /// `radius` of `at` (a mask), given each part's world matrix and bounding
 /// sphere (centre in the part's frame, radius).
-pub fn parts_near(
-    bones: &[glam::Mat4],
-    spheres: &[Option<(Vec3, f32)>],
-    at: Vec3,
-    radius: f32,
-) -> u32 {
+pub fn parts_near(bones: &[Mat4], spheres: &[Option<(Vec3, f32)>], at: Vec3, radius: f32) -> u32 {
     let mut mask = 0;
     for (k, (m, s)) in bones.iter().zip(spheres).enumerate().take(PARTS) {
         let Some((centre, r)) = s else { continue };

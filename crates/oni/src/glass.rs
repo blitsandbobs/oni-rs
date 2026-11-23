@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use glam::Vec3;
 
 use crate::quads::{flag, Quads};
+use crate::Mesh;
 
 /// A breakable glass pane.
 pub struct Pane {
@@ -29,7 +30,7 @@ pub struct Glass {
 impl Glass {
     /// The level's panes (`crate::glass_parts`: quad, part reference,
     /// geometry), solid until broken.
-    pub fn new(panes: Vec<(u32, Option<u32>, crate::Mesh)>) -> Glass {
+    pub fn new(panes: Vec<(u32, Option<u32>, Mesh)>) -> Glass {
         let panes = panes
             .into_iter()
             .map(|(quad, env_ref, mesh)| {

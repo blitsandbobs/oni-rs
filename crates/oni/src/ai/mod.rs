@@ -22,8 +22,13 @@ use std::f32::consts::{PI, TAU};
 
 use glam::Vec3;
 
+use crate::angle;
 use crate::anim::input::key;
+use crate::anim::input::key::{FORWARD, KICK, PUNCH};
 use crate::control::Facing;
+use crate::quirks::Quirks;
+
+pub(crate) use crate::angle::relative;
 
 /// The most an AI turns its body per tick (radians) at nimbleness 1
 /// (`AI2cExecutor_MaxDeltaFacingPerFrame`).
@@ -141,11 +146,9 @@ pub fn execute(orders: Orders, facing: &mut Facing, turning: Turning) -> u32 {
     keys
 }
 
-pub(crate) use crate::angle::relative;
-
 /// The body yaw that faces from `from` toward `to` (on the ground plane).
 pub fn yaw_toward(from: Vec3, to: Vec3) -> f32 {
-    crate::angle::yaw_of(to - from)
+    angle::yaw_of(to - from)
 }
 
 /// Follows a list of points on the ground: turns toward the next one, runs
@@ -264,7 +267,7 @@ pub struct Senses {
     pub now: u64,
     /// Its class's turning nimbleness (`ai2_behavior.turning_nimbleness`).
     pub nimbleness: f32,
-    pub quirks: crate::quirks::Quirks,
+    pub quirks: Quirks,
 }
 
 /// What drives a non-player character.
@@ -483,8 +486,6 @@ impl Brain {
 }
 
 // --- sparring ------------------------------------------------------------------
-
-use crate::anim::input::key::{FORWARD, KICK, PUNCH};
 
 /// Closer than this, the sparring partner stops approaching (bodies touch at
 /// roughly 6 units, and walking into the opponent is blocked anyway)…

@@ -25,18 +25,29 @@ mod ui;
 mod weapons;
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Instant;
 
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use mlua::Lua;
 
+use crate::ai::melee::profile::Profile;
+use crate::anim::collection::AnimCollection;
 use crate::anim::input::key;
+use crate::app::launcher::Launcher;
 use crate::classes::Classes;
+use crate::frame::WorldFrame;
+use crate::gltf::Scene;
+use crate::hud::menu;
+use crate::hud::menu::{MainMenu, Window};
+use crate::mission::{Host, Mission};
+use crate::opening::Opening;
+use crate::particles::Particle;
 use crate::quirks::Quirks;
 use crate::render::{Gpu, Renderer};
 use crate::world::{CharKind, World};
-use crate::CharView;
+use crate::{display, frame, opening, Cast, CharView};
 
 /// Everything a script drives: one level, a world of fighters, a camera, and a
 /// reusable offscreen renderer.
@@ -44,7 +55,7 @@ struct ScriptHost {
     gpu: Gpu,
     renderer: Renderer,
     format: wgpu::TextureFormat,
-    scene: crate::gltf::Scene,
+    scene: Scene,
     world: World,
     /// The character classes, loaded (and uploaded) on demand.
     classes: Classes,
@@ -61,31 +72,31 @@ struct ScriptHost {
     eye: Option<Vec3>,
     target: Option<Vec3>,
     /// The level's own scripts, once begun (`mission_begin()`).
-    mission: Option<crate::mission::Mission>,
+    mission: Option<Mission>,
     /// The converted assets' root (`…/oni`).
-    oni_root: std::path::PathBuf,
+    oni_root: PathBuf,
     /// The main menu up (`menu_open`), and its data.
-    menu: Option<(crate::hud::menu::Data, crate::hud::menu::MainMenu)>,
+    menu: Option<(menu::Data, MainMenu)>,
     /// Where `menu_press()` holds the left button down (screen, 640 × 480),
     /// and the timer's clock it advances (`menu_timer`).
-    menu_held: Option<([f32; 2], std::time::Instant)>,
+    menu_held: Option<([f32; 2], Instant)>,
     /// The level-load dialog shown alone (`menu_loading`).
-    loading: Option<(crate::hud::menu::Data, crate::hud::menu::Window)>,
+    loading: Option<(menu::Data, Window)>,
     /// The launcher shown (`launcher_show`).
-    launcher: Option<crate::app::launcher::Launcher>,
+    launcher: Option<Launcher>,
 }
 
-impl crate::mission::Host for ScriptHost {
+impl Host for ScriptHost {
     fn world(&mut self) -> &mut World {
         &mut self.world
     }
     fn kind(&mut self, class: &str) -> Result<CharKind, String> {
         ScriptHost::kind(self, class)
     }
-    fn melee(&mut self, id: u16) -> Option<Rc<crate::ai::melee::profile::Profile>> {
+    fn melee(&mut self, id: u16) -> Option<Rc<Profile>> {
         self.classes.melee_by_id(id)
     }
-    fn clip(&mut self, name: &str) -> Option<std::rc::Rc<crate::anim::collection::AnimCollection>> {
+    fn clip(&mut self, name: &str) -> Option<Rc<AnimCollection>> {
         self.classes.clip(name)
     }
     fn classes(&self) -> Option<&Classes> {
@@ -95,11 +106,11 @@ impl crate::mission::Host for ScriptHost {
 
 impl ScriptHost {
     fn new(
-        scene: crate::gltf::Scene,
+        scene: Scene,
         charview: CharView,
-        particles: &[crate::particles::Particle],
+        particles: &[Particle],
         mut classes: Classes,
-        cast: crate::Cast,
+        cast: Cast,
         faithful: bool,
     ) -> Result<Self, String> {
         let gpu = pollster::block_on(Gpu::new(None));
@@ -108,12 +119,12 @@ impl ScriptHost {
         let mut renderer = Renderer::new(&gpu, &scene, particles, format);
         let kind = classes.kind(&cast.player, |ch| renderer.add_character(&gpu, ch))?;
         // Player = fighter 0, facing +Z.
-        let world = crate::opening::open_world(
+        let world = opening::open_world(
             &gpu,
             &mut renderer,
             &scene,
             &mut classes,
-            crate::opening::Opening {
+            Opening {
                 level_dir: &cast.level_dir,
                 faithful,
                 difficulty: &cast.difficulty,
@@ -212,21 +223,21 @@ impl ScriptHost {
             _ => {}
         }
         // (The 2D screens scaled as the game scales them, #97.)
-        let ui = crate::display::ui_scale(None, h, 1.0);
+        let ui = display::ui_scale(None, h, 1.0);
         let (uw, uh) = (w as f32 / ui, h as f32 / ui);
         self.renderer.overlay = match (&self.loading, &self.menu) {
             _ if self.launcher.is_some() => {
                 let l = self.launcher.as_mut().expect("shown");
                 l.draw(&mut self.renderer, &self.gpu, uw, uh, ui)
             }
-            (Some((data, d)), _) => std::iter::once(crate::frame::black(uw, uh, 1.0))
+            (Some((data, d)), _) => std::iter::once(frame::black(uw, uh, 1.0))
                 .chain(d.draw(&data.look, uw, uh))
                 .collect(),
             (None, Some((data, m))) => m.draw(data, uw, uh),
-            (None, None) => crate::frame::world_overlay(&mut self.world, uw, uh),
+            (None, None) => frame::world_overlay(&mut self.world, uw, uh),
         };
         self.renderer.overlay_size = [uw, uh];
-        let frame = crate::frame::WorldFrame::build(
+        let frame = WorldFrame::build(
             &self.world,
             &mut self.renderer,
             &self.gpu,
@@ -251,11 +262,11 @@ impl ScriptHost {
 /// Runs a Lua scenario script headlessly against the given level + character.
 pub fn run_script(
     path: &Path,
-    scene: crate::gltf::Scene,
+    scene: Scene,
     charview: CharView,
-    particles: Vec<crate::particles::Particle>,
+    particles: Vec<Particle>,
     classes: Option<Classes>,
-    cast: crate::Cast,
+    cast: Cast,
     faithful: bool,
 ) {
     let Some(classes) = classes else {
@@ -307,7 +318,7 @@ fn register(lua: &Lua, host: &Rc<RefCell<ScriptHost>>) -> mlua::Result<()> {
 }
 
 /// A matrix as Lua sees it: its axes and place.
-fn mat(lua: &mlua::Lua, m: glam::Mat4) -> mlua::Result<mlua::Table> {
+fn mat(lua: &mlua::Lua, m: Mat4) -> mlua::Result<mlua::Table> {
     let t = lua.create_table()?;
     for (k, c) in [
         ("x", m.x_axis),

@@ -2,7 +2,13 @@
 //! fog, decals, sprites, overlays, character and model draws, magic
 //! effects. (`render.rs` draws them.)
 
-use glam::Mat4;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use glam::{Mat4, Vec3};
+
+use crate::decal::Mesh;
 
 /// The fog (`gl_fog_*`): linear in screen depth between
 /// its start and end (−1 near, 1 far), toward its colour.
@@ -28,9 +34,9 @@ impl Default for Fog {
 /// triangles over the level, lit corners (RGB, 0–1), its opacity, texture,
 /// and whether the texture glows (additive).
 pub struct DecalDraw {
-    pub positions: std::rc::Rc<crate::decal::Mesh>,
+    pub positions: Rc<Mesh>,
     pub alpha: f32,
-    pub texture: std::path::PathBuf,
+    pub texture: PathBuf,
     pub additive: bool,
 }
 
@@ -38,7 +44,7 @@ pub struct DecalDraw {
 /// stretched along its flight — the direction its x runs; else it faces the
 /// camera.
 pub struct Sprite {
-    pub at: glam::Vec3,
+    pub at: Vec3,
     pub size: [f32; 2],
     /// How it lies (`MSrGeomContext_Method_Sprite_Draw`).
     pub mode: SpriteMode,
@@ -46,7 +52,7 @@ pub struct Sprite {
     pub rotation: f32,
     /// Its colour (tint × alpha: additive).
     pub color: [f32; 3],
-    pub texture: std::path::PathBuf,
+    pub texture: PathBuf,
     /// A contrail (with an axis): the texture's u across it, v along it
     /// (`M3rContrail_Draw`), where a sprite has u along its axis.
     pub contrail: bool,
@@ -59,15 +65,15 @@ pub struct Sprite {
 pub enum SpriteMode {
     /// Given outright: four corners in order round the quad, each with its
     /// texture coordinate and colour (a contrail's link, `M3rContrail_Draw`).
-    Quad([(glam::Vec3, [f32; 2], [f32; 3]); 4]),
+    Quad([(Vec3, [f32; 2], [f32; 3]); 4]),
     /// Facing the camera: the screen's X and Y.
     Facing,
     /// Facing the camera, turned on screen toward this direction.
-    Rotated(glam::Vec3),
+    Rotated(Vec3),
     /// Along this direction, turned about it to face the camera.
-    Billboard(glam::Vec3),
+    Billboard(Vec3),
     /// Lying along these two axes (arrow, flat, discus).
-    Fixed([glam::Vec3; 2]),
+    Fixed([Vec3; 2]),
 }
 
 /// The overlay texture name that draws the movie's picture.
@@ -78,7 +84,7 @@ pub const MOVIE_TEXTURE: &str = "<movie>";
 /// plain), tinted by `color` (RGBA, 0–1).
 #[derive(Clone, Debug)]
 pub struct OverlayDraw {
-    pub texture: Option<std::path::PathBuf>,
+    pub texture: Option<PathBuf>,
     pub tris: Vec<[f32; 4]>,
     pub color: [f32; 4],
     /// Added to what is behind (a texture flagged additive) rather than
@@ -119,7 +125,7 @@ pub enum MagicKind {
 pub struct MagicDraw {
     pub model: usize,
     pub bones: Vec<Mat4>,
-    pub texture: std::path::PathBuf,
+    pub texture: PathBuf,
     pub kind: MagicKind,
     pub alpha: [f32; 19],
     pub time: u32,
@@ -133,31 +139,31 @@ pub struct Scene {
     pub jello: Vec<u32>,
     /// The door leaves (object id, leaf) drawn see-through this frame: open
     /// or moving, in the camera's way (as objects: 31 of 255).
-    pub jello_doors: std::collections::HashSet<(u32, u8)>,
+    pub jello_doors: HashSet<(u32, u8)>,
     /// This frame's decals, in drawing order.
     pub decals: Vec<DecalDraw>,
     /// How each moving door leaf (object id, leaf) has moved from closed.
-    pub door_motion: std::collections::HashMap<(u32, u8), Mat4>,
+    pub door_motion: HashMap<(u32, u8), Mat4>,
     /// Level parts scripts have hidden (`env_show` references).
-    pub hidden_refs: std::collections::HashSet<u32>,
+    pub hidden_refs: HashSet<u32>,
     /// Broken glass panes (by quad) — not drawn.
-    pub broken_glass: std::collections::HashSet<u32>,
+    pub broken_glass: HashSet<u32>,
     /// Laser beams to draw this frame (from, to, colour): thin glowing
     /// strips facing the camera.
-    pub beams: Vec<(glam::Vec3, glam::Vec3, [f32; 3])>,
+    pub beams: Vec<(Vec3, Vec3, [f32; 3])>,
     /// Particles to draw this frame (glowing sprites).
     pub sprites: Vec<Sprite>,
     /// This frame's magic effects (shields, invisibility).
     pub magic: Vec<MagicDraw>,
     /// Level parts shaded flat by script reference (`env_shade`).
-    pub env_shades: std::collections::HashMap<u32, [f32; 3]>,
+    pub env_shades: HashMap<u32, [f32; 3]>,
     /// Each door's flat shade (object id): its leaves and level quads lit
     /// flat in it (`OBJtOSD_Door.shade`).
-    pub door_shades: std::collections::HashMap<u32, [f32; 3]>,
+    pub door_shades: HashMap<u32, [f32; 3]>,
     /// The game time this frame (ticks): what the textures animate by.
     pub anim_time: u32,
     /// Where the camera is this frame (billboard sprites turn toward it).
-    pub eye: glam::Vec3,
+    pub eye: Vec3,
     /// This frame's fog.
     pub fog: Fog,
 }

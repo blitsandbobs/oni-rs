@@ -5,6 +5,10 @@
 
 use std::path::Path;
 
+use oni_schema::files::{HelpRing, HudHelpFile};
+
+use crate::json;
+
 /// One side's overlay: its texture, and where its middle sits from the
 /// ring's centre.
 #[derive(Clone, Debug, Default)]
@@ -38,10 +42,9 @@ pub const TEXT_COLOR: u32 = 0x00FF00;
 
 impl Help {
     pub fn load(common: &Path) -> Option<Help> {
-        let doc: oni_schema::files::HudHelpFile =
-            crate::json::read_some(common.join("hud_help.json"))?;
+        let doc: HudHelpFile = json::read_some(common.join("hud_help.json"))?;
         let pair = |v: [i16; 2]| v.map(i32::from);
-        let side = |v: &oni_schema::files::HelpRing| Side {
+        let side = |v: &HelpRing| Side {
             texture: v.texture.clone(),
             offset: pair(v.offset),
         };

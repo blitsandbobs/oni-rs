@@ -15,9 +15,11 @@
 use std::path::Path;
 
 use glam::Vec3;
+use oni_schema::files::SoundObjectsFile;
 
 use super::system::LOW;
 use super::Audio;
+use crate::json;
 use crate::quads::Quads as Sight;
 
 /// The box fades' length (ticks).
@@ -74,8 +76,7 @@ impl SoundObject {
 
 /// Loads a level's sound objects (`levels/NN/sounds.json`).
 pub(super) fn load(level_dir: &Path) -> Vec<SoundObject> {
-    let j: oni_schema::files::SoundObjectsFile =
-        crate::json::read_file(level_dir.join("sounds.json"));
+    let j: SoundObjectsFile = json::read_file(level_dir.join("sounds.json"));
     j.objects
         .iter()
         .enumerate()

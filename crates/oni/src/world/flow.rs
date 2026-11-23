@@ -3,7 +3,7 @@
 //! (`save_game` keeps the player; `restore_game` puts them back).
 
 use super::World;
-use crate::game::Continue;
+use crate::game::{Continue, Persist};
 
 /// Where the level stands: its outcome (`win`: true, `lose`: false), a
 /// splash screen a script asked for, the save point kept, and what the
@@ -64,7 +64,7 @@ impl World {
         if self.progress.persist_continues {
             if let Some(c) = self.progress.saved.as_ref() {
                 self.persist
-                    .push(crate::game::Persist::Continue(self.hud.level, c.clone()));
+                    .push(Persist::Continue(self.hud.level, c.clone()));
             }
         }
     }

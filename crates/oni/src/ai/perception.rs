@@ -4,7 +4,17 @@
 //! it is (its **alert** level). The world feeds it stimuli
 //! (`World::perceive`); the vision cone test lives here.
 
+use std::cmp;
+use std::cmp::Ordering;
+use std::rc::Rc;
+use std::sync::atomic;
+use std::sync::atomic::AtomicBool;
+
 use glam::Vec3;
+use oni_schema::files::ClassPerception;
+use Relation::{Friend, Hostile};
+
+use crate::world::vocal;
 
 /// How sure a character is about a contact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -146,9 +156,8 @@ impl Team {
     /// the Syndicate is hostile to nearly everyone, who are mostly only
     /// neutral to it).
     pub fn regards(self, other: Team) -> Relation {
-        use Relation::{Friend, Hostile};
         use Team::*;
-        if LAST_MAN_STANDING.load(std::sync::atomic::Ordering::Relaxed) {
+        if LAST_MAN_STANDING.load(atomic::Ordering::Relaxed) {
             return Hostile;
         }
         if self == other || self == Switzerland || other == Switzerland {
@@ -169,8 +178,7 @@ impl Team {
 
 /// Everyone hostile to everyone (`AI2gLastManStanding`: the
 /// `reservoirdogs` cheat), the world's cheat state each tick.
-pub static LAST_MAN_STANDING: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+pub static LAST_MAN_STANDING: AtomicBool = AtomicBool::new(false);
 
 /// A class's perception tuning (`classes.json` `perception`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -212,7 +220,7 @@ impl Default for Tuning {
 
 impl Tuning {
     /// A class's (`classes.json`'s `perception`; none: the defaults).
-    pub fn from_class(p: Option<&oni_schema::files::ClassPerception>) -> Tuning {
+    pub fn from_class(p: Option<&ClassPerception>) -> Tuning {
         let base = Tuning::default();
         let Some(p) = p else {
             return Tuning {
@@ -401,7 +409,7 @@ pub struct Perception {
     /// boss battle is on (`ai2_boss_battle`) — which characters are bosses:
     /// bosses go after bosses, the rest after the rest.
     pub boss: bool,
-    pub boss_battle: Option<std::rc::Rc<Vec<bool>>>,
+    pub boss_battle: Option<Rc<Vec<bool>>>,
     /// Sees nothing (`ai2_makeblind`) / hears nothing (`ai2_makedeaf`).
     pub blind: bool,
     pub deaf: bool,
@@ -432,7 +440,7 @@ impl Perception {
         if self.alert_vocal_timer > 0 {
             self.alert_vocal_timer -= 1;
             if self.alert_vocal_timer == 0 {
-                self.vocals.push(crate::world::vocal::ALERT);
+                self.vocals.push(vocal::ALERT);
                 self.said_alert = true;
             }
         }
@@ -617,8 +625,7 @@ impl Perception {
     /// `AI2rKnowledge_CompareFunc` as this AI ranks them: in a boss battle,
     /// one of its own kind (boss or not) first — dropping it only once
     /// forgotten — then [`compare`]'s order.
-    pub fn compare(&self, a: &Contact, b: &Contact) -> std::cmp::Ordering {
-        use std::cmp::Ordering;
+    pub fn compare(&self, a: &Contact, b: &Contact) -> cmp::Ordering {
         let preference = match (&self.boss_battle, a.who, b.who) {
             (Some(bosses), Some(x), Some(y)) => {
                 let (bx, by) = (
@@ -712,7 +719,7 @@ impl Perception {
                 // it doesn't come to a fight first.
                 if !self.said_alert {
                     if startled || level == Alert::Combat {
-                        self.vocals.push(crate::world::vocal::STARTLE);
+                        self.vocals.push(vocal::STARTLE);
                         self.alert_vocal_timer = 0;
                         self.said_alert = true;
                     } else if self.alert_vocal_timer == 0 {
@@ -849,7 +856,7 @@ impl Perception {
 }
 
 /// How two contacts rank: `Less` when `a` comes first (more important).
-pub fn compare(a: &Contact, b: &Contact) -> std::cmp::Ordering {
+pub fn compare(a: &Contact, b: &Contact) -> cmp::Ordering {
     let solid = |c: &Contact| c.strength >= Strength::Strong;
     solid(b)
         .cmp(&solid(a))

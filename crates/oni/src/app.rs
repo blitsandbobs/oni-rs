@@ -4,30 +4,49 @@
 //! faster, Esc to quit.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use glam::{Mat4, Vec3};
+use oni_config::{Action, Bindings, InputTuning, Key};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+use crate::ai::melee::profile::Profile;
+use crate::ai::{Brain, Spar};
+use crate::anim::collection::AnimCollection;
+use crate::anim::input::key;
+use crate::audio::mixer::{Clip, Law, Mixer, Play, Side, Voice};
+use crate::audio::{output, Audio};
 use crate::camera::Camera;
+use crate::classes::Classes;
+use crate::display::{Display, Overrides};
+use crate::frame::{quad, WorldFrame};
+use crate::game::{next_level, splash_texture, After, Continue, Splash};
 use crate::gltf::Scene;
+use crate::mission::{Host, Mission};
+use crate::movie::Movie;
+use crate::opening::Opening;
+use crate::particles::Particle;
+use crate::render::{CharDraw, Gpu, OverlayDraw, Renderer};
+use crate::world::{CharKind, World};
+use crate::{display, doors, frame, game, gltf, mission, opening, settings, Cast, CharView};
 
 mod front;
 pub(crate) mod launcher;
 mod mouse;
-use crate::render::{Gpu, Renderer};
 
 /// Play-mode controller: the [`World`](crate::world::World) (player = fighter 0,
 /// plus any spawned dummies) driven at a fixed 60 Hz, with a third-person follow
 /// camera. The per-tick driving now lives in [`Fighter`](crate::fighter::Fighter);
 /// this holds the mouse/aim accumulators and the key press-edges.
 struct PlayWorld {
-    world: crate::world::World,
+    world: World,
     /// Mouse delta accumulated since the last tick (applied once per frame).
     mouse_dx: f32,
     mouse_dy: f32,
@@ -36,9 +55,9 @@ struct PlayWorld {
     audio_accum: f32,
     /// The level's own scripts (`--mission`), and the classes they spawn
     /// from.
-    mission: Option<(crate::mission::Mission, crate::classes::Classes)>,
+    mission: Option<(Mission, Classes)>,
     /// The sound output (none without a device).
-    _audio: Option<crate::audio::output::Output>,
+    _audio: Option<output::Output>,
     /// Mission play's flow: which level, a splash up,
     /// a key pressed since the last frame.
     flow: Option<Flow>,
@@ -46,9 +65,9 @@ struct PlayWorld {
 
 /// Where mission play is, and what it goes on to.
 struct Flow {
-    oni_root: std::path::PathBuf,
+    oni_root: PathBuf,
     level: u16,
-    splash: Option<crate::game::Splash>,
+    splash: Option<Splash>,
     key: bool,
 }
 
@@ -59,7 +78,7 @@ struct Settings {
     difficulty: String,
     faithful: bool,
     subtitles: bool,
-    sound_law: crate::audio::mixer::Law,
+    sound_law: Law,
     /// The overall volume (the options').
     volume: f32,
 }
@@ -72,12 +91,12 @@ struct Settings {
 fn mission_level(
     gpu: &Gpu,
     format: wgpu::TextureFormat,
-    oni_root: &std::path::Path,
+    oni_root: &Path,
     level: u16,
     scene: Option<Scene>,
     set: &Settings,
     save_point: i64,
-    saved: Option<crate::game::Continue>,
+    saved: Option<Continue>,
     progress: &mut dyn FnMut(u32),
 ) -> Result<(Renderer, PlayWorld), String> {
     // (The level-load dialog's steps, `ONrLevel_Load`: the original's
@@ -90,25 +109,24 @@ fn mission_level(
         None => {
             let path = level_dir.join("environment.glb");
             eprintln!("loading {}...", path.display());
-            let mut s = crate::gltf::load(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            crate::doors::split_leaves(&mut s, &crate::doors::load(&level_dir));
+            let mut s = gltf::load(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            doors::split_leaves(&mut s, &doors::load(&level_dir));
             s
         }
     };
     progress(20);
     let mut renderer = Renderer::new(gpu, &scene, &[], format);
     progress(28);
-    let mut classes =
-        crate::classes::Classes::open(oni_root, level).map_err(|e| format!("classes: {e}"))?;
+    let mut classes = Classes::open(oni_root, level).map_err(|e| format!("classes: {e}"))?;
     let kind = classes.kind(&set.player, |ch| renderer.add_character(gpu, ch))?;
     // (A level begun: the place last played, the level unlocked.)
-    crate::game::level_begun(level);
-    let mut world = crate::opening::open_world(
+    game::level_begun(level);
+    let mut world = opening::open_world(
         gpu,
         &mut renderer,
         &scene,
         &mut classes,
-        crate::opening::Opening {
+        Opening {
             level_dir: &level_dir,
             faithful: set.faithful,
             difficulty: &set.difficulty,
@@ -122,14 +140,14 @@ fn mission_level(
     world.progress.persist_continues = true;
     // What the player has met in earlier runs (the pause screen's pages);
     // a level begun afresh flags its new moves.
-    if let Some((items, weapons)) = crate::game::load_unlocks() {
+    if let Some((items, weapons)) = game::load_unlocks() {
         world.hud.items_seen = items;
         world.hud.weapon_classes_seen = weapons;
     }
     if save_point == 0 {
         world.hud.level_started();
     }
-    let mut m = crate::mission::Mission::load(&level_dir)?;
+    let mut m = Mission::load(&level_dir)?;
     m.state
         .vars
         .insert("save_point".into(), mlua::Value::Integer(save_point));
@@ -167,14 +185,10 @@ fn mission_level(
 }
 
 /// The world's sound to the audio device (none: played silently).
-fn open_audio(
-    world: &mut crate::world::World,
-    law: crate::audio::mixer::Law,
-    volume: f32,
-) -> Option<crate::audio::output::Output> {
+fn open_audio(world: &mut World, law: Law, volume: f32) -> Option<output::Output> {
     world.audio.mixer.lock().unwrap().law = law;
     world.audio.set_volume(volume);
-    let audio = crate::audio::output::Output::open(world.audio.mixer.clone());
+    let audio = output::Output::open(world.audio.mixer.clone());
     world.audio.realtime = audio.is_some();
     if audio.is_none() {
         eprintln!("audio: no output device; playing silently");
@@ -184,28 +198,28 @@ fn open_audio(
 
 /// What the level's scripts reach in play mode.
 struct PlayHost<'a> {
-    world: &'a mut crate::world::World,
-    classes: &'a mut crate::classes::Classes,
+    world: &'a mut World,
+    classes: &'a mut Classes,
     renderer: &'a mut Renderer,
     gpu: &'a Gpu,
 }
 
-impl crate::mission::Host for PlayHost<'_> {
-    fn world(&mut self) -> &mut crate::world::World {
+impl Host for PlayHost<'_> {
+    fn world(&mut self) -> &mut World {
         self.world
     }
-    fn kind(&mut self, class: &str) -> Result<crate::world::CharKind, String> {
+    fn kind(&mut self, class: &str) -> Result<CharKind, String> {
         let (renderer, gpu) = (&mut *self.renderer, self.gpu);
         self.classes
             .kind(class, |ch| renderer.add_character(gpu, ch))
     }
-    fn melee(&mut self, id: u16) -> Option<std::rc::Rc<crate::ai::melee::profile::Profile>> {
+    fn melee(&mut self, id: u16) -> Option<Rc<Profile>> {
         self.classes.melee_by_id(id)
     }
-    fn clip(&mut self, name: &str) -> Option<std::rc::Rc<crate::anim::collection::AnimCollection>> {
+    fn clip(&mut self, name: &str) -> Option<Rc<AnimCollection>> {
         self.classes.clip(name)
     }
-    fn classes(&self) -> Option<&crate::classes::Classes> {
+    fn classes(&self) -> Option<&Classes> {
         Some(self.classes)
     }
 }
@@ -217,7 +231,7 @@ const MOUSE_SENS: f32 = 0.0022;
 
 struct State {
     /// How the game is shown (#97), kept when it changes and at the end.
-    display: crate::display::Display,
+    display: Display,
     /// Alt (Option) held: Alt+Enter toggles fullscreen.
     alt: bool,
     gpu: Gpu,
@@ -238,12 +252,12 @@ struct State {
     /// The mouse as set: focus, grab, the arrow (`app/mouse.rs`).
     mouse: mouse::Mouse,
     /// Player key/mouse bindings (Oni defaults; rebindable later).
-    bindings: oni_config::Bindings,
-    tuning: oni_config::InputTuning,
+    bindings: Bindings,
+    tuning: InputTuning,
     move_speed: f32,
     last: Instant,
     start: Instant,
-    charview: Option<crate::CharView>,
+    charview: Option<CharView>,
     /// Uploaded render model index for `charview` (non-play static viewer).
     char_model: Option<usize>,
     play: Option<PlayWorld>,
@@ -266,9 +280,9 @@ struct State {
 /// whether a key or click asked it to stop, and where the game goes after
 /// (the main menu, else closing).
 struct MoviePlay {
-    movie: crate::movie::Movie,
-    mixer: std::sync::Arc<std::sync::Mutex<crate::audio::mixer::Mixer>>,
-    output: Option<crate::audio::output::Output>,
+    movie: Movie,
+    mixer: Arc<Mutex<Mixer>>,
+    output: Option<output::Output>,
     volume: f32,
     skip: bool,
     to_menu: bool,
@@ -276,26 +290,26 @@ struct MoviePlay {
 
 pub struct App {
     scene: Option<Scene>,
-    charview: Option<crate::CharView>,
-    particles: Vec<crate::particles::Particle>,
+    charview: Option<CharView>,
+    particles: Vec<Particle>,
     eye: Option<Vec3>,
     target: Option<Vec3>,
     play: bool,
-    classes: Option<crate::classes::Classes>,
-    cast: crate::Cast,
+    classes: Option<Classes>,
+    cast: Cast,
     faithful: bool,
     spar: bool,
     mission: bool,
     subtitles: bool,
     save_point: i64,
-    sound_law: crate::audio::mixer::Law,
+    sound_law: Law,
     /// Start at the main menu, the assets here (no level given).
-    front_end: Option<std::path::PathBuf>,
+    front_end: Option<PathBuf>,
     /// First the ending movie (`--outro`, for testing).
     outro: bool,
     /// No game installed: the launcher first (#104).
     launcher: bool,
-    display: crate::display::Overrides,
+    display: Overrides,
     state: Option<State>,
 }
 
@@ -305,9 +319,9 @@ pub struct PlaySetup {
     /// Enable the third-person character controller (needs a character).
     pub play: bool,
     /// The character classes to spawn from.
-    pub classes: Option<crate::classes::Classes>,
+    pub classes: Option<Classes>,
     /// The player's class and the opponent's.
-    pub cast: crate::Cast,
+    pub cast: Cast,
     /// Reproduce the original's known bugs (`docs/deviations.md`).
     pub faithful: bool,
     /// The character in front of the player fights back (sparring AI)
@@ -322,14 +336,14 @@ pub struct PlaySetup {
     /// level 1, 1 the warehouse after the training).
     pub save_point: i64,
     /// How volumes become loudness: the PC build's (default) or the Mac's.
-    pub sound_law: crate::audio::mixer::Law,
+    pub sound_law: Law,
     /// Start at the main menu (the converted assets' root): the player's
     /// default, `oni` with no arguments.
-    pub front_end: Option<std::path::PathBuf>,
+    pub front_end: Option<PathBuf>,
     /// With the menu: play the ending movie first (`oni --outro`).
     pub outro: bool,
     /// The command line's say on the window.
-    pub display: crate::display::Overrides,
+    pub display: Overrides,
     /// No game installed: the launcher installs it, then the main menu.
     pub launcher: bool,
 }
@@ -337,8 +351,8 @@ pub struct PlaySetup {
 /// Runs the windowed viewer (consumes the scene, optional character, particles).
 pub fn run(
     scene: Scene,
-    charview: Option<crate::CharView>,
-    particles: Vec<crate::particles::Particle>,
+    charview: Option<CharView>,
+    particles: Vec<Particle>,
     eye: Option<Vec3>,
     target: Option<Vec3>,
     setup: PlaySetup,
@@ -391,13 +405,13 @@ impl ApplicationHandler for App {
         }
         let scene = self.scene.take().expect("scene");
         // The window as kept, as the command line has it (#97).
-        let mut display = crate::settings::Settings::load().display();
+        let mut display = settings::Settings::load().display();
         self.display.apply(&mut display);
         let window = Arc::new(
             event_loop
-                .create_window(crate::display::attributes(
+                .create_window(display::attributes(
                     &display,
-                    crate::display::first_monitor(event_loop),
+                    display::first_monitor(event_loop),
                 ))
                 .expect("window"),
         );
@@ -437,7 +451,7 @@ impl ApplicationHandler for App {
         // single `CharView` for direct posing.
         // The player's options: at the menu they set the game up; given on
         // the command line, the line's choices win.
-        let user = crate::settings::Settings::load();
+        let user = settings::Settings::load();
         renderer.flares_behind_characters = user.flares_behind_characters;
         let settings = Settings {
             player: self.cast.player.clone(),
@@ -468,11 +482,11 @@ impl ApplicationHandler for App {
             let oni_root = level_dir
                 .parent()
                 .and_then(|p| p.parent())
-                .map(std::path::Path::to_path_buf)
+                .map(Path::to_path_buf)
                 .unwrap_or_default();
             // (Started at a save point: its continue, if one was kept.)
             let saved = (self.save_point > 0)
-                .then(|| crate::game::load_continue(level, self.save_point))
+                .then(|| game::load_continue(level, self.save_point))
                 .flatten();
             if self.save_point > 0 && saved.is_none() {
                 eprintln!(
@@ -481,7 +495,7 @@ impl ApplicationHandler for App {
                 );
             }
             // (The game's mode kept with it, for its continues.)
-            crate::game::set_game_faithful(settings.faithful);
+            game::set_game_faithful(settings.faithful);
             match mission_level(
                 &gpu,
                 format,
@@ -528,12 +542,12 @@ impl ApplicationHandler for App {
                     let classes = self.classes.as_mut().expect("classes");
                     // Player faces +Z (yaw 0); a passive training dummy 14 units
                     // ahead faces back toward the player, within easy reach.
-                    let mut world = crate::opening::open_world(
+                    let mut world = opening::open_world(
                         &gpu,
                         &mut renderer,
                         &scene,
                         classes,
-                        crate::opening::Opening {
+                        Opening {
                             level_dir: &self.cast.level_dir,
                             faithful: self.faithful,
                             difficulty: &self.cast.difficulty,
@@ -546,10 +560,7 @@ impl ApplicationHandler for App {
                     world.hud.subtitles_on = self.subtitles;
                     if self.mission {
                         // The level's own scripts populate it.
-                        match (
-                            crate::mission::Mission::load(&self.cast.level_dir),
-                            self.classes.take(),
-                        ) {
+                        match (Mission::load(&self.cast.level_dir), self.classes.take()) {
                             (Ok(mut m), Some(mut classes)) => {
                                 m.state.vars.insert(
                                     "save_point".into(),
@@ -579,8 +590,7 @@ impl ApplicationHandler for App {
                             !self.spar,
                         );
                         if self.spar && !world.fight(opponent, 0) {
-                            world.fighters[opponent].brain =
-                                Some(crate::ai::Brain::Spar(crate::ai::Spar::new(0, 1)));
+                            world.fighters[opponent].brain = Some(Brain::Spar(Spar::new(0, 1)));
                         }
                     }
                     let audio = open_audio(&mut world, self.sound_law, settings.volume);
@@ -641,10 +651,10 @@ impl ApplicationHandler for App {
             cursor: [0.0, 0.0],
             captured: self.play,
             mouse: mouse::Mouse::new(focused),
-            bindings: oni_config::Bindings::oni_defaults(),
-            tuning: oni_config::InputTuning {
+            bindings: Bindings::oni_defaults(),
+            tuning: InputTuning {
                 invert_y: user.invert_mouse,
-                ..oni_config::InputTuning::default()
+                ..InputTuning::default()
             },
             move_speed,
             last: now,
@@ -666,7 +676,7 @@ impl ApplicationHandler for App {
                 .as_ref()
                 .filter(|_| self.outro)
                 .map(|r| r.join("movies/outro.bik"));
-            match outro.map(|p| crate::movie::Movie::open(&p)) {
+            match outro.map(|p| Movie::open(&p)) {
                 Some(Ok(movie)) => st.start_movie(movie, true),
                 Some(Err(e)) => {
                     eprintln!("movie: {e}");
@@ -876,7 +886,7 @@ impl ApplicationHandler for App {
                 // The pause screen up: a click is on its buttons.
                 if let Some(pw) = st.play.as_mut().filter(|p| p.world.hud.pause.is_some()) {
                     if pressed && button == MouseButton::Left {
-                        let scale = crate::display::ui_scale(
+                        let scale = display::ui_scale(
                             st.display.ui_scale,
                             st.config.height,
                             st.window.scale_factor(),
@@ -899,7 +909,7 @@ impl ApplicationHandler for App {
                     .filter(|p| p.world.hud.text_console.is_some())
                 {
                     if pressed && button == MouseButton::Left {
-                        let scale = crate::display::ui_scale(
+                        let scale = display::ui_scale(
                             st.display.ui_scale,
                             st.config.height,
                             st.window.scale_factor(),
@@ -971,7 +981,7 @@ impl ApplicationHandler for App {
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(st) = self.state.as_ref() {
-            crate::display::keep(&st.display);
+            display::keep(&st.display);
         }
     }
 
@@ -1023,7 +1033,7 @@ impl State {
         };
         eprintln!("oni: installed at {}", root.display());
         self.launcher = None;
-        let user = crate::settings::Settings::load();
+        let user = settings::Settings::load();
         self.front = Some(front::Front::new(root, user, true));
         self.open_menu();
     }
@@ -1031,7 +1041,7 @@ impl State {
     /// The 2D screens' scale (#97): the setting's, else from the window's
     /// height (a Retina display's own doubling included).
     fn ui_scale(&self) -> f32 {
-        crate::display::ui_scale(
+        display::ui_scale(
             self.display.ui_scale,
             self.config.height,
             self.window.scale_factor(),
@@ -1039,9 +1049,9 @@ impl State {
     }
 
     /// The window as `d` has it: fullscreen or not, its size (a window's).
-    fn set_display(&mut self, d: crate::display::Display) {
+    fn set_display(&mut self, d: Display) {
         if d.fullscreen != self.display.fullscreen {
-            crate::display::set_fullscreen(&self.window, d.fullscreen);
+            display::set_fullscreen(&self.window, d.fullscreen);
         }
         if let (Some((w, h)), false) = (d.window, d.fullscreen) {
             if d.window != self.display.window {
@@ -1056,8 +1066,8 @@ impl State {
     /// Fullscreen (borderless, native) or back to the window, kept.
     fn toggle_fullscreen(&mut self) {
         self.display.fullscreen = !self.display.fullscreen;
-        crate::display::set_fullscreen(&self.window, self.display.fullscreen);
-        crate::display::keep(&self.display);
+        display::set_fullscreen(&self.window, self.display.fullscreen);
+        display::keep(&self.display);
     }
 
     fn update(&mut self) {
@@ -1113,7 +1123,6 @@ impl State {
     /// camera follows the player third-person. Stepped at a fixed 60 Hz, driving
     /// every fighter in the world (player from keys, dummies idle for now).
     fn update_play(&mut self, dt: f32) {
-        use oni_config::Action;
         // Resolve held keys → actions through the bindings (Oni defaults: WASD =
         // forward/back + strafe, Caps Lock = walk; rebindable later).
         let held = |a: Action| {
@@ -1126,7 +1135,6 @@ impl State {
                     .iter()
                     .any(|&b| self.bindings.mouse_action(b) == Some(a))
         };
-        use crate::anim::input::key;
         let mut controls = 0u32;
         for (action, bit) in [
             (Action::Forward, key::FORWARD),
@@ -1194,7 +1202,7 @@ impl State {
         let dy = if tuning.invert_y { dy } else { -dy };
         // (With a gun the mouse moves at the gun's aiming speed × ½.)
         let sens = sens * pw.world.aiming_speed(0).map_or(1.0, |s| s * 0.5);
-        let look = controls & crate::anim::input::key::LOOK != 0;
+        let look = controls & key::LOOK != 0;
         if let Some(player) = pw.world.fighters.first_mut() {
             let turn = (-dx * sens).clamp(-std::f32::consts::PI, std::f32::consts::PI);
             if look {
@@ -1243,11 +1251,11 @@ impl State {
                         renderer: &mut self.renderer,
                         gpu: &self.gpu,
                     };
-                    crate::mission::game_tick(&mut host, Some(m), controls);
+                    mission::game_tick(&mut host, Some(m), controls);
                 }
                 None => {
                     pw.world.step(controls);
-                    crate::game::persist(std::mem::take(&mut pw.world.persist));
+                    game::persist(std::mem::take(&mut pw.world.persist));
                 }
             }
         }
@@ -1264,7 +1272,6 @@ impl State {
     /// end) or lost (the fail splash, then the level again from its save
     /// point).
     fn flow_check(&mut self) {
-        use crate::game::{next_level, splash_texture, After, Splash};
         let Some(pw) = self.play.as_mut() else { return };
         let Some(flow) = pw.flow.as_mut() else { return };
         if let Some(name) = pw.world.progress.pending_splash.take() {
@@ -1307,7 +1314,7 @@ impl State {
 
     /// Moves the splash on by real time — its music fading out with it,
     /// halted at its end; what follows once it is over.
-    fn splash_tick(&mut self, dt: f32) -> Option<crate::game::After> {
+    fn splash_tick(&mut self, dt: f32) -> Option<After> {
         let pw = self.play.as_mut()?;
         let flow = pw.flow.as_mut()?;
         let key = std::mem::take(&mut flow.key);
@@ -1331,11 +1338,9 @@ impl State {
 
     /// The ending movie begins: its sound on a mixer of its own (the
     /// level's is gone), at the options' volume.
-    fn start_movie(&mut self, movie: crate::movie::Movie, to_menu: bool) {
-        let mixer = std::sync::Arc::new(std::sync::Mutex::new(crate::audio::mixer::Mixer::new(
-            44100.0,
-        )));
-        let output = crate::audio::output::Output::open(mixer.clone());
+    fn start_movie(&mut self, movie: Movie, to_menu: bool) {
+        let mixer = Arc::new(Mutex::new(Mixer::new(44100.0)));
+        let output = output::Output::open(mixer.clone());
         eprintln!("movie: the ending ({} frames)", movie.frame_count());
         self.movie = Some(MoviePlay {
             movie,
@@ -1352,7 +1357,6 @@ impl State {
     /// by hand without an output device); at its end, or asked to stop,
     /// the game goes on as after the last level.
     fn movie_tick(&mut self, dt: f32) {
-        use crate::audio::mixer::{Clip, Play, Side, Voice};
         let Some(m) = self.movie.as_mut() else { return };
         let done = match m.movie.advance(f64::from(dt)) {
             Ok(done) => done || m.skip,
@@ -1366,7 +1370,7 @@ impl State {
             let room = mixer.voice(0).is_none_or(|v| v.next.is_none());
             if room {
                 if let Some(samples) = m.movie.take_audio() {
-                    let clip = std::sync::Arc::new(Clip {
+                    let clip = Arc::new(Clip {
                         name: "outro".into(),
                         rate: rate as f32,
                         channels,
@@ -1404,8 +1408,7 @@ impl State {
 
     /// The level again from its save point, or the next level from its
     /// start, or the end.
-    fn after_splash(&mut self, after: crate::game::After) {
-        use crate::game::After;
+    fn after_splash(&mut self, after: After) {
         let Some(pw) = self.play.as_mut() else { return };
         let Some(flow) = pw.flow.as_ref() else { return };
         let (oni_root, level) = (flow.oni_root.clone(), flow.level);
@@ -1414,11 +1417,11 @@ impl State {
             After::End => {
                 eprintln!("game: the end");
                 // (Won: the cheat codes work from now on.)
-                crate::game::mark_won_game();
+                game::mark_won_game();
                 let to_menu = self.front.as_ref().is_some_and(|f| f.started_here);
                 // The ending movie, then on (`Oni.c`: after level 19's win).
                 let outro = oni_root.join("movies/outro.bik");
-                match crate::movie::Movie::open(&outro) {
+                match Movie::open(&outro) {
                     Ok(movie) => {
                         self.play = None;
                         self.start_movie(movie, to_menu);
@@ -1468,7 +1471,7 @@ impl State {
         if let Some(pw) = &mut self.play {
             // The HUD, in the window's logical pixels (its size on a 640 × 480
             // screen of the time on a high-density display).
-            let scale = crate::display::ui_scale(
+            let scale = display::ui_scale(
                 self.display.ui_scale,
                 self.config.height,
                 self.window.scale_factor(),
@@ -1477,25 +1480,23 @@ impl State {
                 self.config.width as f32 / scale,
                 self.config.height as f32 / scale,
             );
-            self.renderer.overlay = crate::frame::world_overlay(&mut pw.world, w, h);
+            self.renderer.overlay = frame::world_overlay(&mut pw.world, w, h);
             self.renderer.overlay_size = [w, h];
             pw.world.skip_drawn();
             // A splash screen over everything: black, its picture in the
             // middle (640 × 480), the fade's black over it.
             if let Some(sp) = pw.flow.as_ref().and_then(|f| f.splash.as_ref()) {
-                self.renderer.overlay.push(crate::frame::black(w, h, 1.0));
+                self.renderer.overlay.push(frame::black(w, h, 1.0));
                 let (x, y) = ((w - 640.0) * 0.5, (h - 480.0) * 0.5);
-                self.renderer.overlay.push(crate::render::OverlayDraw {
+                self.renderer.overlay.push(OverlayDraw {
                     texture: Some(sp.texture.clone()),
                     tris: quad([x, y, x + 640.0, y + 480.0]),
                     color: [1.0; 4],
                     additive: false,
                 });
-                self.renderer
-                    .overlay
-                    .push(crate::frame::black(w, h, sp.blanket()));
+                self.renderer.overlay.push(frame::black(w, h, sp.blanket()));
             }
-            world_frame = Some(crate::frame::WorldFrame::build(
+            world_frame = Some(WorldFrame::build(
                 &pw.world,
                 &mut self.renderer,
                 &self.gpu,
@@ -1513,7 +1514,7 @@ impl State {
             if let Some(rgba) = m.movie.take_picture() {
                 self.renderer.movie_frame(&self.gpu, mw, mh, rgba);
             }
-            let scale = crate::display::ui_scale(
+            let scale = display::ui_scale(
                 self.display.ui_scale,
                 self.config.height,
                 self.window.scale_factor(),
@@ -1526,15 +1527,15 @@ impl State {
             let (dw, dh) = (mw as f32 * s, mh as f32 * s);
             let (x, y) = ((w - dw) * 0.5, (h - dh) * 0.5);
             self.renderer.overlay = vec![
-                crate::render::OverlayDraw {
+                OverlayDraw {
                     texture: None,
                     tris: quad([0.0, 0.0, w, h]),
                     color: [0.0, 0.0, 0.0, 1.0],
                     additive: false,
                 },
-                crate::render::OverlayDraw {
+                OverlayDraw {
                     texture: (m.movie.frame().is_some())
-                        .then(|| std::path::PathBuf::from(crate::render::MOVIE_TEXTURE)),
+                        .then(|| PathBuf::from(crate::render::MOVIE_TEXTURE)),
                     tris: quad([x, y, x + dw, y + dh]),
                     color: [1.0; 4],
                     additive: false,
@@ -1544,7 +1545,7 @@ impl State {
         }
         // The launcher, with no game yet.
         if let Some(l) = self.launcher.as_mut() {
-            let ui = crate::display::ui_scale(
+            let ui = display::ui_scale(
                 self.display.ui_scale,
                 self.config.height,
                 self.window.scale_factor(),
@@ -1577,10 +1578,9 @@ impl State {
             }
             _ => Vec::new(),
         };
-        let draws: Vec<crate::render::CharDraw> = match (&self.play, &world_frame, self.char_model)
-        {
+        let draws: Vec<CharDraw> = match (&self.play, &world_frame, self.char_model) {
             (Some(pw), Some(f), _) => f.draws(&pw.world),
-            (None, _, Some(m)) if !posed.is_empty() => vec![crate::render::CharDraw {
+            (None, _, Some(m)) if !posed.is_empty() => vec![CharDraw {
                 model: m,
                 bones: &posed,
                 see_through: false,
@@ -1604,15 +1604,9 @@ impl State {
     }
 }
 
-use crate::frame::quad;
-
 /// The win or fail splash's music (`ONrGameState_SplashScreen`): every
 /// other sound stopped, `music` started silent and faded in over a second.
-fn splash_music(
-    audio: &mut crate::audio::Audio,
-    splash: Option<&mut crate::game::Splash>,
-    music: &'static str,
-) {
+fn splash_music(audio: &mut Audio, splash: Option<&mut Splash>, music: &'static str) {
     let Some(splash) = splash else { return };
     audio.stop_all();
     if audio.script_start(music, 0.0) {
@@ -1643,7 +1637,7 @@ fn to_config_mouse(b: MouseButton) -> Option<oni_config::MouseButton> {
     }
 }
 
-fn to_config_key(code: KeyCode) -> Option<oni_config::Key> {
+fn to_config_key(code: KeyCode) -> Option<Key> {
     use oni_config::Key as K;
     Some(match code {
         KeyCode::KeyA => K::KeyA,

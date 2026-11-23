@@ -8,10 +8,13 @@
 //! track). Clips bind to bones by name, so any clip retargets to any character
 //! with the same bone names.
 
-use oni_schema as sc;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use glam::{Mat4, Quat, Vec3};
+use oni_schema as sc;
+use oni_schema::files;
+use oni_schema::files::ClipExtras;
 
 use crate::gltf::{self, Vertex};
 
@@ -427,7 +430,7 @@ fn f(a: &[serde_json::Value], i: usize) -> f32 {
 }
 
 /// Loads a character `model.glb` (bones + bone-local parts).
-pub fn load_character(path: &Path) -> std::io::Result<Character> {
+pub fn load_character(path: &Path) -> io::Result<Character> {
     let bytes = std::fs::read(path)?;
     let dir = path.parent().unwrap_or(Path::new("."));
     let (json, bin) = gltf::glb_json_bin(&bytes)?;
@@ -523,7 +526,7 @@ pub fn load_character(path: &Path) -> std::io::Result<Character> {
 }
 
 /// Loads an animation `.glb` clip (rotation tracks, bound by bone name).
-pub fn load_clip(path: &Path) -> std::io::Result<Clip> {
+pub fn load_clip(path: &Path) -> io::Result<Clip> {
     let bytes = std::fs::read(path)?;
     let (json, bin) = gltf::glb_json_bin(&bytes)?;
     let nodes = json["nodes"].as_array().cloned().unwrap_or_default();
@@ -564,8 +567,7 @@ pub fn load_clip(path: &Path) -> std::io::Result<Clip> {
     }
     // The clip's metadata (`oni_schema::files::ClipExtras`; none: every
     // default).
-    let ex: oni_schema::files::ClipExtras =
-        serde_json::from_value(anim["extras"].clone()).unwrap_or_default();
+    let ex: ClipExtras = serde_json::from_value(anim["extras"].clone()).unwrap_or_default();
     // Enumerations are names (`oni-schema`).
     let named = |v: &str, table: &[&str]| sc::value(table, v).unwrap_or(0);
     let named_bits = |v: &[String], table: &[&str]| sc::bits(table, v.iter().map(String::as_str));
@@ -651,7 +653,7 @@ pub fn load_clip(path: &Path) -> std::io::Result<Clip> {
             target_anim_type: named(&t.target_anim_type, &sc::ANIM_TYPES),
         }),
         reach: ex.reach.as_ref().map(|r| {
-            let bound = |b: &oni_schema::files::StrikeBound| StrikeBound {
+            let bound = |b: &files::StrikeBound| StrikeBound {
                 tick: b.tick,
                 offset: b.offset,
                 height: b.height,

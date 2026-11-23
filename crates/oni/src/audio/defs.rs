@@ -4,6 +4,10 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use oni_schema::files::SoundsFile;
+
+use crate::json;
+
 pub(super) struct Permutation {
     pub weight: u32,
     pub volume: (f32, f32),
@@ -100,7 +104,7 @@ fn original_hash(s: &str) -> u32 {
 
 impl Defs {
     pub fn load(common: &Path) -> Defs {
-        let j: oni_schema::files::SoundsFile = crate::json::read_file(common.join("sounds.json"));
+        let j: SoundsFile = json::read_file(common.join("sounds.json"));
         let mut d = Defs::default();
         let name = |v: &Option<String>| v.clone().filter(|s| !s.is_empty());
         for (k, a) in j.ambients {

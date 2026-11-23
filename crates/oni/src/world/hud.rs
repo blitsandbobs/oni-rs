@@ -6,7 +6,9 @@ use glam::Vec3;
 
 use super::World;
 use crate::draw::OverlayDraw;
+use crate::hud;
 use crate::hud::{Gun, Player};
+use crate::weapons::flag;
 
 /// The hit ring's quarter for a blow along `dir` (the shove, attacker to
 /// victim) on someone aiming at `facing` (`ONrCharacter_DamageCompass`): 0
@@ -75,7 +77,7 @@ impl World {
     pub(super) fn hud_tick(&mut self) {
         if let Some(p) = self.fighters.first_mut() {
             for h in &mut p.hits {
-                *h = h.saturating_sub(crate::hud::HITS_FADE);
+                *h = h.saturating_sub(hud::HITS_FADE);
             }
         }
         let player = self.hud_player().unwrap_or_default();
@@ -115,11 +117,9 @@ impl World {
         if self.door_prompt(0) {
             out.push("usedoor");
         }
-        let big = p.hand.is_some_and(|w| {
-            self.armory.weapons[w]
-                .class
-                .has(crate::weapons::flag::UNSTORABLE)
-        });
+        let big = p
+            .hand
+            .is_some_and(|w| self.armory.weapons[w].class.has(flag::UNSTORABLE));
         if !big {
             if let Some(c) = self
                 .console_in_reach(0, false)

@@ -8,6 +8,7 @@ use super::class::{cflag, event, Kind, Value};
 use super::{
     owner, pflag, Collision, Handle, Host, Outcome, Particle, System, Val, DISABLED, HZ, NEVER,
 };
+use crate::decal;
 
 /// Gravity, units per second² (1 unit = 10 cm).
 const GRAVITY: f32 = 98.0;
@@ -973,7 +974,7 @@ impl System {
                     return none;
                 };
                 let t = f!(2);
-                p.vars[v] = Val::U(crate::decal::shade_lerp(c0, c1, t));
+                p.vars[v] = Val::U(decal::shade_lerp(c0, c1, t));
             }
             Kind::StopLink => p.link = None,
             Kind::BreakLink => p.flags |= pflag::BREAK_LINKS_TO_ME,

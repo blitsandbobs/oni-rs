@@ -19,8 +19,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use glam::Vec3;
-
 use mixer::{Clip, Mixer, CHANNELS};
+
+use crate::quads::Quads;
+
 pub use system::Stage;
 
 /// How far the overall volume moves an update.
@@ -212,7 +214,7 @@ impl Audio {
     /// worth; the overall volume moves; the handles follow their sounds in
     /// and out of earshot; the playing ambients step; every channel takes its
     /// level and pan.
-    pub fn tick(&mut self, sight: Option<&crate::quads::Quads>) {
+    pub fn tick(&mut self, sight: Option<&Quads>) {
         self.tick += 1;
         if !self.realtime {
             let mut m = self.mixer.lock().unwrap();

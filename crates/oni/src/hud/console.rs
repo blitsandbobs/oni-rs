@@ -5,13 +5,15 @@
 //! its own font — with Next (Space) until the last, then Close (Esc closes
 //! at any time). The game stands still while it is up.
 
-use oni_schema::files;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+
+use oni_schema::files;
 
 use super::text::{self, Align, Fonts};
 use super::{rect, PartSpec};
 use crate::draw::OverlayDraw;
+use crate::json;
 
 /// One string of a page, in its font.
 #[derive(Clone, Debug)]
@@ -105,7 +107,7 @@ pub fn page(p: &files::Page) -> Page {
 
 /// A level's consoles (`levels/NN/text_consoles.json`), by lowercase name.
 pub fn load(level_dir: &Path) -> HashMap<String, Vec<Page>> {
-    let doc: files::TextConsolesFile = crate::json::read_file(level_dir.join("text_consoles.json"));
+    let doc: files::TextConsolesFile = json::read_file(level_dir.join("text_consoles.json"));
     doc.consoles
         .iter()
         .map(|(name, c)| {
@@ -119,7 +121,7 @@ pub fn load(level_dir: &Path) -> HashMap<String, Vec<Page>> {
 
 /// The dialog's layout (`common/text_console.json`).
 pub fn load_dialog(common: &Path) -> Option<Dialog> {
-    let doc: files::Dialog = crate::json::read_some(common.join("text_console.json"))?;
+    let doc: files::Dialog = json::read_some(common.join("text_console.json"))?;
     let item = |id: i64| doc.items.iter().find(|i| i.id == id);
     let r = |i: &files::DialogItem| -> [f32; 4] { i.rect.map(|v| v as f32) };
     let (text, next) = (item(110)?, item(102)?);
@@ -219,7 +221,7 @@ pub fn lines_draws(
         let n = segments
             .iter()
             .map(|s| s.top)
-            .collect::<std::collections::BTreeSet<_>>()
+            .collect::<BTreeSet<_>>()
             .len()
             .max(1);
         for s in &segments {
