@@ -8,14 +8,16 @@ use crate::ai::avoid::With;
 use crate::ai::perception::{Relation, Stimulus, Strength};
 use crate::ai::Brain;
 use crate::angle;
+use crate::angle::wrap_pi as wrap;
 use crate::anim::reaction::Victim;
 use crate::anim::types::{flag, st, strike, ty, var};
 use crate::anim::{reaction, skel, throw};
 use crate::particles::effect::Cause;
 use crate::particles::{effect, owner, Handle};
+use crate::quirks::Quirks;
 
 use super::chrphys::Env;
-use super::fighter::Thrown;
+use super::fighter::{Fighter, Thrown};
 use super::{decal, impacts, quads, World};
 
 /// Characters further apart than this are never tested for touching.
@@ -126,19 +128,14 @@ impl World {
         Vec3::new(yaw.sin(), 0.0, yaw.cos())
     }
 
-    /// The impact effect of fighter `a`'s blow on `b` — `result` 0 hit, 1
+    /// The impact effect of a blow (fighter `a`'s on `b`) — `result` 0 hit, 1
     /// blocked, 2 killed — by the parts that met: the attack's own impact
     /// (hit or kill), else the striking part's; on the struck part's
     /// material.
-    fn blow_effect(
-        &mut self,
-        a: usize,
-        b: usize,
-        result: usize,
-        attack_parts: u32,
-        struck_parts: u32,
-        damage: u16,
-    ) {
+    fn blow_effect(&mut self, blow: &Blow, result: usize) {
+        let (a, b) = (blow.attacker, blow.victim);
+        let (attack_parts, struck_parts) = (blow.attack_parts, blow.struck_parts);
+        let damage = blow.attack.damage;
         // Hit or killed: the particles on the striking parts are pulsed.
         if result != 1 {
             self.anim_particles_pulse(a, attack_parts);
@@ -317,123 +314,122 @@ impl World {
         }
         let spheres: Vec<Vec<(usize, Vec3, f32)>> =
             self.fighters.iter().map(|f| f.body_spheres()).collect();
-        let mut blows: Vec<(usize, usize, usize, skel::Attack, u32, u32)> = Vec::new();
+        let mut blows = Vec::new();
         for i in 0..n {
             for j in i + 1..n {
-                let (a, b) = (&self.fighters[i], &self.fighters[j]);
-                if a.motion.corpse || b.motion.corpse {
+                if !self.may_touch(i, j) {
                     continue;
                 }
-                // A thrower and its victim pass through each other, unhurt.
-                if a.throwing == Some(j) || b.throwing == Some(i) {
-                    continue;
-                }
-                if a.feet().distance_squared(b.feet()) > CONTACT_RANGE * CONTACT_RANGE {
-                    continue;
-                }
-                // Which of i's parts touch any of j's, and vice versa.
-                let (mut touch_i, mut touch_j) = (0u32, 0u32);
-                for &(pa, ca, ra) in &spheres[i] {
-                    for &(pb, cb, rb) in &spheres[j] {
-                        if ca.distance_squared(cb) <= (ra + rb) * (ra + rb) {
-                            touch_i |= 1 << pa;
-                            touch_j |= 1 << pb;
-                        }
-                    }
-                }
+                let (touch_i, touch_j) = touching(&spheres[i], &spheres[j]);
                 if touch_i == 0 {
                     continue;
                 }
-
-                // Contact: no walking into each other.
-                for (me, other) in [(i, j), (j, i)] {
-                    let mut away = self.fighters[me].feet() - self.fighters[other].feet();
-                    away.y = 0.0;
-                    if away.length_squared() < 1.0 {
-                        continue;
-                    }
-                    let away = away.normalize();
-                    if let Some(m) = moves[me].as_mut() {
-                        let into = m.dot(away);
-                        if into < 0.0 {
-                            *m -= away * into;
-                        }
-                    }
-                    // (Counted, and the AI's movement told — not of one it
-                    // may pass, `AI2rTryToPathfindThrough`: its combat
-                    // target, whom it goes to or follows, the player while
-                    // it talks to her; the plane halfway in, through its
-                    // pelvis less half the way.)
-                    let through = self.paths_through(me).contains(&other);
-                    let f = &mut self.fighters[me];
-                    f.collisions.characters += 1;
-                    let ai = !through
-                        && matches!(
-                            &f.ai.brain,
-                            Some(Brain::Agent(_) | Brain::GoTo(_) | Brain::Route(_))
-                        );
-                    if ai {
-                        let point = f.sight_points().pelvis - away * 0.5;
-                        let feet = f.feet();
-                        f.ai.avoid.notify(
-                            With::Character(other),
-                            point,
-                            away,
-                            -point.dot(away),
-                            feet,
-                        );
-                    }
-                }
-
-                // Blows: each side's live parts against the other's body.
-                let landed = |att: usize, vic: usize, touching: u32| {
-                    let f = &self.fighters[att];
-                    if f.passive || !f.alive() || !self.fighters[vic].alive() {
-                        return (Vec::new(), 0);
-                    }
-                    let hits: Vec<_> = f
-                        .active_attacks()
-                        .into_iter()
-                        .filter(|(k, atk)| {
-                            atk.damage_bits & touching != 0 && !f.already_hit(*k, vic)
-                        })
-                        .collect();
-                    let top = hits.iter().map(|(_, a)| a.precedence).max().unwrap_or(0);
-                    (hits, top)
-                };
-                let (from_i, prec_i) = landed(i, j, touch_i);
-                let (from_j, prec_j) = landed(j, i, touch_j);
-                if !from_i.is_empty() && prec_i >= prec_j {
-                    blows.extend(
-                        from_i
-                            .into_iter()
-                            .map(|(k, atk)| (i, j, k, atk, atk.damage_bits & touch_i, touch_j)),
-                    );
-                }
-                if !from_j.is_empty() && prec_j >= prec_i {
-                    blows.extend(
-                        from_j
-                            .into_iter()
-                            .map(|(k, atk)| (j, i, k, atk, atk.damage_bits & touch_j, touch_i)),
-                    );
-                }
+                self.keep_apart(i, j, moves);
+                self.keep_apart(j, i, moves);
+                blows.extend(self.blows_between(Contact {
+                    a: i,
+                    b: j,
+                    touch_a: touch_i,
+                    touch_b: touch_j,
+                }));
             }
         }
-        for (a, b, k, attack, attack_parts, struck_parts) in blows {
+        for blow in blows {
             // Friends' blows pass through each other (not a thrown body's).
-            let friends =
-                self.fighters[a].team().regards(self.fighters[b].team()) == Relation::Friend;
-            if friends
-                && !self.fighters[a]
-                    .motion
-                    .current()
-                    .has_flag(flag::THROW_TARGET)
-            {
+            let (fa, fb) = (&self.fighters[blow.attacker], &self.fighters[blow.victim]);
+            let friends = fa.team().regards(fb.team()) == Relation::Friend;
+            if friends && !fa.motion.current().has_flag(flag::THROW_TARGET) {
                 continue;
             }
-            self.fighters[a].mark_hit(k, b);
-            self.land_hit(a, b, attack, (attack_parts, struck_parts));
+            self.fighters[blow.attacker].mark_hit(blow.k, blow.victim);
+            self.land_hit(&blow);
         }
+    }
+
+    /// Whether fighters `i` and `j` are tested for touching: neither a
+    /// corpse, not a thrower and its victim (they pass through each other,
+    /// unhurt), and within `CONTACT_RANGE`.
+    fn may_touch(&self, i: usize, j: usize) -> bool {
+        let (a, b) = (&self.fighters[i], &self.fighters[j]);
+        !(a.motion.corpse || b.motion.corpse)
+            && a.throwing != Some(j)
+            && b.throwing != Some(i)
+            && a.feet().distance_squared(b.feet()) <= CONTACT_RANGE * CONTACT_RANGE
+    }
+
+    /// Contact: fighter `me` doesn't walk into `other` — its planned move
+    /// loses whatever heads toward it.
+    fn keep_apart(&mut self, me: usize, other: usize, moves: &mut [Option<Vec3>]) {
+        let mut away = self.fighters[me].feet() - self.fighters[other].feet();
+        away.y = 0.0;
+        if away.length_squared() < 1.0 {
+            return;
+        }
+        let away = away.normalize();
+        if let Some(m) = moves[me].as_mut() {
+            let into = m.dot(away);
+            if into < 0.0 {
+                *m -= away * into;
+            }
+        }
+        // (Counted, and the AI's movement told — not of one it may pass,
+        // `AI2rTryToPathfindThrough`: its combat target, whom it goes to or
+        // follows, the player while it talks to her; the plane halfway in,
+        // through its pelvis less half the way.)
+        let through = self.paths_through(me).contains(&other);
+        let f = &mut self.fighters[me];
+        f.collisions.characters += 1;
+        let ai = !through
+            && matches!(
+                &f.ai.brain,
+                Some(Brain::Agent(_) | Brain::GoTo(_) | Brain::Route(_))
+            );
+        if ai {
+            let point = f.sight_points().pelvis - away * 0.5;
+            let feet = f.feet();
+            f.ai.avoid
+                .notify(With::Character(other), point, away, -point.dot(away), feet);
+        }
+    }
+
+    /// The blows of a contact: each side's live parts against the other's
+    /// body — the side whose blows take precedence lands them (both, when
+    /// even).
+    fn blows_between(&self, c: Contact) -> Vec<Blow> {
+        let landed = |att: usize, vic: usize, touching: u32| {
+            let f = &self.fighters[att];
+            if f.passive || !f.alive() || !self.fighters[vic].alive() {
+                return (Vec::new(), 0);
+            }
+            let hits: Vec<_> = f
+                .active_attacks()
+                .into_iter()
+                .filter(|(k, atk)| atk.damage_bits & touching != 0 && !f.already_hit(*k, vic))
+                .collect();
+            let top = hits.iter().map(|(_, a)| a.precedence).max().unwrap_or(0);
+            (hits, top)
+        };
+        let (from_a, prec_a) = landed(c.a, c.b, c.touch_a);
+        let (from_b, prec_b) = landed(c.b, c.a, c.touch_b);
+        let mut blows = Vec::new();
+        let sides = [
+            (c.a, c.b, from_a, prec_a >= prec_b, c.touch_a, c.touch_b),
+            (c.b, c.a, from_b, prec_b >= prec_a, c.touch_b, c.touch_a),
+        ];
+        for (attacker, victim, hits, wins, touch, struck) in sides {
+            if !wins {
+                continue;
+            }
+            blows.extend(hits.into_iter().map(|(k, attack)| Blow {
+                attacker,
+                victim,
+                k,
+                attack,
+                attack_parts: attack.damage_bits & touch,
+                struck_parts: struck,
+            }));
+        }
+        blows
     }
 
     /// A melee AI's chance (percent) to make a block it is in position for:
@@ -454,169 +450,260 @@ impl World {
 
     /// Applies one landed attack from fighter `a` to fighter `b`; `parts`:
     /// the attacking parts that met, the parts they met.
-    fn land_hit(&mut self, a: usize, b: usize, attack: skel::Attack, parts: (u32, u32)) {
-        use crate::angle::wrap_pi as wrap;
+    fn land_hit(&mut self, blow: &Blow) {
+        let (a, b, attack) = (blow.attacker, blow.victim, blow.attack);
         // A blow shows them both for a moment, if invisible
         // (`ONiCharacter_BecomeTemporarilyVisible`).
         self.reveal(a, b);
-        let (attacker_feet, attack_dir) = (self.fighters[a].feet(), self.attack_vector(a));
-        let quirks = self.quirks;
-        // (Above full health a super-hypo class hits harder.)
-        let potency = self.potency(a);
-        let fb = &mut self.fighters[b];
-        let to_attacker = {
-            let d = attacker_feet - fb.feet();
-            angle::yaw_of(d)
-        };
-        let mut damage = (attack.damage as f32 * potency).round() as i32;
-        let mut shove = attack.knockback * KNOCKBACK_SCALE * potency;
-
-        // Hit while lying dazed: the AI gets up at once.
-        if let Some(m) = fb.ai.brain.as_mut().and_then(|b| b.melee_mut()) {
-            if fb.motion.state == st::FALLEN_BACK || fb.motion.state == st::FALLEN_FRONT {
-                m.daze = m.daze.min(1);
-            }
-        }
-        // The player omnipotent (the cheat): past every defence, at least
-        // a killing blow.
-        let omnipotent = self.cheats.omnipotent && self.fighters[a].player;
-        let fists = self.cheats.fists_of_legend && self.fighters[a].player;
-        let fb = &mut self.fighters[b];
-        if omnipotent {
-            damage = damage.max(fb.hp);
-        }
+        let mut s = self.strike_of(blow);
+        self.wake_dazed(b);
         // A super shield up (Mutant Muro's): invulnerable and unstoppable.
+        let fb = &mut self.fighters[b];
         let super_shield = fb.has_super_shield();
-        if (fb.motion.invulnerable() || super_shield) && !omnipotent {
-            fb.take_damage(0, if super_shield { Vec3::ZERO } else { attack_dir });
+        if (fb.motion.invulnerable() || super_shield) && !s.omnipotent {
+            fb.take_damage(0, if super_shield { Vec3::ZERO } else { s.dir });
             eprintln!("hit: fighter {a} → {b}: invulnerable");
             return;
         }
-
-        let (attacker_team, attacker_feet) = (self.fighters[a].team(), self.fighters[a].feet());
-        // Blocking: automatic for a defensive character facing the attacker
-        // (an AI also has to pass its block-skill roll).
-        let skill = self.block_skill(b);
-        let roll = self.percent();
+        if self.blocks(blow, &s) {
+            let fb = &mut self.fighters[b];
+            fb.facing.facing = s.to_attacker.rem_euclid(TAU);
+            if attack.flags & strike::SPECIAL == 0 {
+                fb.block_blow(&attack, s.dir);
+                eprintln!("hit: fighter {a} → {b}: blocked");
+                // A blocked blow's impact (its sound, the AI's melee noise).
+                self.blow_effect(blow, 1);
+                return;
+            }
+            // A special move breaks through at half strength.
+            s.damage = (s.damage / 2).max(1);
+            s.shove *= 0.5;
+        }
         let fb = &mut self.fighters[b];
-        let blocks = !omnipotent
+        let stun = fb.reel(&attack, &s);
+        fb.take_damage(s.damage, s.dir * s.shove);
+        self.tell_victim(a, b, s.damage);
+        self.fights.damage(a, s.damage, true);
+        self.fights.damage(b, s.damage, false);
+        let fb = &mut self.fighters[b];
+        if stun.as_stagger {
+            fb.motion.stagger_stun = stun.ticks;
+        } else {
+            fb.motion.hit_stun = stun.ticks;
+        }
+        eprintln!(
+            "hit: fighter {a} → {b} for {} (hp {}) reaction {}",
+            s.damage, fb.hp, fb.pending_reaction
+        );
+        // The blow's impact: its sound, the AI's melee noise.
+        let result = if self.fighters[b].hp <= 0 { 2 } else { 0 };
+        self.blow_effect(blow, result);
+    }
+
+    /// How hard `blow` lands, before any defence (above full health a
+    /// super-hypo class hits harder), and the cheats behind it.
+    fn strike_of(&self, blow: &Blow) -> Strike {
+        let (a, b) = (blow.attacker, blow.victim);
+        let potency = self.potency(a);
+        let player = self.fighters[a].player;
+        // The player omnipotent (the cheat): past every defence, at least a
+        // killing blow.
+        let omnipotent = self.cheats.omnipotent && player;
+        let mut damage = (blow.attack.damage as f32 * potency).round() as i32;
+        if omnipotent {
+            damage = damage.max(self.fighters[b].hp);
+        }
+        Strike {
+            damage,
+            shove: blow.attack.knockback * KNOCKBACK_SCALE * potency,
+            dir: self.attack_vector(a),
+            to_attacker: angle::yaw_of(self.fighters[a].feet() - self.fighters[b].feet()),
+            omnipotent,
+            fists: self.cheats.fists_of_legend && player,
+            quirks: self.quirks,
+        }
+    }
+
+    /// Hit while lying dazed: the AI gets up at once.
+    fn wake_dazed(&mut self, b: usize) {
+        let fb = &mut self.fighters[b];
+        let fallen = matches!(fb.motion.state, st::FALLEN_BACK | st::FALLEN_FRONT);
+        if let Some(m) = fb.ai.brain.as_mut().and_then(|b| b.melee_mut()) {
+            if fallen {
+                m.daze = m.daze.min(1);
+            }
+        }
+    }
+
+    /// Whether the victim blocks `blow`: automatic for a defensive
+    /// character facing the attacker with a block clip for the blow's
+    /// height (an AI also has to pass its block-skill roll).
+    fn blocks(&mut self, blow: &Blow, s: &Strike) -> bool {
+        let attack = &blow.attack;
+        let skill = self.block_skill(blow.victim);
+        let roll = self.percent();
+        let fb = &self.fighters[blow.victim];
+        !s.omnipotent
             && skill.is_none_or(|p| roll < p)
             && attack.flags & strike::UNBLOCKABLE == 0
             && fb.motion.hit_stun == 0
             && fb.motion.defensive()
-            && wrap(to_attacker - fb.facing.aim()).abs() <= BLOCK_ANGLE
+            && wrap(s.to_attacker - fb.facing.aim()).abs() <= BLOCK_ANGLE
             && fb.motion.block_clip().is_some_and(|c| {
                 let clip = fb.motion.clip_of(c);
                 (attack.flags & strike::HIGH == 0 || clip.has_flag(flag::BLOCK_HIGH))
                     && (attack.flags & strike::LOW == 0 || clip.has_flag(flag::BLOCK_LOW))
-            });
-        if blocks {
-            fb.facing.facing = to_attacker.rem_euclid(TAU);
-            if attack.flags & strike::SPECIAL == 0 {
-                fb.take_damage(0, attack_dir);
-                if fb.is_unstoppable() {
-                    // (Blocks without block stun.)
-                    fb.please_block = true;
-                } else if attack.stagger > 0 {
-                    fb.pending_reaction = ty::STAGGER;
-                    fb.motion.stagger_stun = attack.stagger;
-                } else {
-                    fb.please_block = true;
-                    fb.motion.block_stun = attack.block_stun;
-                }
-                eprintln!("hit: fighter {a} → {b}: blocked");
-                // A blocked blow's impact (its sound, the AI's melee noise).
-                self.blow_effect(a, b, 1, parts.0, parts.1, attack.damage);
-                return;
-            }
-            // A special move breaks through at half strength.
-            damage = (damage / 2).max(1);
-            shove *= 0.5;
-        }
+            })
+    }
 
-        // A clean hit: choose the reaction.
-        let reeling = fb.motion.stagger_stun > 0 || fb.motion.dizzy_stun > 0;
-        let heavy = attack.hit_stun > 20;
-        let mut stun = attack.hit_stun;
-        let mut as_stagger = false;
-        let mut kind = attack.damage_animation;
-        if fists {
-            // The `fistsoflegend` cheat: every blow of the player's blows
-            // the victim up.
-            kind = ty::BLOWNUP;
-            as_stagger = heavy;
-        } else if reeling && heavy {
-            kind = reaction::to_knockdown(kind, quirks);
-        } else if heavy {
-            kind = ty::STAGGER;
-            as_stagger = true;
-        }
-        if fb.unstoppable {
-            // No reaction, no stun.
-            kind = ty::NONE;
-            stun = 0;
-        }
-        if kind != ty::NONE {
-            let victim = Victim {
-                airborne: fb.airborne(),
-                to_state: fb.motion.current().to_state,
-                resistant: fb.knockdown_resistant(),
-            };
-            let mut chosen = reaction::adapt(kind, victim, quirks);
-            if chosen == ty::HIT_OVERLAY {
-                // A resistant character shrugging off a light hit: a flinch
-                // over what it plays (`ONrCharacter_MinorHitReaction`).
-                fb.minor_hit_reaction();
-            } else {
-                if victim.resistant && chosen == ty::STAGGER && kind != ty::STAGGER {
-                    as_stagger = true;
-                    stun = stun.max(30);
-                }
-                let behind = wrap(to_attacker - fb.facing.facing).abs() > FRAC_PI_2;
-                if behind {
-                    chosen = reaction::from_behind(chosen);
-                }
-                fb.pending_reaction = chosen;
-                if !matches!(chosen, ty::STUN | ty::HIT_FALLEN) {
-                    let face = if reaction::is_behind(chosen) {
-                        to_attacker + PI
-                    } else {
-                        to_attacker
-                    };
-                    fb.facing.facing = face.rem_euclid(TAU);
-                }
-            }
-        }
-        fb.take_damage(damage, attack_dir * shove);
-        // The victim knows who hit it.
+    /// The victim `b` knows who hit it (`a`).
+    fn tell_victim(&mut self, a: usize, b: usize, damage: i32) {
+        let (team, feet) = (self.fighters[a].team(), self.fighters[a].feet());
         let now = self.now as u64;
-        if let Some(p) = fb.ai.perception.as_mut() {
-            if p.team.regards(attacker_team) != Relation::Friend || p.about(a).is_some() {
+        if let Some(p) = self.fighters[b].ai.perception.as_mut() {
+            if p.team.regards(team) != Relation::Friend || p.about(a).is_some() {
                 p.perceive(
                     Some(a),
-                    Some(attacker_team),
+                    Some(team),
                     Stimulus::HitMelee,
                     Strength::Definite,
-                    attacker_feet,
+                    feet,
                     damage,
                     now,
                 );
             }
         }
-        self.fights.damage(a, damage, true);
-        self.fights.damage(b, damage, false);
-        let fb = &mut self.fighters[b];
-        if as_stagger {
-            fb.motion.stagger_stun = stun;
-        } else {
-            fb.motion.hit_stun = stun;
+    }
+}
+
+/// Two fighters touching: which of each one's body parts touch the
+/// other's (a bit per part).
+struct Contact {
+    a: usize,
+    b: usize,
+    touch_a: u32,
+    touch_b: u32,
+}
+
+/// Which body parts of `a` touch any of `b`'s, and vice versa (bounding
+/// spheres: part, centre, radius).
+fn touching(a: &[(usize, Vec3, f32)], b: &[(usize, Vec3, f32)]) -> (u32, u32) {
+    let (mut touch_a, mut touch_b) = (0u32, 0u32);
+    for &(pa, ca, ra) in a {
+        for &(pb, cb, rb) in b {
+            if ca.distance_squared(cb) <= (ra + rb) * (ra + rb) {
+                touch_a |= 1 << pa;
+                touch_b |= 1 << pb;
+            }
         }
-        eprintln!(
-            "hit: fighter {a} → {b} for {damage} (hp {}) reaction {}",
-            fb.hp, fb.pending_reaction
-        );
-        // The blow's impact: its sound, the AI's melee noise.
-        let result = if self.fighters[b].hp <= 0 { 2 } else { 0 };
-        self.blow_effect(a, b, result, parts.0, parts.1, attack.damage);
+    }
+    (touch_a, touch_b)
+}
+
+/// One blow landing: attack `k` of the attacker's move, by the parts that
+/// met (the attack's live ones touching, and the victim's struck).
+struct Blow {
+    attacker: usize,
+    victim: usize,
+    k: usize,
+    attack: skel::Attack,
+    attack_parts: u32,
+    struck_parts: u32,
+}
+
+/// How hard a blow lands, and how.
+struct Strike {
+    damage: i32,
+    /// The shove's length, and its way (the attack's).
+    shove: f32,
+    dir: Vec3,
+    /// The yaw from the victim to the attacker.
+    to_attacker: f32,
+    /// The player's cheats: past every defence; every blow blows up.
+    omnipotent: bool,
+    fists: bool,
+    quirks: Quirks,
+}
+
+/// The stun a clean hit leaves: as a stagger, or a hit stun.
+struct Stun {
+    ticks: u16,
+    as_stagger: bool,
+}
+
+impl Fighter {
+    /// Blocks `attack` (not a special move): without block stun if
+    /// unstoppable, else a stagger or the block stun.
+    fn block_blow(&mut self, attack: &skel::Attack, dir: Vec3) {
+        self.take_damage(0, dir);
+        if self.is_unstoppable() {
+            self.please_block = true;
+        } else if attack.stagger > 0 {
+            self.pending_reaction = ty::STAGGER;
+            self.motion.stagger_stun = attack.stagger;
+        } else {
+            self.please_block = true;
+            self.motion.block_stun = attack.block_stun;
+        }
+    }
+
+    /// A clean hit by `attack`: the reaction it plays (turned to face, or
+    /// turn its back on, the attacker), and the stun it leaves.
+    fn reel(&mut self, attack: &skel::Attack, s: &Strike) -> Stun {
+        let reeling = self.motion.stagger_stun > 0 || self.motion.dizzy_stun > 0;
+        let heavy = attack.hit_stun > 20;
+        let mut stun = Stun {
+            ticks: attack.hit_stun,
+            as_stagger: false,
+        };
+        let mut kind = attack.damage_animation;
+        if s.fists {
+            // The `fistsoflegend` cheat: every blow of the player's blows
+            // the victim up.
+            kind = ty::BLOWNUP;
+            stun.as_stagger = heavy;
+        } else if reeling && heavy {
+            kind = reaction::to_knockdown(kind, s.quirks);
+        } else if heavy {
+            kind = ty::STAGGER;
+            stun.as_stagger = true;
+        }
+        if self.unstoppable {
+            // No reaction, no stun.
+            kind = ty::NONE;
+            stun.ticks = 0;
+        }
+        if kind == ty::NONE {
+            return stun;
+        }
+        let victim = Victim {
+            airborne: self.airborne(),
+            to_state: self.motion.current().to_state,
+            resistant: self.knockdown_resistant(),
+        };
+        let mut chosen = reaction::adapt(kind, victim, s.quirks);
+        if chosen == ty::HIT_OVERLAY {
+            // A resistant character shrugging off a light hit: a flinch
+            // over what it plays (`ONrCharacter_MinorHitReaction`).
+            self.minor_hit_reaction();
+            return stun;
+        }
+        if victim.resistant && chosen == ty::STAGGER && kind != ty::STAGGER {
+            stun.as_stagger = true;
+            stun.ticks = stun.ticks.max(30);
+        }
+        if wrap(s.to_attacker - self.facing.facing).abs() > FRAC_PI_2 {
+            chosen = reaction::from_behind(chosen);
+        }
+        self.pending_reaction = chosen;
+        if !matches!(chosen, ty::STUN | ty::HIT_FALLEN) {
+            let face = if reaction::is_behind(chosen) {
+                s.to_attacker + PI
+            } else {
+                s.to_attacker
+            };
+            self.facing.facing = face.rem_euclid(TAU);
+        }
+        stun
     }
 }

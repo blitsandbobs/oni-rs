@@ -6,12 +6,12 @@ use std::rc::Rc;
 use glam::Vec3;
 
 use crate::ai::goals::Goal;
-use crate::ai::perception::{forward, Alert, Notice, Stimulus, Strength};
+use crate::ai::perception::{forward, Alert, Notice, Stimulus, Strength, Team};
 use crate::ai::Brain;
 use crate::nav::{plan, Navigation};
 use crate::particles::effect;
 
-use super::fighter::{part, SightPoints};
+use super::fighter::{part, Fighter, SightPoints};
 use super::{camera, Sound, World};
 
 /// How far a sound travels from `from` to `to` through the rooms, past the
@@ -23,6 +23,71 @@ fn sound_length(
     gate: &dyn Fn(usize, usize) -> Option<f32>,
 ) -> Option<f32> {
     plan::sound_route(nav, nav.room_at(from)?, from, nav.room_at(to)?, to, gate)
+}
+
+/// Everyone as the perception pass sees them at its start.
+struct Glimpse {
+    now: u64,
+    faithful: bool,
+    alive: Vec<bool>,
+    teams: Vec<Team>,
+    feet: Vec<Vec3>,
+    points: Vec<SightPoints>,
+    /// Who can be seen (not one invisible long enough).
+    seeable: Vec<bool>,
+    /// The door in each portal (room, portal) that has one.
+    portal_doors: HashMap<(usize, usize), usize>,
+}
+
+impl Glimpse {
+    fn of(w: &mut World) -> Glimpse {
+        let portal_doors = match w.nav.clone() {
+            Some(nav) => w
+                .doors
+                .portals(&nav)
+                .iter()
+                .enumerate()
+                .flat_map(|(d, ps)| ps.iter().map(move |&rk| (rk, d)))
+                .collect(),
+            None => HashMap::new(),
+        };
+        let fs = &w.fighters;
+        Glimpse {
+            now: w.now as u64,
+            faithful: w.quirks.faithful,
+            alive: fs.iter().map(|f| f.alive() && !f.motion.dying).collect(),
+            teams: fs.iter().map(|f| f.team()).collect(),
+            feet: fs.iter().map(|f| f.feet()).collect(),
+            points: fs.iter().map(|f| f.sight_points()).collect(),
+            seeable: (0..fs.len()).map(|j| w.can_be_seen(j)).collect(),
+            portal_doors,
+        }
+    }
+}
+
+/// Whom a heard noise tells of: its maker, and whom it concerns — each
+/// only if not ignored.
+struct Heard {
+    maker: Option<usize>,
+    other: Option<usize>,
+}
+
+/// Where fighter `f` looks: along its aim while it aims (`aimingVector`:
+/// the head's turn, pitched — "up" is square to it), else its body's
+/// facing. (Look direction, up.)
+fn view_axes(f: &Fighter) -> (Vec3, Vec3) {
+    match f.aim.ai {
+        Some((yaw, pitch)) => {
+            let dir = Vec3::new(
+                yaw.sin() * pitch.cos(),
+                pitch.sin(),
+                yaw.cos() * pitch.cos(),
+            );
+            let right = Vec3::new(-dir.z, 0.0, dir.x);
+            (dir, right.cross(dir).normalize_or(Vec3::Y))
+        }
+        None => (forward(f.facing.facing), Vec3::Y),
+    }
 }
 
 impl World {
@@ -45,129 +110,121 @@ impl World {
         });
     }
 
-    /// Perception: noises, sight, memory
-    /// fading and alert easing for every perceiving character; then each
-    /// acts on what it noticed.
+    /// Perception: deaths, noises, sight, memory fading and alert easing
+    /// for every perceiving character; then each acts on what it noticed.
     pub(super) fn perceive(&mut self) {
-        let now = self.now as u64;
-        let n = self.fighters.len();
-        let alive: Vec<bool> = self
-            .fighters
-            .iter()
-            .map(|f| f.alive() && !f.motion.dying)
-            .collect();
-        let teams: Vec<_> = self.fighters.iter().map(|f| f.team()).collect();
-        let feet: Vec<Vec3> = self.fighters.iter().map(|f| f.feet()).collect();
-        let points: Vec<SightPoints> = self.fighters.iter().map(|f| f.sight_points()).collect();
-        let faithful = self.quirks.faithful;
+        let g = Glimpse::of(self);
+        self.note_deaths(&g);
+        for s in std::mem::take(&mut self.sounds) {
+            for i in 0..self.fighters.len() {
+                self.hear(i, &s, &g);
+            }
+        }
+        self.share_boss_battle();
+        for i in 0..self.fighters.len() {
+            self.look(i, &g);
+        }
+        self.fade_memories(&g);
+        for i in 0..self.fighters.len() {
+            self.act_on_notices(i, &g);
+        }
+    }
 
-        // Deaths.
-        for (d, &living) in alive.iter().enumerate() {
-            if !living {
-                for f in &mut self.fighters {
-                    if let Some(p) = f.ai.perception.as_mut() {
-                        if p.about(d).is_some_and(|c| c.strength > Strength::Dead) {
-                            p.died(d);
-                        }
+    /// Whoever knew of a fighter now dead learns that it died.
+    fn note_deaths(&mut self, g: &Glimpse) {
+        for (d, &living) in g.alive.iter().enumerate() {
+            if living {
+                continue;
+            }
+            for f in &mut self.fighters {
+                if let Some(p) = f.ai.perception.as_mut() {
+                    if p.about(d).is_some_and(|c| c.strength > Strength::Dead) {
+                        p.died(d);
                     }
                 }
             }
         }
+    }
 
-        // Noises. (Through the rooms, doors that aren't open pass only what
-        // their class lets through, muffled.)
-        let portal_doors: HashMap<(usize, usize), usize> = match self.nav.clone() {
-            Some(nav) => self
-                .doors
-                .portals(&nav)
-                .iter()
-                .enumerate()
-                .flat_map(|(d, ps)| ps.iter().map(move |&rk| (rk, d)))
-                .collect(),
-            None => Default::default(),
+    /// Fighter `i` hears noise `s`, if it carries that far to it.
+    fn hear(&mut self, i: usize, s: &Sound, g: &Glimpse) {
+        let Some(heard) = self.hears(i, s, g) else {
+            return;
         };
-        let sounds = std::mem::take(&mut self.sounds);
-        for s in &sounds {
-            for i in 0..n {
-                if !alive[i]
-                    || self.fighters[i].passive
-                    || self.fighters[i]
-                        .ai
-                        .perception
-                        .as_ref()
-                        .is_some_and(|p| p.deaf)
-                {
-                    continue;
-                }
-                let Some(p) = self.fighters[i].ai.perception.as_ref() else {
-                    continue;
-                };
-                let combat = s.stimulus.combat_sound();
-                let ignored = |w: Option<usize>| {
-                    w.is_some_and(|w| {
-                        !alive[w] || p.ignores(i, w, teams[w], self.fighters[w].player, combat)
-                    })
-                };
-                let (ig1, ig2) = (ignored(s.maker), s.other.is_none() || ignored(s.other));
-                if s.maker.is_some() && ig1 && ig2 {
-                    continue;
-                }
-                let range = s.volume * p.tuning.hearing;
-                if s.at.distance(feet[i]) > range {
-                    continue;
-                }
-                let eye = points[i].head;
-                let gate = |r: usize, k: usize| {
-                    portal_doors
-                        .get(&(r, k))
-                        .map_or(Some(1.0), |&d| self.doors.list[d].sound_through(s.stimulus))
-                };
-                let heard = self.quads.sees(s.at, eye)
-                    || self.nav.as_ref().is_some_and(|nav| {
-                        sound_length(nav, s.at, feet[i], &gate).is_some_and(|d| d <= range)
-                    });
-                if !heard {
-                    continue;
-                }
-                let p = self.fighters[i].ai.perception.as_mut().expect("perceiving");
-                match s.maker {
-                    Some(m) if !ig1 => {
-                        let strength = if s.stimulus as u8 >= Stimulus::SoundMelee as u8
-                            && s.at.distance(eye) <= 40.0
-                        {
-                            Strength::Definite
-                        } else {
-                            Strength::Strong
-                        };
-                        p.perceive(
-                            Some(m),
-                            Some(teams[m]),
-                            s.stimulus,
-                            strength,
-                            feet[m],
-                            0,
-                            now,
-                        );
-                    }
-                    None => p.perceive(None, None, s.stimulus, Strength::Strong, s.at, 0, now),
-                    _ => {}
-                }
-                if let Some(o) = s.other.filter(|_| !ig2) {
-                    let p = self.fighters[i].ai.perception.as_mut().expect("perceiving");
-                    p.perceive(
-                        Some(o),
-                        Some(teams[o]),
-                        s.stimulus,
-                        Strength::Strong,
-                        feet[o],
-                        0,
-                        now,
-                    );
-                }
-            }
+        let (now, eye) = (g.now, g.points[i].head);
+        let p = self.fighters[i].ai.perception.as_mut().expect("perceiving");
+        if let Some(m) = heard.maker {
+            let close_fight =
+                s.stimulus as u8 >= Stimulus::SoundMelee as u8 && s.at.distance(eye) <= 40.0;
+            let strength = if close_fight {
+                Strength::Definite
+            } else {
+                Strength::Strong
+            };
+            p.perceive(
+                Some(m),
+                Some(g.teams[m]),
+                s.stimulus,
+                strength,
+                g.feet[m],
+                0,
+                now,
+            );
+        } else if s.maker.is_none() {
+            p.perceive(None, None, s.stimulus, Strength::Strong, s.at, 0, now);
         }
+        if let Some(o) = heard.other {
+            p.perceive(
+                Some(o),
+                Some(g.teams[o]),
+                s.stimulus,
+                Strength::Strong,
+                g.feet[o],
+                0,
+                now,
+            );
+        }
+    }
 
-        // In a boss battle, who the bosses are (the player always is).
+    /// Whether fighter `i` hears noise `s` — and of whom (one it ignores it
+    /// doesn't hear of). Through the rooms, doors that aren't open pass
+    /// only what their class lets through, muffled.
+    fn hears(&self, i: usize, s: &Sound, g: &Glimpse) -> Option<Heard> {
+        let f = &self.fighters[i];
+        let p = f.ai.perception.as_ref()?;
+        if !g.alive[i] || f.passive || p.deaf {
+            return None;
+        }
+        let combat = s.stimulus.combat_sound();
+        let ignored =
+            |w: usize| !g.alive[w] || p.ignores(i, w, g.teams[w], self.fighters[w].player, combat);
+        let heard = Heard {
+            maker: s.maker.filter(|&w| !ignored(w)),
+            other: s.other.filter(|&w| !ignored(w)),
+        };
+        if s.maker.is_some() && heard.maker.is_none() && heard.other.is_none() {
+            return None;
+        }
+        let range = s.volume * p.tuning.hearing;
+        if s.at.distance(g.feet[i]) > range {
+            return None;
+        }
+        let gate = |r: usize, k: usize| {
+            g.portal_doors
+                .get(&(r, k))
+                .map_or(Some(1.0), |&d| self.doors.list[d].sound_through(s.stimulus))
+        };
+        let through_rooms = || {
+            self.nav.as_ref().is_some_and(|nav| {
+                sound_length(nav, s.at, g.feet[i], &gate).is_some_and(|d| d <= range)
+            })
+        };
+        (self.quads.sees(s.at, g.points[i].head) || through_rooms()).then_some(heard)
+    }
+
+    /// In a boss battle, every perception knows who the bosses are (the
+    /// player always is).
+    fn share_boss_battle(&mut self) {
         let bosses = self.boss_battle.then(|| {
             Rc::new(
                 self.fighters
@@ -181,140 +238,130 @@ impl World {
                 p.boss_battle = bosses.clone();
             }
         }
-        // Sight (none of one invisible long enough).
-        let seeable: Vec<bool> = (0..n).map(|j| self.can_be_seen(j)).collect();
-        for i in 0..n {
-            if !alive[i]
-                || self.fighters[i].passive
-                || self.fighters[i]
-                    .ai
-                    .perception
-                    .as_ref()
-                    .is_none_or(|p| p.blind)
-            {
-                continue;
-            }
-            let every = self.fighters[i]
-                .ai
-                .perception
-                .as_ref()
-                .map_or(59, |p| p.look_every(now));
-            if (i as u64 * 13) % every != now % every {
-                continue;
-            }
-            let eye = points[i].head;
-            // Along its aim while it aims (`aimingVector`: the head's turn,
-            // pitched — "up" is square to it), else its body's facing.
-            let (look, up) = match self.fighters[i].aim.ai {
-                Some((yaw, pitch)) => {
-                    let dir = Vec3::new(
-                        yaw.sin() * pitch.cos(),
-                        pitch.sin(),
-                        yaw.cos() * pitch.cos(),
-                    );
-                    let right = Vec3::new(-dir.z, 0.0, dir.x);
-                    (dir, right.cross(dir).normalize_or(Vec3::Y))
-                }
-                None => (forward(self.fighters[i].facing.facing), Vec3::Y),
-            };
-            for j in 0..n {
-                if j == i || !alive[j] || !seeable[j] {
-                    continue;
-                }
-                let p = self.fighters[i].ai.perception.as_ref().expect("perceiving");
-                if p.ignores(i, j, teams[j], self.fighters[j].player, false) {
-                    continue;
-                }
-                let known = p.about(j).is_some_and(|c| c.strength == Strength::Definite);
-                let aim = feet[j] + Vec3::Y * self.fighters[j].pelvis_height();
-                let Some(stimulus) = p.tuning.sees(aim - eye, look, up, known, faithful) else {
-                    continue;
-                };
-                let seen = points[j]
-                    .all()
-                    .into_iter()
-                    .find(|&pt| self.quads.sees(eye, pt));
-                let Some(at) = seen else { continue };
-                let strength = if stimulus == Stimulus::SightDefinite {
-                    Strength::Definite
-                } else {
-                    Strength::Weak
-                };
-                let p = self.fighters[i].ai.perception.as_mut().expect("perceiving");
-                p.perceive(Some(j), Some(teams[j]), stimulus, strength, at, 0, now);
-            }
-        }
+    }
 
-        // Memory fades (every 60 ticks); the alert eases when not fighting
-        // (an agent: only while idle or patrolling).
+    /// Fighter `i` looks round, on its turn: whom it sees (none of one
+    /// invisible long enough).
+    fn look(&mut self, i: usize, g: &Glimpse) {
+        let f = &self.fighters[i];
+        let Some(p) = f.ai.perception.as_ref() else {
+            return;
+        };
+        if !g.alive[i] || f.passive || p.blind {
+            return;
+        }
+        let every = p.look_every(g.now);
+        if (i as u64 * 13) % every != g.now % every {
+            return;
+        }
+        let eye = g.points[i].head;
+        let (look, up) = view_axes(f);
+        for j in 0..self.fighters.len() {
+            if j == i || !g.alive[j] || !g.seeable[j] {
+                continue;
+            }
+            let p = self.fighters[i].ai.perception.as_ref().expect("perceiving");
+            if p.ignores(i, j, g.teams[j], self.fighters[j].player, false) {
+                continue;
+            }
+            let known = p.about(j).is_some_and(|c| c.strength == Strength::Definite);
+            let aim = g.feet[j] + Vec3::Y * self.fighters[j].pelvis_height();
+            let Some(stimulus) = p.tuning.sees(aim - eye, look, up, known, g.faithful) else {
+                continue;
+            };
+            let seen = g.points[j]
+                .all()
+                .into_iter()
+                .find(|&pt| self.quads.sees(eye, pt));
+            let Some(at) = seen else { continue };
+            let strength = if stimulus == Stimulus::SightDefinite {
+                Strength::Definite
+            } else {
+                Strength::Weak
+            };
+            let p = self.fighters[i].ai.perception.as_mut().expect("perceiving");
+            p.perceive(Some(j), Some(g.teams[j]), stimulus, strength, at, 0, g.now);
+        }
+    }
+
+    /// Memory fades (every 60 ticks); the alert eases when not fighting
+    /// (an agent: only while idle or patrolling).
+    fn fade_memories(&mut self, g: &Glimpse) {
         for f in &mut self.fighters {
             let calm = match &f.ai.brain {
                 Some(Brain::Agent(a)) => a.calming(),
                 b => b.as_ref().and_then(|b| b.melee()).is_none(),
             };
             if let Some(p) = f.ai.perception.as_mut() {
-                if now.is_multiple_of(60) {
-                    p.decay(now, &|w| seeable.get(w).copied().unwrap_or(true));
+                if g.now.is_multiple_of(60) {
+                    p.decay(g.now, &|w| g.seeable.get(w).copied().unwrap_or(true));
                 }
                 if calm {
                     p.calm();
                 }
             }
         }
+    }
 
-        // Acting on it.
-        for i in 0..n {
-            let notices = match self.fighters[i].ai.perception.as_mut() {
-                Some(p) => std::mem::take(&mut p.notices),
-                None => continue,
-            };
-            if matches!(self.fighters[i].ai.brain, Some(Brain::Agent(_))) {
-                // Goals act on it.
-                for notice in notices {
-                    if let Notice::Startle(at) = notice {
-                        let fighting = matches!(&self.fighters[i].ai.brain,
-                            Some(Brain::Agent(a)) if matches!(a.goal, Goal::Combat(_)));
-                        if !fighting {
-                            self.fighters[i].startle(at);
-                        }
-                        continue;
-                    }
-                    self.with_agent(i, |a, cx| a.notice(notice, cx));
-                }
-                continue;
+    /// Fighter `i` acts on what it noticed: an agent's goals do; one
+    /// without goals reacts itself.
+    fn act_on_notices(&mut self, i: usize, g: &Glimpse) {
+        let notices = match self.fighters[i].ai.perception.as_mut() {
+            Some(p) => std::mem::take(&mut p.notices),
+            None => return,
+        };
+        let agent = matches!(self.fighters[i].ai.brain, Some(Brain::Agent(_)));
+        for notice in notices {
+            if agent {
+                self.agent_notices(i, notice);
+            } else {
+                self.react(i, notice, g);
             }
-            for notice in notices {
-                match notice {
-                    Notice::Combat(who) => {
-                        // (A fighter without goals keeps its fight.)
-                        let fighting = self.fighters[i]
-                            .ai
-                            .brain
-                            .as_ref()
-                            .and_then(|b| b.melee())
-                            .is_some();
-                        if !fighting && !self.fighters[i].passive && alive[who] {
-                            eprintln!("perception: fighter {i} engages {who}");
-                            self.fight(i, who);
-                        }
-                    }
-                    Notice::Startle(at) => self.fighters[i].startle(at),
-                    Notice::Glance(at, ticks) => {
-                        self.fighters[i].ai.glance = Some((at, now + u64::from(ticks)))
-                    }
-                    // Without goals, a threat it would pursue it glances at.
-                    Notice::Pursue(id) => {
-                        let p = self.fighters[i].ai.perception.as_ref().expect("perceiving");
-                        if let Some(c) = p.contact(id) {
-                            if p.alert < Alert::Combat {
-                                let (at, ticks) = (c.location, c.stimulus.glance());
-                                self.fighters[i].ai.glance = Some((at, now + u64::from(ticks)));
-                            }
-                        }
-                    }
-                    Notice::Knowledge { .. } => {}
+        }
+    }
+
+    /// Agent `i`'s goals act on `notice` (a startle only out of combat:
+    /// it plays the turn).
+    fn agent_notices(&mut self, i: usize, notice: Notice) {
+        if let Notice::Startle(at) = notice {
+            let fighting = matches!(&self.fighters[i].ai.brain,
+                Some(Brain::Agent(a)) if matches!(a.goal, Goal::Combat(_)));
+            if !fighting {
+                self.fighters[i].startle(at);
+            }
+            return;
+        }
+        self.with_agent(i, |a, cx| a.notice(notice, cx));
+    }
+
+    /// Fighter `i`, without goals, reacts to `notice`.
+    fn react(&mut self, i: usize, notice: Notice, g: &Glimpse) {
+        let now = g.now;
+        match notice {
+            Notice::Combat(who) => {
+                // (A fighter without goals keeps its fight.)
+                let f = &self.fighters[i];
+                let fighting = f.ai.brain.as_ref().and_then(|b| b.melee()).is_some();
+                if !fighting && !f.passive && g.alive[who] {
+                    eprintln!("perception: fighter {i} engages {who}");
+                    self.fight(i, who);
                 }
             }
+            Notice::Startle(at) => self.fighters[i].startle(at),
+            Notice::Glance(at, ticks) => {
+                self.fighters[i].ai.glance = Some((at, now + u64::from(ticks)))
+            }
+            // Without goals, a threat it would pursue it glances at.
+            Notice::Pursue(id) => {
+                let p = self.fighters[i].ai.perception.as_ref().expect("perceiving");
+                if let Some(c) = p.contact(id) {
+                    if p.alert < Alert::Combat {
+                        let (at, ticks) = (c.location, c.stimulus.glance());
+                        self.fighters[i].ai.glance = Some((at, now + u64::from(ticks)));
+                    }
+                }
+            }
+            Notice::Knowledge { .. } => {}
         }
     }
 

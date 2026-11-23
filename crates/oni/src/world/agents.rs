@@ -11,7 +11,7 @@ use crate::ai::melee::brain::view;
 use crate::ai::melee::profile::Profile;
 use crate::ai::perception::{Relation, Team};
 use crate::ai::{level, Brain};
-use crate::anim::motion::Urge;
+use crate::anim::motion::{Motion, Urge};
 use crate::anim::skel::Clip;
 use crate::anim::types::{flag, st, ty, var};
 use crate::anim::{reaction, types};
@@ -20,6 +20,7 @@ use crate::nav::{plan, Navigation, Obstructed, Square};
 
 use super::chrphys::Env;
 use super::fighter::Fighter;
+use super::quads::Quads;
 use super::{chrphys, consoles, obstructions, quads, Item, World};
 
 /// What agents see of the fighters and the guns' danger (`Ctx::others`,
@@ -111,34 +112,12 @@ impl World {
         let local = nav.as_deref().map(|n| {
             obstructions::local_view(&self.obstructions, n, self.now as u64, &snap, i, through)
         });
-        // (`AI2rManeuver_CheckBlockage`: the level, objects, the body's sweep.)
-        let (tree, from) = (
-            self.fighters[i].tree(),
-            self.fighters[i].sight_points().pelvis,
-        );
-        let objects = self.object_spheres();
-        let blockage_fn = |to: Vec3| {
-            let v = to - from;
-            if !self.quads.clear(from, to, quads::flag::CHR_COL_SKIP) {
-                return true;
-            }
-            let len = v.length();
-            if len > 1e-3 {
-                let dir = v / len;
-                let on_ray =
-                    objects
-                        .iter()
-                        .any(|&(c, r)| match geom::ray_sphere(from, dir, c, r) {
-                            Some(geom::Entry::Inside) => true,
-                            Some(geom::Entry::At(t)) => t <= len,
-                            None => false,
-                        });
-                if on_ray {
-                    return true;
-                }
-            }
-            chrphys::wall_in_way(&self.quads, &tree, v)
+        let blockage = Blockage {
+            from: self.fighters[i].sight_points().pelvis,
+            tree: self.fighters[i].tree(),
+            objects: self.object_spheres(),
         };
+        let blockage_fn = |to: Vec3| blockage.blocks(&self.quads, to);
         let quads = &self.quads;
         let sight_fn = |a: Vec3, b: Vec3, skip: u32| quads.clear(a, b, skip);
         let path_fn = |a: Vec3, b: Vec3| match nav.as_deref() {
@@ -163,64 +142,10 @@ impl World {
         let fallen = matches!(f.motion.state, st::FALLEN_BACK | st::FALLEN_FRONT);
         let crouching = f.motion.crouching();
         let f_state_standing = f.motion.state == st::STANDING;
-        let (powerup_type, powerup_state) = (ty::POWERUP, st::POWERUP);
-        let body = Body {
-            hp: f.hp,
-            max_hp: f.max_hp,
-            unkillable: f.unkillable,
-            inactive_upright: f.motion.inactive_upright(),
-            powering_up: f.motion.kind == powerup_type
-                && f.motion.current().from_state == powerup_state,
-            powerup_type,
-            anim_type: f.motion.kind,
-            started: f.motion.started,
-            action_frame: f
-                .motion
-                .current()
-                .action_frame
-                .is_some_and(|a| f.motion.frame == a),
-            standing_still: f.motion.kind == ty::STAND
-                && f.motion.state == st::STANDING
-                && f.motion.entered_from == st::STANDING,
-            fallen,
-            victim: reaction::is_victim(f.motion.kind),
-            invisibility: f.inventory.invisibility,
-            queued: f.motion.queued,
-            disables_shield: f.motion.current().has_flag(types::flag::DISABLE_SHIELD),
-            has_thunderbolt: f
-                .motion
-                .coll
-                .lookup(
-                    ty::MURO_THUNDERBOLT,
-                    f.motion.state,
-                    f.motion.varient | var::FIGHT,
-                )
-                .is_some(),
-            can_pickup: picks_up(f.motion.current()),
-            picking_up: ty::is_pickup(f.motion.kind),
-        };
+        let body = body_of(f);
         let (pelvis, using_console) = (f.sight_points().pelvis, f.console.is_some());
-        // (The roll that way, else the slide: one that can pick up.)
         let (motion, body_facing) = (&f.motion, f.facing.facing);
-        let escape_fn = |way: usize| {
-            let kind = [
-                ty::CROUCH_FORWARD,
-                ty::CROUCH_BACK,
-                ty::CROUCH_LEFT,
-                ty::CROUCH_RIGHT,
-            ][way];
-            [kind, ty::SLIDE].into_iter().find_map(|k| {
-                let c = motion.coll.lookup(k, motion.state, motion.varient)?;
-                let clip = &motion.coll.entries[c].clip;
-                picks_up(clip).then(|| {
-                    let n = clip.root_motion.len().saturating_sub(1);
-                    let [x, z] = clip.root_motion[..n]
-                        .iter()
-                        .fold([0.0, 0.0], |a, m| [a[0] + m[0], a[1] + m[1]]);
-                    (k, Quat::from_rotation_y(body_facing) * Vec3::new(x, 0.0, z))
-                })
-            })
-        };
+        let escape_fn = |way: usize| escape_move(motion, body_facing, way);
         let (melee_profile, daze) = (f.ai.melee_profile.clone(), f.class.daze);
         if let Some(perception) = f.ai.perception.as_mut() {
             let mut cx = Ctx {
@@ -303,86 +228,89 @@ impl World {
             return false;
         }
         self.with_agent(i, |a, cx| a.update(cx));
-        // What it asks of its body: an animation, health, the stance.
-        let asked = match self.fighters[i].ai.brain.as_mut() {
-            Some(Brain::Agent(a)) => Some((
-                a.anim_request.take(),
-                std::mem::take(&mut a.heal),
-                std::mem::take(&mut a.fight_mode),
-            )),
-            _ => None,
-        };
-        // A super ninja's powers: invisibility, teleports, hanging on.
-        let powers = match self.fighters[i].ai.brain.as_mut() {
-            Some(Brain::Agent(a)) => Some((
-                std::mem::take(&mut a.give_invisibility),
-                a.teleport_to.take(),
-                a.teleport_now.take(),
-                a.hold_height.take(),
-                a.set_super.take(),
-                a.clear_stun,
-            )),
-            _ => None,
-        };
-        if let Some((invis, to, now, hold, set_super, clear_stun)) = powers {
-            let f = &mut self.fighters[i];
-            if let Some(v) = set_super {
-                f.super_amount = v;
-            }
-            if clear_stun {
-                let m = &mut f.motion;
-                (
-                    m.hit_stun,
-                    m.block_stun,
-                    m.stagger_stun,
-                    m.soft_pause,
-                    m.hard_pause,
-                ) = (0, 0, 0, 0, 0);
-            }
-            if invis > 0 {
-                self.give_powerup(i, "invis", Some(invis), true);
-            }
-            if let Some(t) = to {
-                self.fighters[i].teleport_dest = Some(t);
-            }
-            let f = &mut self.fighters[i];
-            if let Some(y) = hold {
-                let mut at = f.feet();
-                at.y = y;
-                f.teleport(at);
-            }
-            if let Some(t) = now {
-                // Straight into the teleport-out, seen.
-                f.teleport_dest = Some(t);
-                f.inventory.invisibility = 0;
-                let ch = f.class.character.clone();
-                f.motion.force_stand(&ch);
-                f.motion.request(&ch, Urge::Force, false, ty::TELEPORT_OUT);
+        // What it asks of its body, after its powers.
+        let asked = self.agent_mut(i).map(BodyAsk::take);
+        self.use_powers(i);
+        if let Some(ask) = asked {
+            self.fighters[i].answer(ask);
+        }
+        let guns_changed = self.fetch_gun(i);
+        // A console it wants to use.
+        if let Some(c) = self.agent_mut(i).and_then(|a| a.use_console.take()) {
+            self.fighters[i].console = Some(consoles::Use::Stopping(c));
+        }
+        // A panicking character cowers.
+        let f = &mut self.fighters[i];
+        if let Some(Brain::Agent(a)) = &f.ai.brain {
+            let panic = a.panicking();
+            if panic != (f.motion.varient & var::PANIC != 0) {
+                f.motion.set_panic(panic);
             }
         }
-        if let Some((anim, heal, fight)) = asked {
-            let f = &mut self.fighters[i];
-            // (The stance first: the special moves are its clips.)
-            if fight {
-                f.motion.fight_mode();
-            }
-            if let Some((kind, force)) = anim {
-                let ch = f.class.character.clone();
-                let urge = if force {
-                    Urge::Force
-                } else {
-                    Urge::Appropriate
-                };
-                f.motion.request(&ch, urge, false, kind);
-            }
-            if heal > 0 && f.alive() {
-                f.hp = (f.hp + heal).min(f.max_hp);
-            }
+        guns_changed
+    }
+
+    /// Fighter `i`'s goals, if it has them.
+    fn agent_mut(&mut self, i: usize) -> Option<&mut Agent> {
+        match self.fighters[i].ai.brain.as_mut() {
+            Some(Brain::Agent(a)) => Some(a),
+            _ => None,
         }
-        // A gun it bends for: its own (useless) one goes to the floor.
-        let (want, drop) = match self.fighters[i].ai.brain.as_mut() {
-            Some(Brain::Agent(a)) => (a.want_pickup.take(), std::mem::take(&mut a.drop_gun)),
-            _ => (None, false),
+    }
+
+    /// Agent `i` uses the powers its goals asked for (a super ninja's):
+    /// its super amount, stuns cleared, invisibility, teleports, hanging on.
+    fn use_powers(&mut self, i: usize) {
+        let Some(a) = self.agent_mut(i) else { return };
+        let invis = std::mem::take(&mut a.give_invisibility);
+        let (to, now, hold) = (
+            a.teleport_to.take(),
+            a.teleport_now.take(),
+            a.hold_height.take(),
+        );
+        let (set_super, clear_stun) = (a.set_super.take(), a.clear_stun);
+        let f = &mut self.fighters[i];
+        if let Some(v) = set_super {
+            f.super_amount = v;
+        }
+        if clear_stun {
+            let m = &mut f.motion;
+            (
+                m.hit_stun,
+                m.block_stun,
+                m.stagger_stun,
+                m.soft_pause,
+                m.hard_pause,
+            ) = (0, 0, 0, 0, 0);
+        }
+        if invis > 0 {
+            self.give_powerup(i, "invis", Some(invis), true);
+        }
+        let f = &mut self.fighters[i];
+        if let Some(t) = to {
+            f.teleport_dest = Some(t);
+        }
+        if let Some(y) = hold {
+            let mut at = f.feet();
+            at.y = y;
+            f.teleport(at);
+        }
+        if let Some(t) = now {
+            // Straight into the teleport-out, seen.
+            f.teleport_dest = Some(t);
+            f.inventory.invisibility = 0;
+            let ch = f.class.character.clone();
+            f.motion.force_stand(&ch);
+            f.motion.request(&ch, Urge::Force, false, ty::TELEPORT_OUT);
+        }
+    }
+
+    /// Agent `i` drops its gun, or bends for one it wants — its own
+    /// (useless) one goes to the floor. Whether the guns changed.
+    fn fetch_gun(&mut self, i: usize) -> bool {
+        let (want, drop) = match self.agent_mut(i) {
+            Some(a) => (a.want_pickup.take(), std::mem::take(&mut a.drop_gun)),
+            None => (None, false),
         };
         let mut guns_changed = drop;
         if drop {
@@ -396,20 +324,6 @@ impl World {
                     "ai: fighter {i} bends for {}",
                     self.armory.weapons[w].class.name
                 );
-            }
-        }
-        // A console it wants to use.
-        if let Some(Brain::Agent(a)) = self.fighters[i].ai.brain.as_mut() {
-            if let Some(c) = a.use_console.take() {
-                self.fighters[i].console = Some(consoles::Use::Stopping(c));
-            }
-        }
-        // A panicking character cowers.
-        let f = &mut self.fighters[i];
-        if let Some(Brain::Agent(a)) = &f.ai.brain {
-            let panic = a.panicking();
-            if panic != (f.motion.varient & var::PANIC != 0) {
-                f.motion.set_panic(panic);
             }
         }
         guns_changed
@@ -584,4 +498,134 @@ fn route_length(nav: &Navigation, from: Vec3, to: Vec3) -> Option<f32> {
         at = mid;
     }
     Some(len + at.distance(to))
+}
+
+/// What may block an agent's way from where it stands
+/// (`AI2rManeuver_CheckBlockage`): the level, objects, the body's sweep.
+struct Blockage {
+    /// Its pelvis.
+    from: Vec3,
+    tree: chrphys::Tree,
+    /// The objects' spheres (centre, radius).
+    objects: Vec<(Vec3, f32)>,
+}
+
+impl Blockage {
+    /// Whether the way to `to` is blocked.
+    fn blocks(&self, quads: &Quads, to: Vec3) -> bool {
+        let (from, v) = (self.from, to - self.from);
+        if !quads.clear(from, to, quads::flag::CHR_COL_SKIP) {
+            return true;
+        }
+        let len = v.length();
+        if len > 1e-3 {
+            let dir = v / len;
+            let on_ray =
+                self.objects
+                    .iter()
+                    .any(|&(c, r)| match geom::ray_sphere(from, dir, c, r) {
+                        Some(geom::Entry::Inside) => true,
+                        Some(geom::Entry::At(t)) => t <= len,
+                        None => false,
+                    });
+            if on_ray {
+                return true;
+            }
+        }
+        chrphys::wall_in_way(quads, &self.tree, v)
+    }
+}
+
+/// Fighter `f`'s body as its goals see it.
+fn body_of(f: &Fighter) -> Body {
+    let (powerup_type, powerup_state) = (ty::POWERUP, st::POWERUP);
+    let m = &f.motion;
+    Body {
+        hp: f.hp,
+        max_hp: f.max_hp,
+        unkillable: f.unkillable,
+        inactive_upright: m.inactive_upright(),
+        powering_up: m.kind == powerup_type && m.current().from_state == powerup_state,
+        powerup_type,
+        anim_type: m.kind,
+        started: m.started,
+        action_frame: m.current().action_frame.is_some_and(|a| m.frame == a),
+        standing_still: m.kind == ty::STAND
+            && m.state == st::STANDING
+            && m.entered_from == st::STANDING,
+        fallen: matches!(m.state, st::FALLEN_BACK | st::FALLEN_FRONT),
+        victim: reaction::is_victim(m.kind),
+        invisibility: f.inventory.invisibility,
+        queued: m.queued,
+        disables_shield: m.current().has_flag(types::flag::DISABLE_SHIELD),
+        has_thunderbolt: m
+            .coll
+            .lookup(ty::MURO_THUNDERBOLT, m.state, m.varient | var::FIGHT)
+            .is_some(),
+        can_pickup: picks_up(m.current()),
+        picking_up: ty::is_pickup(m.kind),
+    }
+}
+
+/// An escape move `way` (0–3: forward, back, left, right): the roll that
+/// way, else the slide — one that can pick up. Its kind and where it ends
+/// (from the feet, in the world).
+fn escape_move(motion: &Motion, facing: f32, way: usize) -> Option<(u16, Vec3)> {
+    let kind = [
+        ty::CROUCH_FORWARD,
+        ty::CROUCH_BACK,
+        ty::CROUCH_LEFT,
+        ty::CROUCH_RIGHT,
+    ][way];
+    [kind, ty::SLIDE].into_iter().find_map(|k| {
+        let c = motion.coll.lookup(k, motion.state, motion.varient)?;
+        let clip = &motion.coll.entries[c].clip;
+        picks_up(clip).then(|| {
+            let n = clip.root_motion.len().saturating_sub(1);
+            let [x, z] = clip.root_motion[..n]
+                .iter()
+                .fold([0.0, 0.0], |a, m| [a[0] + m[0], a[1] + m[1]]);
+            (k, Quat::from_rotation_y(facing) * Vec3::new(x, 0.0, z))
+        })
+    })
+}
+
+/// What an agent's goals ask of its body this tick: an animation (kind,
+/// forced?), health, the fight stance.
+struct BodyAsk {
+    anim: Option<(u16, bool)>,
+    heal: i32,
+    fight: bool,
+}
+
+impl BodyAsk {
+    fn take(a: &mut Agent) -> BodyAsk {
+        BodyAsk {
+            anim: a.anim_request.take(),
+            heal: std::mem::take(&mut a.heal),
+            fight: std::mem::take(&mut a.fight_mode),
+        }
+    }
+}
+
+impl Fighter {
+    /// Does what its goals asked (the stance first: the special moves are
+    /// its clips).
+    fn answer(&mut self, ask: BodyAsk) {
+        if ask.fight {
+            self.motion.fight_mode();
+        }
+        if let Some((kind, force)) = ask.anim {
+            let ch = self.class.character.clone();
+            let urge = if force {
+                Urge::Force
+            } else {
+                Urge::Appropriate
+            };
+            self.motion.request(&ch, urge, false, kind);
+        }
+        if ask.heal > 0 && self.alive() {
+            self.hp = (self.hp + ask.heal).min(self.max_hp);
+        }
+    }
 }
