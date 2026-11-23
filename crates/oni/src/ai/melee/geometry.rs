@@ -7,8 +7,8 @@
 
 use glam::{Vec2, Vec3};
 
+use crate::anim::skel::Clip;
 use crate::quirks::Quirks;
-use crate::skel::Clip;
 
 /// A target as the attacker sees it.
 #[derive(Clone, Copy)]

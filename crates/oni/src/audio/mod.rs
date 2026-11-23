@@ -6,6 +6,7 @@
 //! over the mixer (`mixer`: renders, with the PC volume law) and the output
 //! device (`output`). Everything is decided on the 60 Hz tick.
 
+pub mod anim_sounds;
 mod defs;
 mod game;
 pub mod mixer;
@@ -21,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use glam::Vec3;
 use mixer::{Clip, Mixer, CHANNELS};
 
-use crate::quads::Quads;
+use crate::world::quads::Quads;
 
 pub use system::Stage;
 

@@ -11,9 +11,9 @@ use oni_schema::files::{DoorClassesFile, GameSettingsFile, LaserClassesFile};
 
 use super::World;
 use crate::ai::perception::Stimulus;
-use crate::consoles::Console;
-use crate::doors::State;
 use crate::json;
+use crate::world::consoles::Console;
+use crate::world::doors::State;
 
 /// The condition loops: their names in `conditionSounds`.
 const CONDITIONS: [&str; 5] = [

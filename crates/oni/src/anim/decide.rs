@@ -17,14 +17,14 @@
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
+use crate::anim::facing::{Facing, TURN_DEADZONE};
 use crate::anim::input::{key, Buttons};
 use crate::anim::motion::{Motion, Urge};
 use crate::anim::reaction;
 use crate::anim::rules::{self, Rule};
+use crate::anim::skel::Character;
 use crate::anim::types::{flag, st, ty, var};
-use crate::control::{Facing, TURN_DEADZONE};
 use crate::quirks::Quirks;
-use crate::skel::Character;
 
 /// Queued requests only stick this close (in frames) to the clip's end.
 const BUFFER_FRAMES: u16 = 8;

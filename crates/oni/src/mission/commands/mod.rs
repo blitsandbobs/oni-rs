@@ -26,7 +26,8 @@ use crate::ai::goals::Goal;
 use crate::ai::navigate::Navigator;
 use crate::ai::perception::Alert;
 use crate::ai::{level, Brain};
-use crate::{game, geom, json};
+use crate::app::game;
+use crate::{geom, json};
 
 // --- arguments ------------------------------------------------------------------
 

@@ -10,8 +10,8 @@ use oni_schema::files::{AnimRef, CharacterClass};
 
 use super::World;
 use crate::anim::types::flag;
-use crate::impacts;
-use crate::p3::{effect, event, owner, Handle};
+use crate::particles::{effect, event, owner, Handle};
+use crate::world::impacts;
 
 /// Where a class particle goes (`override_partindex`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

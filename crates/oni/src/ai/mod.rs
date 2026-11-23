@@ -23,9 +23,9 @@ use std::f32::consts::{PI, TAU};
 use glam::Vec3;
 
 use crate::angle;
+use crate::anim::facing::Facing;
 use crate::anim::input::key;
 use crate::anim::input::key::{FORWARD, KICK, PUNCH};
-use crate::control::Facing;
 use crate::quirks::Quirks;
 
 pub(crate) use crate::angle::relative;

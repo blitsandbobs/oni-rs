@@ -10,12 +10,12 @@ use glam::{Mat4, Vec3};
 use winit::keyboard::KeyCode;
 
 use super::{mission_level, State};
+use crate::app::game::Continue;
+use crate::app::{display, game, settings};
 use crate::audio::{output, Audio};
-use crate::game::Continue;
 use crate::hud::menu::{self, Action, Data, Key, MainMenu, Window};
 use crate::quirks::Quirks;
 use crate::render::OverlayDraw;
-use crate::{display, game, settings};
 
 /// The main menu's music (`OScMusicScore_Win`).
 const MUSIC: &str = "main_menu_win";

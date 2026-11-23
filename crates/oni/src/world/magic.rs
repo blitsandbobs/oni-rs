@@ -8,8 +8,8 @@ use glam::{Mat3, Mat4, Vec3};
 
 use super::World;
 use crate::anim::types::ty;
-use crate::p3::effect::{Location, Orientation};
-use crate::p3::{effect, event, owner};
+use crate::particles::effect::{Location, Orientation};
+use crate::particles::{effect, event, owner};
 
 /// Body parts.
 pub const PARTS: usize = 19;

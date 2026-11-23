@@ -1,7 +1,7 @@
 //! Engine commands: placed objects, doors, consoles, lasers, turrets.
 
 use super::*;
-use crate::lasers;
+use crate::world::lasers;
 
 pub(super) fn dispatch(
     state: &mut State,

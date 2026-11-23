@@ -5,7 +5,7 @@
 use glam::Vec3;
 
 use super::World;
-use crate::fighter::part;
+use crate::world::fighter::part;
 
 /// Speech priorities, lowest first (the original's full set).
 #[allow(dead_code)]

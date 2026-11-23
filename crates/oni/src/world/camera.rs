@@ -14,10 +14,10 @@ use glam::{Mat4, Vec3};
 use oni_geom::objanim::ObjectAnimation;
 
 use super::World;
-use crate::camera;
-use crate::camera::Camera;
 use crate::geom::{clip_matrix, segment_meets_sphere};
-use crate::quads::flag;
+use crate::render::camera;
+use crate::render::camera::Camera;
+use crate::world::quads::flag;
 
 /// `CAgHeight`: the focus's height above the player's feet.
 pub const HEIGHT: f32 = 15.0;

@@ -12,9 +12,10 @@ use super::objects::oflag;
 use super::World;
 use crate::ai::navigate::Navigator;
 use crate::ai::{navigate, Brain};
+use crate::nav;
 use crate::nav::dynamic::{Blocking, DoorSource, Mode, Obstruction, Obstructions, Sources};
 use crate::nav::{grid, plan, LocalProbe, Navigation, Square};
-use crate::{doors, nav};
+use crate::world::doors;
 
 /// What decides whether a stamp blocks, all but who asks: taken once a
 /// tick (`World::tick_snapshot`), or fresh.

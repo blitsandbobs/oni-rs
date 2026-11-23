@@ -23,10 +23,10 @@ use oni_schema::files::{MenusFile, PartSpecsFile};
 use super::console::{glyphs, rgba};
 use super::text::{self, Align, Fonts};
 use super::{rect, PartSpec};
-use crate::draw::OverlayDraw;
+use crate::app::settings::Settings;
 use crate::json;
 use crate::quirks::Quirks;
-use crate::settings::Settings;
+use crate::render::draw::OverlayDraw;
 
 // --- window types and styles (`BFW_WindowManager_Public.h`, `WM_*.h`) -----
 

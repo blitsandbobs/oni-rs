@@ -27,8 +27,9 @@ use std::path::Path;
 
 use oni_schema::files::AnimationCollectionFile;
 
+use crate::anim::skel;
+use crate::anim::skel::Clip;
 use crate::anim::types::{st, ty};
-use crate::skel::{self, Clip};
 
 /// A loaded clip and its instance name.
 pub struct Entry {

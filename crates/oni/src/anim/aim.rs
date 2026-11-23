@@ -9,8 +9,8 @@ use std::rc::Rc;
 use glam::Quat;
 use oni_schema::files::{AimSteps, AimingScreen};
 
-use crate::skel;
-use crate::skel::{Character, Clip, Layer, FPS};
+use crate::anim::skel;
+use crate::anim::skel::{Character, Clip, Layer, FPS};
 
 /// One screen: its pose grid and how it is laid out.
 pub struct Screen {

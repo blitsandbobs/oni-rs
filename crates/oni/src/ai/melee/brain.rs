@@ -12,17 +12,18 @@ use super::fight::Fights;
 use super::geometry::{self, Attacker, Target};
 use super::profile::{Kind, Move, Profile, Technique};
 use super::tables::{self, Dir, MeleeState, ATTACKS, MANEUVERS, POSITIONS, THROWS};
+use crate::angle;
 use crate::angle::wrap_pi as wrap;
 use crate::anim::collection::AnimCollection;
 use crate::anim::input::key;
 use crate::anim::motion::{ClassTuning, Motion};
 use crate::anim::types::{flag, strike, var};
 use crate::anim::{reaction, rules};
-use crate::chrphys::{Env, Probe};
-use crate::fighter::{part, Fighter};
 use crate::nav::{Navigation, Obstructed};
 use crate::quirks::Quirks;
-use crate::{angle, chrphys};
+use crate::world::chrphys;
+use crate::world::chrphys::{Env, Probe};
+use crate::world::fighter::{part, Fighter};
 
 /// A fighter as the melee AI sees it this tick.
 pub struct View<'a> {
@@ -1675,7 +1676,7 @@ mod tests {
     /// shading off within 10 of a ledge past the move, else full.
     #[test]
     fn a_move_is_as_safe_as_the_floor_ahead() {
-        let p = |free: f32, ledge: Option<f32>| crate::chrphys::Probe { free, ledge };
+        let p = |free: f32, ledge: Option<f32>| crate::world::chrphys::Probe { free, ledge };
         assert_eq!(safety(p(5.0, None), 8.0), 0.0, "a wall first");
         assert_eq!(safety(p(50.0, None), 8.0), 1.0, "clear");
         assert_eq!(

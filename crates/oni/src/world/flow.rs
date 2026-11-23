@@ -3,7 +3,7 @@
 //! (`save_game` keeps the player; `restore_game` puts them back).
 
 use super::World;
-use crate::game::{Continue, Persist};
+use crate::app::game::{Continue, Persist};
 
 /// Where the level stands: its outcome (`win`: true, `lose`: false), a
 /// splash screen a script asked for, the save point kept, and what the
@@ -13,7 +13,7 @@ pub struct Progress {
     pub victory: Option<bool>,
     pub pending_splash: Option<String>,
     pub saved: Option<Continue>,
-    /// Save points write their continue to disk (play mode; `game.rs`).
+    /// Save points write their continue to disk (play mode; `app/game.rs`).
     pub persist_continues: bool,
     /// Whether the player killed Griffin, once a script has said.
     pub killed_griffin: Option<bool>,

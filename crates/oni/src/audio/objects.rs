@@ -20,7 +20,7 @@ use oni_schema::files::SoundObjectsFile;
 use super::system::LOW;
 use super::Audio;
 use crate::json;
-use crate::quads::Quads as Sight;
+use crate::world::quads::Quads as Sight;
 
 /// The box fades' length (ticks).
 const FADE: f32 = 120.0;

@@ -18,10 +18,11 @@ use oni_schema::files::MessagesFile;
 use crate::ai::melee::profile::Profile;
 use crate::ai::Brain;
 use crate::anim::collection::AnimCollection;
-use crate::classes::Classes;
+use crate::app::game;
 use crate::hud::Subtitles;
+use crate::world::classes::Classes;
 use crate::world::{CharKind, World};
-use crate::{game, hud, json};
+use crate::{hud, json};
 
 pub use commands::spawn_placed;
 
@@ -470,7 +471,7 @@ mod tests {
 
     struct Headless {
         world: World,
-        classes: crate::classes::Classes,
+        classes: crate::world::classes::Classes,
     }
 
     impl Host for Headless {
@@ -489,7 +490,7 @@ mod tests {
         ) -> Option<std::rc::Rc<crate::anim::collection::AnimCollection>> {
             self.classes.clip(name)
         }
-        fn classes(&self) -> Option<&crate::classes::Classes> {
+        fn classes(&self) -> Option<&crate::world::classes::Classes> {
             Some(&self.classes)
         }
     }
@@ -540,7 +541,7 @@ mod tests {
     #[test]
     fn every_level_begins_without_script_errors() {
         let failures = each_level(|root, level, dir| {
-            let Ok(classes) = crate::classes::Classes::open(root, level) else {
+            let Ok(classes) = crate::world::classes::Classes::open(root, level) else {
                 return Vec::new();
             };
             // (No level geometry: nothing to stand on.)
@@ -583,7 +584,7 @@ mod tests {
     #[test]
     fn every_trigger_volume_runs_without_script_errors() {
         let report = each_level(|root, level, dir| {
-            let Ok(classes) = crate::classes::Classes::open(root, level) else {
+            let Ok(classes) = crate::world::classes::Classes::open(root, level) else {
                 return Vec::new();
             };
             let mut host = Headless {

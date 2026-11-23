@@ -5,7 +5,7 @@ use glam::Vec3;
 
 use super::defs::PLAY_ONCE;
 use super::Audio;
-use crate::quads::Quads as Sight;
+use crate::world::quads::Quads as Sight;
 
 /// How far the muffled volume moves an update.
 const VOLUME_ADJUST: f32 = 0.05;

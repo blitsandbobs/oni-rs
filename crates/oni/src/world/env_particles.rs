@@ -9,16 +9,17 @@ use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 
+use crate::particles::class::cflag;
+use crate::particles::effect::{Cause, Data, Location, Orientation, Spec};
+use crate::particles::pflag;
 use glam::{Mat3, Mat4, Vec3};
 use oni_schema::files;
 use oni_schema::files::EnvParticlesFile;
-use p3::class::cflag;
-use p3::effect::{Cause, Data, Location, Orientation, Spec};
-use p3::pflag;
 
 use super::World;
-use crate::p3::{self, Handle};
-use crate::quads::flag;
+use crate::particles;
+use crate::particles::Handle;
+use crate::world::quads::flag;
 use crate::{geom, json};
 
 /// The original's event names, in the particle system's event order.
@@ -45,7 +46,7 @@ const EVENT_NAMES: [&str; 16] = [
 const DECAL_FIND_WALL: f32 = 10.0;
 
 pub(crate) struct EnvParticle {
-    class: Option<p3::ClassId>,
+    class: Option<particles::ClassId>,
     pub tag: String,
     matrix: Mat4,
     /// A decal's size (× its class's).
@@ -61,7 +62,7 @@ pub(crate) struct EnvParticle {
 
 /// One particle of an `ENVP` array as `objects.json` / `env_particles.json`
 /// write it: class, tag, matrix, decal scale, held back at the start.
-pub(crate) fn parse(p: &files::EnvParticle, classes: &p3::Classes) -> EnvParticle {
+pub(crate) fn parse(p: &files::EnvParticle, classes: &particles::Classes) -> EnvParticle {
     EnvParticle {
         class: classes.get(&p.class),
         tag: p.tag.clone().unwrap_or_default(),
@@ -75,7 +76,7 @@ pub(crate) fn parse(p: &files::EnvParticle, classes: &p3::Classes) -> EnvParticl
 
 /// Loads a level's environmental particles (classes resolved against the
 /// particle system's).
-pub(crate) fn load(level_dir: &Path, classes: &p3::Classes) -> Vec<EnvParticle> {
+pub(crate) fn load(level_dir: &Path, classes: &particles::Classes) -> Vec<EnvParticle> {
     let file: EnvParticlesFile = json::read_file(level_dir.join("env_particles.json"));
     file.particles.iter().map(|p| parse(p, classes)).collect()
 }
@@ -90,14 +91,14 @@ impl World {
             .armory
             .particles
             .class(class)
-            .has(p3::class::cflag::DECAL)
+            .has(particles::class::cflag::DECAL)
         {
             self.env_particles[k].handle = self.env_decal(k, class);
             return;
         }
         let m = e.matrix;
         let tick = self.armory.particles.tick;
-        let time = f64::from(tick) / p3::HZ;
+        let time = f64::from(tick) / particles::HZ;
         let mut p = self.armory.particles.create(class, tick);
         p.position = m.w_axis.truncate();
         p.orientation = Mat3::from_mat4(m);
@@ -110,7 +111,7 @@ impl World {
                 .armory
                 .particles
                 .class(class)
-                .has(p3::class::cflag::DYNAMIC_MATRIX)
+                .has(particles::class::cflag::DYNAMIC_MATRIX)
             {
                 p.matrix = Some(cell.clone());
             }
@@ -121,7 +122,7 @@ impl World {
 
     /// A decal instead (`EPrNewDecal`): on the wall found within 10 behind
     /// it (along its −Y), up along its Z, kept for good and never turned.
-    fn env_decal(&mut self, k: usize, class: p3::ClassId) -> Option<Handle> {
+    fn env_decal(&mut self, k: usize, class: particles::ClassId) -> Option<Handle> {
         let e = &self.env_particles[k];
         let (m, scale) = (e.matrix, e.decal_scale);
         let hit = self.quads.ray(
@@ -296,7 +297,7 @@ impl World {
                         self.env_particles[k].handle = None;
                         continue;
                     }
-                    let time = f64::from(self.armory.particles.tick) / p3::HZ;
+                    let time = f64::from(self.armory.particles.tick) / particles::HZ;
                     self.with_shots(|a, host| a.particles.send(h, e, time, host));
                 }
                 _ => {}

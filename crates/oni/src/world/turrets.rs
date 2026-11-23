@@ -16,8 +16,9 @@ use super::World;
 use crate::ai::ranged;
 use crate::ai::ranged::{Gun, Targeting};
 use crate::angle::wrap_2pi as wrap;
-use crate::p3::{self, event, Handle};
-use crate::weapons::AiGun;
+use crate::particles;
+use crate::particles::{event, Handle};
+use crate::world::weapons::gun::AiGun;
 use crate::{angle, geom, json};
 
 /// Every this many ticks it looks for its target again.
@@ -27,7 +28,7 @@ const LOS_START: f32 = 15.0;
 
 /// One attachment: a particle riding the barrel.
 struct Attachment {
-    class: Option<p3::ClassId>,
+    class: Option<particles::ClassId>,
     /// −1: follows every shooter.
     shooter: i32,
     chamber: u16,
@@ -162,7 +163,7 @@ impl Turret {
     }
 }
 
-fn class(c: &files::TurretClass, common: &Path, particles: &p3::Classes) -> TurretClass {
+fn class(c: &files::TurretClass, common: &Path, particles: &particles::Classes) -> TurretClass {
     let limits = |l: &files::Limits| (l.min, l.max, l.speed);
     let mut gun = AiGun::from_file(&c.ai).aim;
     gun.barrel_z = true;
@@ -192,7 +193,7 @@ fn class(c: &files::TurretClass, common: &Path, particles: &p3::Classes) -> Turr
 }
 
 /// Loads the turret classes and a level's placed turrets.
-pub fn load(level_dir: &Path, common: &Path, particles: &p3::Classes) -> Vec<Turret> {
+pub fn load(level_dir: &Path, common: &Path, particles: &particles::Classes) -> Vec<Turret> {
     let classes: files::TurretClassesFile = json::read_file(common.join("turrets.json"));
     let placed: files::TurretsFile = json::read_file(level_dir.join("turrets.json"));
     let mut by_name: HashMap<&str, Rc<TurretClass>> = Default::default();
@@ -246,7 +247,7 @@ impl World {
     /// (−1: all) — stopped, owned by the turret.
     fn turret_send(&mut self, k: usize, ev: usize, group: i32) {
         let t = &self.turrets[k];
-        let owner = p3::owner::TURRET | u32::from(t.id);
+        let owner = particles::owner::TURRET | u32::from(t.id);
         let handles: Vec<Handle> = t
             .class
             .attachments
@@ -255,7 +256,7 @@ impl World {
             .filter(|(a, _)| group == -1 || a.shooter == -1 || a.shooter == group)
             .filter_map(|(_, h)| *h)
             .collect();
-        let time = f64::from(self.armory.particles.tick) / p3::HZ;
+        let time = f64::from(self.armory.particles.tick) / particles::HZ;
         self.with_shots(|a, host| {
             for h in handles {
                 if let Some(p) = a.particles.get_mut(h) {
@@ -273,7 +274,7 @@ impl World {
         let t = &self.turrets[k];
         let (class, matrix) = (t.class.clone(), t.matrix.clone());
         let tick = self.armory.particles.tick;
-        let time = f64::from(tick) / p3::HZ;
+        let time = f64::from(tick) / particles::HZ;
         let handles = self.with_shots(|armory, host| {
             class
                 .attachments

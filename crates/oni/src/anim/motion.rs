@@ -26,10 +26,11 @@ use glam::{Quat, Vec3};
 use crate::angle::wrap_2pi as wrap;
 use crate::anim::collection::AnimCollection;
 use crate::anim::reaction::{self, Victim};
+use crate::anim::skel;
+use crate::anim::skel::{Character, Clip};
 use crate::anim::types::{flag, shortcut, st, ty, var};
 use crate::anim::{collection, throw};
 use crate::quirks::Quirks;
-use crate::skel::{self, Character, Clip};
 
 /// Default blend length when a request interrupts the current clip.
 pub const BLEND_FRAMES: u16 = 8;

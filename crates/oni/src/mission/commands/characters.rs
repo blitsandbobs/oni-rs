@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::ai::perception::Team;
-use crate::game::Persist;
+use crate::app::game::Persist;
 
 pub(super) fn dispatch(
     state: &mut State,

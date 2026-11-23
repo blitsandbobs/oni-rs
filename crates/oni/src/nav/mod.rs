@@ -13,7 +13,7 @@ use std::path::Path;
 use glam::{Vec2, Vec3};
 use oni_schema::files::NavigationFile;
 
-use crate::chrphys::Probe;
+use crate::world::chrphys::Probe;
 
 pub use grid::Square;
 
@@ -280,7 +280,7 @@ impl Navigation {
     /// Looks along the floor from `from` in direction `dir` (unit, x / z) up to
     /// `dist`, square by square across rooms (the original's local probe):
     /// it may walk *out* of a bad area for a few squares at its start but
-    /// stops on entering danger or a wall. Returns as a [`crate::chrphys::Probe`]: how far it
+    /// stops on entering danger or a wall. Returns as a [`crate::world::chrphys::Probe`]: how far it
     /// is free, and whether (and where) the stop is danger rather than a wall.
     pub fn look(&self, from: Vec3, dir: Vec2, dist: f32, obstructed: Option<Obstructed>) -> Probe {
         let l = self.probe(from, dir, dist, Square::Danger, obstructed);

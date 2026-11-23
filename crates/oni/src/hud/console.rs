@@ -12,8 +12,8 @@ use oni_schema::files;
 
 use super::text::{self, Align, Fonts};
 use super::{rect, PartSpec};
-use crate::draw::OverlayDraw;
 use crate::json;
+use crate::render::draw::OverlayDraw;
 
 /// One string of a page, in its font.
 #[derive(Clone, Debug)]

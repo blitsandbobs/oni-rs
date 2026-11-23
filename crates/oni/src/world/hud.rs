@@ -5,10 +5,10 @@
 use glam::Vec3;
 
 use super::World;
-use crate::draw::OverlayDraw;
 use crate::hud;
 use crate::hud::{Gun, Player};
-use crate::weapons::flag;
+use crate::render::draw::OverlayDraw;
+use crate::world::weapons::gun::flag;
 
 /// The hit ring's quarter for a blow along `dir` (the shove, attacker to
 /// victim) on someone aiming at `facing` (`ONrCharacter_DamageCompass`): 0

@@ -3,7 +3,7 @@
 use super::*;
 use crate::ai::perception::Alert;
 use crate::ai::Brain;
-use crate::weapons;
+use crate::world::weapons::gun;
 
 pub(super) fn dispatch(
     state: &mut State,
@@ -41,12 +41,7 @@ pub(super) fn dispatch(
             };
             let made = if name == "weapon_spawn" {
                 world
-                    .spawn_weapon(
-                        &what,
-                        f.at + Vec3::Y * weapons::PLACED_LIFT,
-                        f.facing,
-                        false,
-                    )
+                    .spawn_weapon(&what, f.at + Vec3::Y * gun::PLACED_LIFT, f.facing, false)
                     .is_some()
             } else {
                 world.spawn_powerup(&what, f.at, int(a(2)).map(|n| n as u16))

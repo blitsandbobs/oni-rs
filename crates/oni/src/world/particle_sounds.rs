@@ -2,12 +2,13 @@
 //! ambient sounds, their impact effects (bullets, shells, explosions on a
 //! surface), and projectiles whizzing past the listener.
 
+use crate::particles::effect::{Cause, Data};
 use glam::Vec3;
-use p3::effect::{Cause, Data};
 
 use super::World;
-use crate::p3::{self, SoundEvent};
-use crate::quads::{flag, Quads};
+use crate::particles;
+use crate::particles::SoundEvent;
+use crate::world::quads::{flag, Quads};
 
 /// Projectiles followed for flybys at once.
 const FLYBYS: usize = 24;
@@ -66,8 +67,8 @@ impl World {
                         Some(k) if k.env && k.id > 0 => impacts.material("Glass"),
                         Some(k) if k.env => k.quad.and_then(|q| self.quad_material(q)),
                         // (A placed object: its texture's material.)
-                        Some(k) if k.id & p3::OBJECT_HIT != 0 => {
-                            let k = (k.id & !p3::OBJECT_HIT) as usize;
+                        Some(k) if k.id & particles::OBJECT_HIT != 0 => {
+                            let k = (k.id & !particles::OBJECT_HIT) as usize;
                             self.object_spheres_index(k)
                                 .and_then(|s| self.placed.setups[s].texture.as_deref())
                                 .and_then(|t| impacts.texture_material(t))
@@ -77,7 +78,7 @@ impl World {
                     }
                     .or_else(|| impacts.material("Default"));
                     if let Some(material) = material {
-                        let who = p3::owner::character(owner);
+                        let who = particles::owner::character(owner);
                         let mut data = Data::new(self.armory.particles.tick, at);
                         data.owner = owner;
                         data.parent_velocity = velocity;
@@ -89,7 +90,7 @@ impl World {
                         data.cause = match hit {
                             Some(k) if k.env => Cause::HitWall(self.struck_quad(k.point, k.normal)),
                             Some(_) => Cause::HitPhysics,
-                            None if flags & p3::pflag::CUTSCENE_KILLED != 0 => {
+                            None if flags & particles::pflag::CUTSCENE_KILLED != 0 => {
                                 Cause::CutsceneKilled
                             }
                             None => Cause::None,
@@ -119,7 +120,7 @@ impl World {
             }
         }
         // Ambient sounds follow their particles (stopped if one went).
-        let follow: Vec<(p3::Handle, usize)> = self
+        let follow: Vec<(particles::Handle, usize)> = self
             .particle_ambients
             .iter()
             .map(|(h, a)| (*h, *a))

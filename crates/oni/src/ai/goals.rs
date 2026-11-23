@@ -26,12 +26,12 @@ use crate::ai::ranged::{Random, Targeting};
 use crate::ai::{level, ranged};
 use crate::angle;
 use crate::anim::input::key;
-use crate::consoles::Console;
 use crate::nav::{LocalProbe, Square};
-use crate::quads::flag;
 use crate::quirks::Quirks;
-use crate::weapons::AiGun;
+use crate::world::consoles::Console;
+use crate::world::quads::flag;
 use crate::world::vocal;
+use crate::world::weapons::gun::AiGun;
 
 /// Seeing and shooting through the level (`AKcGQ_Flag_LOS_*_AI`).
 const SEE: u32 = flag::LOS_SEE_AI;
@@ -539,7 +539,7 @@ pub struct Ctx<'a> {
     pub level: &'a LevelAi,
     /// A clear line between two points.
     /// A clear line through the level, past what the mask's flags let
-    /// through (`crate::quads::flag::LOS_*`).
+    /// through (`crate::world::quads::flag::LOS_*`).
     pub sight: &'a dyn Fn(Vec3, Vec3, u32) -> bool,
     /// The escape move that can pick up, way `0`–`3` (forward, back, left,
     /// right): its clip type and where it ends, from the feet. Looked up
@@ -685,7 +685,7 @@ pub enum Goal {
     /// Running to an alarm console to raise the alarm.
     Alarm(Box<AlarmRun>),
     /// A neutral character's interaction with the player
-    /// (`AI2cGoal_Neutral`): the world runs it (`world/neutral.rs`).
+    /// (`AI2cGoal_Neutral`): the world runs it (`world/neutral/`).
     Neutral,
 }
 
@@ -1602,7 +1602,7 @@ impl Agent {
         self.nav = None;
     }
 
-    // --- the neutral interaction's movement (`world/neutral.rs`) ---------
+    // --- the neutral interaction's movement (`world/neutral/`) ---------
 
     /// Enters its neutral interaction (`AI2rNeutral_Enter`): running, not
     /// aiming, no glances.

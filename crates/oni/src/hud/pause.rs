@@ -14,8 +14,8 @@ use oni_schema::files;
 use super::console::{self, button_draws, lines_draws, page_draws, Page};
 use super::text::Fonts;
 use super::{rect, PartSpec};
-use crate::draw::OverlayDraw;
 use crate::json;
+use crate::render::draw::OverlayDraw;
 
 /// The sections, in their buttons' order (101–105).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

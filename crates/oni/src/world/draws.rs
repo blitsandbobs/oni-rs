@@ -1,4 +1,4 @@
-//! What the world shows this frame, for the renderer (`crate::draw`'s
+//! What the world shows this frame, for the renderer (`crate::render::draw`'s
 //! plain data): sprites, contrails and lens flares, decals, the one-bone
 //! models (guns, particles' models, turrets, powerups, placed objects,
 //! consoles), corpses and magic effects. Read-only: building a frame never
@@ -7,17 +7,18 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::particles::class::{cflag, Link, Value};
 use glam::{Mat3, Mat4, Quat, Vec3};
-use p3::class::{cflag, Link, Value};
 
 use super::magic::{INVIS_AURA, PARTS, SHELL_SCALE};
 use super::objects::oflag;
 use super::weapons::{GunSight, LASER_WIDTH};
 use super::*;
-use crate::decal::Mesh;
-use crate::draw::{CharDraw, DecalDraw, MagicDraw, MagicKind, Sprite, SpriteMode};
-use crate::quads::flag;
-use crate::{p3, weapons};
+use crate::particles;
+use crate::render::draw::{CharDraw, DecalDraw, MagicDraw, MagicKind, Sprite, SpriteMode};
+use crate::world::decal::Mesh;
+use crate::world::quads::flag;
+use crate::world::weapons::gun;
 
 impl World {
     /// What to draw for the powerups lying about: each one's model, turned.
@@ -106,7 +107,7 @@ impl World {
         let sys = &self.armory.particles;
         let models = self.level_dir.join("../../common/models");
         sys.iter()
-            .filter(|(_, p)| p.flags & p3::pflag::HIDDEN == 0)
+            .filter(|(_, p)| p.flags & particles::pflag::HIDDEN == 0)
             .filter_map(|(_, p)| {
                 let c = sys.class(p.class);
                 if !c.has(cflag::GEOMETRY) || c.has(cflag::INVISIBLE) || c.instance.is_empty() {
@@ -190,7 +191,7 @@ impl World {
     /// frame showing, its time from the particle's birth (with a texture
     /// time) or the game's, started at its random index (with a texture
     /// index; `M3iResolveTexture`).
-    pub fn particle_texture(&self, p: &p3::Particle) -> PathBuf {
+    pub fn particle_texture(&self, p: &particles::Particle) -> PathBuf {
         let sys = &self.armory.particles;
         let c = sys.class(p.class);
         match self.texture_anims.get(&c.instance) {
@@ -217,7 +218,7 @@ impl World {
     pub fn sprites(&self) -> Vec<Sprite> {
         let sys = &self.armory.particles;
         let textures = self.level_dir.join("../../common/textures");
-        let read = |v: &Value, vars: &[p3::Val]| -> Option<f32> {
+        let read = |v: &Value, vars: &[particles::Val]| -> Option<f32> {
             match v {
                 Value::Float(x) => Some(*x),
                 Value::Range(a, b) => Some((a + b) / 2.0),
@@ -227,7 +228,7 @@ impl World {
             }
         };
         sys.iter()
-            .filter(|(_, p)| p.flags & p3::pflag::HIDDEN == 0)
+            .filter(|(_, p)| p.flags & particles::pflag::HIDDEN == 0)
             .filter_map(|(h, p)| {
                 let c = sys.class(p.class);
                 // (Decals are drawn as decals; contrails as their links.)
@@ -250,7 +251,7 @@ impl World {
                 // fixed kinds from its orientation's axes.
                 let o = c.has(cflag::ORIENTATION).then(|| sys.world_orientation(p));
                 let dir = o.map_or(p.velocity, |o| o.y_axis);
-                use crate::p3::class::SpriteType as T;
+                use crate::particles::class::SpriteType as T;
                 let mode = match (c.sprite_type, o) {
                     (T::Rotated, _) => SpriteMode::Rotated(dir),
                     (T::Billboard | T::ContrailOriented | T::Contrail, _) => {
@@ -269,7 +270,7 @@ impl World {
                 let shade = match &c.tint {
                     Value::Shade(s) | Value::ShadeRange(s, _) | Value::ShadeBell(s, _) => *s,
                     Value::Var(i) => match p.vars.get(*i) {
-                        Some(p3::Val::U(u)) => *u,
+                        Some(particles::Val::U(u)) => *u,
                         _ => 0xFFFF_FFFF,
                     },
                     _ => 0xFFFF_FFFF,
@@ -356,7 +357,7 @@ impl World {
     fn contrails(&self) -> Vec<Sprite> {
         let sys = &self.armory.particles;
         let cam = self.camera.view.location;
-        let read = |v: &Value, vars: &[p3::Val]| -> Option<f32> {
+        let read = |v: &Value, vars: &[particles::Val]| -> Option<f32> {
             match v {
                 Value::Float(x) => Some(*x),
                 Value::Range(a, b) => Some((a + b) / 2.0),
@@ -365,26 +366,26 @@ impl World {
                 _ => None,
             }
         };
-        let tint = |p: &p3::Particle| -> u32 {
+        let tint = |p: &particles::Particle| -> u32 {
             match &sys.class(p.class).tint {
                 Value::Shade(s) | Value::ShadeRange(s, _) | Value::ShadeBell(s, _) => *s,
                 Value::Var(i) => match p.vars.get(*i) {
-                    Some(p3::Val::U(u)) => *u,
+                    Some(particles::Val::U(u)) => *u,
                     _ => 0xFFFF_FFFF,
                 },
                 _ => 0xFFFF_FFFF,
             }
         };
-        let live = |h: p3::Handle| {
+        let live = |h: particles::Handle| {
             sys.get(h)
-                .filter(|q| q.flags & p3::pflag::BREAK_LINKS_TO_ME == 0)
+                .filter(|q| q.flags & particles::pflag::BREAK_LINKS_TO_ME == 0)
         };
         // A particle's half-width at its end of a link toward `to`.
-        let width = |p: &p3::Particle, at: Vec3, to: Vec3| -> Option<Vec3> {
+        let width = |p: &particles::Particle, at: Vec3, to: Vec3| -> Option<Vec3> {
             let c = sys.class(p.class);
             let scale = read(&c.scale, &p.vars)?;
             Some(
-                if c.sprite_type == p3::class::SpriteType::ContrailOriented {
+                if c.sprite_type == particles::class::SpriteType::ContrailOriented {
                     if !c.has(cflag::ORIENTATION) {
                         return None;
                     }
@@ -402,7 +403,7 @@ impl World {
         };
         // Its width as the far end of a link: its own (toward its own link),
         // or — first in its chain, or its link gone — the near end's.
-        let far_width = |q: &p3::Particle, at: Vec3, near: Vec3| -> Vec3 {
+        let far_width = |q: &particles::Particle, at: Vec3, near: Vec3| -> Vec3 {
             q.link
                 .and_then(live)
                 .and_then(|r| width(q, at, sys.world_position(r)))
@@ -412,7 +413,7 @@ impl World {
         for (_, p) in sys.iter() {
             let c = sys.class(p.class);
             if !c.sprite_type.is_contrail()
-                || p.flags & p3::pflag::HIDDEN != 0
+                || p.flags & particles::pflag::HIDDEN != 0
                 || c.has(cflag::INVISIBLE)
                 || c.instance.is_empty()
             {
@@ -460,7 +461,7 @@ impl World {
             let Some(w0) = width(p, at, to) else { continue };
             let w1 = far_width(link, to, w0);
             // Its alpha: fading out, its life left; else its appearance's.
-            let mut alpha = if p.flags & p3::pflag::FADE_OUT != 0 && p.fadeout_time > 0.0 {
+            let mut alpha = if p.flags & particles::pflag::FADE_OUT != 0 && p.fadeout_time > 0.0 {
                 (p.lifetime / p.fadeout_time).clamp(0.0, 1.0)
             } else {
                 read(&c.alpha, &p.vars).unwrap_or(1.0).clamp(0.0, 1.0)
@@ -550,9 +551,9 @@ impl World {
             };
             if let Some(sp) = sprite {
                 let d = self.camera.view.location.distance(s.to);
-                let size = if c.has(weapons::flag::NO_SCALE) {
+                let size = if c.has(gun::flag::NO_SCALE) {
                     0.03 * d
-                } else if c.has(weapons::flag::HALF_SCALE) {
+                } else if c.has(gun::flag::HALF_SCALE) {
                     0.7 * d.powf(0.3)
                 } else {
                     5.0

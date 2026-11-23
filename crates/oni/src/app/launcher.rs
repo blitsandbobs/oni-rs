@@ -13,8 +13,9 @@ use std::sync::{Arc, Mutex};
 
 use oni_convert::source::Problem;
 
+use crate::app::install;
 use crate::render::{OverlayDraw, Renderer};
-use crate::{install, Gpu};
+use crate::Gpu;
 
 const BACKGROUND: &[u8] = include_bytes!("../../assets/launcher/background.jpeg");
 const FONT: &[u8] = include_bytes!("../../assets/launcher/Rajdhani-SemiBold.ttf");
@@ -189,7 +190,7 @@ impl Launcher {
             let (x, y) = ((w - dw) * 0.5, (h - dh) * 0.5);
             out.push(OverlayDraw {
                 texture: Some(PathBuf::from(BACKGROUND_NAME)),
-                tris: crate::frame::quad([x, y, x + dw, y + dh]),
+                tris: crate::render::frame::quad([x, y, x + dw, y + dh]),
                 color: [1.0; 4],
                 additive: false,
             });
@@ -379,7 +380,7 @@ impl Launcher {
         let (x, y) = ((x * ui).round() / ui, (y * ui).round() / ui);
         vec![OverlayDraw {
             texture: Some(name),
-            tris: crate::frame::quad([x, y, x + w as f32 / ui, y + h as f32 / ui]),
+            tris: crate::render::frame::quad([x, y, x + w as f32 / ui, y + h as f32 / ui]),
             color,
             additive: false,
         }]
@@ -389,7 +390,7 @@ impl Launcher {
 fn rect(r: [f32; 4], color: [f32; 4]) -> OverlayDraw {
     OverlayDraw {
         texture: None,
-        tris: crate::frame::quad(r),
+        tris: crate::render::frame::quad(r),
         color,
         additive: false,
     }

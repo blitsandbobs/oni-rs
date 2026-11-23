@@ -22,8 +22,8 @@ use std::collections::HashMap;
 use glam::Vec3;
 
 use super::World;
-use crate::p3::{class, Handle};
-use crate::quads::flag;
+use crate::particles::{class, Handle};
+use crate::world::quads::flag;
 
 /// An octree leaf's side at its smallest (`AKcMinOTDim`).
 const LEAF: f32 = 16.0;

@@ -20,46 +20,17 @@
 mod ai;
 mod angle;
 mod anim;
-mod anim_sounds;
 mod app;
 mod audio;
-mod camera;
-mod chrphys;
-mod classes;
-mod consoles;
-mod control;
-mod decal;
-mod display;
-mod doors;
-mod draw;
-mod fighter;
-mod frame;
-mod game;
-mod gamma;
 mod geom;
-mod glass;
-mod gltf;
 mod hud;
-mod impacts;
-mod install;
 mod json;
-mod lasers;
 mod mission;
-mod movie;
 mod nav;
-mod neutrals;
-mod objphys;
-mod opening;
-mod p3;
 mod particles;
-mod quads;
 mod quirks;
 mod render;
-mod script;
-mod settings;
-mod skel;
-mod texanim;
-mod weapons;
+mod scenario;
 mod world;
 
 use std::collections::HashMap;
@@ -69,9 +40,11 @@ use std::path::{Path, PathBuf};
 
 use glam::{Mat4, Quat, Vec3};
 
-use crate::camera::Camera;
-use crate::render::{CharDraw, Gpu, Renderer};
-use crate::skel::{Character, Clip};
+use crate::anim::skel::{self, Character, Clip};
+use crate::app::{display, game, install};
+use crate::render::camera::Camera;
+use crate::render::{billboard, gltf, CharDraw, Gpu, Renderer};
+use crate::world::{classes, doors};
 
 /// Which character classes play: the player's, and the opponent's (the
 /// training dummy / sparring partner; the player's class when unset).
@@ -258,7 +231,7 @@ fn main() {
     let particles = particles_path
         .as_ref()
         .map(|p| {
-            let ps = particles::load(p);
+            let ps = billboard::load(p);
             let additive = ps.iter().filter(|q| q.additive).count();
             eprintln!(
                 "  {} particles ({additive} additive) from {}",
@@ -318,7 +291,7 @@ fn main() {
     // `--sim`/`--walk`/`--facing` test flags.
     if let Some(sp) = script_path {
         match charview {
-            Some(cv) => script::run_script(&sp, scene, cv, particles, classes, cast, faithful),
+            Some(cv) => scenario::run_script(&sp, scene, cv, particles, classes, cast, faithful),
             None => eprintln!("--script requires --character"),
         }
         return;
@@ -532,7 +505,7 @@ pub fn frame_character(cv: &CharView, aspect: f32, time: f32) -> Camera {
 fn run_screenshot(
     scene: &gltf::Scene,
     charview: Option<&CharView>,
-    particles: &[particles::Particle],
+    particles: &[billboard::Particle],
     out: &Path,
     (w, h): (u32, u32),
     eye: Option<Vec3>,

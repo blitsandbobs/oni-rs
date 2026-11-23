@@ -25,8 +25,9 @@ use oni_schema::files::{
 };
 use text::{Align, Fonts, TextArea};
 
-use crate::draw::OverlayDraw;
-use crate::{angle, frame, json};
+use crate::render::draw::OverlayDraw;
+use crate::render::frame;
+use crate::{angle, json};
 
 /// The HUD's elements (`ONcIGUIElement_*`), as the scripts name them.
 pub const ELEMENTS: [&str; 12] = [
