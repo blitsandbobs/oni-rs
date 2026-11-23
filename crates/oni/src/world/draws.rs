@@ -355,151 +355,20 @@ impl World {
     }
 
     fn contrails(&self) -> Vec<Sprite> {
-        let sys = &self.armory.particles;
-        let cam = self.camera.view.location;
-        let read = |v: &Value, vars: &[particles::Val]| -> Option<f32> {
-            match v {
-                Value::Float(x) => Some(*x),
-                Value::Range(a, b) => Some((a + b) / 2.0),
-                Value::Bell(m, _) => Some(*m),
-                Value::Var(i) => vars.get(*i)?.f(),
-                _ => None,
-            }
+        let view = Contrails {
+            sys: &self.armory.particles,
+            cam: self.camera.view.location,
         };
-        let tint = |p: &particles::Particle| -> u32 {
-            match &sys.class(p.class).tint {
-                Value::Shade(s) | Value::ShadeRange(s, _) | Value::ShadeBell(s, _) => *s,
-                Value::Var(i) => match p.vars.get(*i) {
-                    Some(particles::Val::U(u)) => *u,
-                    _ => 0xFFFF_FFFF,
-                },
-                _ => 0xFFFF_FFFF,
-            }
-        };
-        let live = |h: particles::Handle| {
-            sys.get(h)
-                .filter(|q| q.flags & particles::pflag::BREAK_LINKS_TO_ME == 0)
-        };
-        // A particle's half-width at its end of a link toward `to`.
-        let width = |p: &particles::Particle, at: Vec3, to: Vec3| -> Option<Vec3> {
-            let c = sys.class(p.class);
-            let scale = read(&c.scale, &p.vars)?;
-            Some(
-                if c.sprite_type == particles::class::SpriteType::ContrailOriented {
-                    if !c.has(cflag::ORIENTATION) {
-                        return None;
-                    }
-                    sys.world_orientation(p).x_axis * scale
-                } else {
-                    let w = (to - at).cross(at - cam);
-                    let l = w.length();
-                    if l > 0.01 {
-                        w * (scale / l)
-                    } else {
-                        w
-                    }
-                },
-            )
-        };
-        // Its width as the far end of a link: its own (toward its own link),
-        // or — first in its chain, or its link gone — the near end's.
-        let far_width = |q: &particles::Particle, at: Vec3, near: Vec3| -> Vec3 {
-            q.link
-                .and_then(live)
-                .and_then(|r| width(q, at, sys.world_position(r)))
-                .unwrap_or(near)
-        };
-        let mut out = Vec::new();
-        for (_, p) in sys.iter() {
-            let c = sys.class(p.class);
-            if !c.sprite_type.is_contrail()
-                || p.flags & particles::pflag::HIDDEN != 0
-                || c.has(cflag::INVISIBLE)
-                || c.instance.is_empty()
-            {
-                continue;
-            }
-            // What it joins to, and how much of the band shows.
-            let (link, start_v) = if c.contrail_emitter {
-                let Some(k) = c
-                    .emitters
-                    .iter()
-                    .enumerate()
-                    .position(|(k, e)| e.link == Link::LastEmission(k))
-                else {
-                    continue;
-                };
-                let Some(st) = p.emitters.get(k) else {
-                    continue;
-                };
-                let Some(l) = st.last.and_then(live) else {
-                    continue;
-                };
-                let interval = read(&c.emitters[k].rate.1[0], &p.vars).unwrap_or(1.0);
-                let since = (p.time - st.last_time) as f32;
-                let v = if since < 0.0 {
-                    1.0
-                } else if since > interval {
-                    0.0
-                } else {
-                    1.0 - since / interval
-                };
-                (l, v)
-            } else {
-                let Some(l) = p.link.and_then(live) else {
-                    continue;
-                };
-                (l, 0.0)
-            };
-            let (at, to) = (sys.world_position(p), sys.world_position(link));
-            let along = to - at;
-            if c.max_contrail * c.max_contrail > 0.001
-                && along.length_squared() > c.max_contrail * c.max_contrail
-            {
-                continue;
-            }
-            let Some(w0) = width(p, at, to) else { continue };
-            let w1 = far_width(link, to, w0);
-            // Its alpha: fading out, its life left; else its appearance's.
-            let mut alpha = if p.flags & particles::pflag::FADE_OUT != 0 && p.fadeout_time > 0.0 {
-                (p.lifetime / p.fadeout_time).clamp(0.0, 1.0)
-            } else {
-                read(&c.alpha, &p.vars).unwrap_or(1.0).clamp(0.0, 1.0)
-            };
-            if let Some((lo, hi)) = c.edge_fade {
-                let edge = 1.0
-                    - along
-                        .normalize_or_zero()
-                        .dot((at - cam).normalize_or_zero())
-                        .abs();
-                if edge < lo {
-                    continue;
-                } else if edge < hi {
-                    alpha *= (edge - lo) / (hi - lo);
-                }
-            }
-            let rgb = |shade: u32| {
-                let ch = |shift: u32| ((shade >> shift) & 0xFF) as f32 / 255.0 * alpha;
-                [ch(16), ch(8), ch(0)]
-            };
-            let (c0, c1) = (rgb(tint(p)), rgb(tint(link)));
-            out.push(Sprite {
-                at,
-                size: [0.0, 0.0],
-                mode: SpriteMode::Quad([
-                    (at + w0, [0.0, start_v], c0),
-                    (at - w0, [1.0, start_v], c0),
-                    (to - w1, [1.0, 1.0], c1),
-                    (to + w1, [0.0, 1.0], c1),
-                ]),
-                rotation: 0.0,
-                color: c0,
-                texture: self.particle_texture(p),
-                contrail: true,
-                no_depth: false,
-            });
-        }
-        out
+        view.sys
+            .iter()
+            .filter_map(|(_, p)| {
+                let band = view.band(p)?;
+                Some(Sprite {
+                    texture: self.particle_texture(p),
+                    ..band
+                })
+            })
+            .collect()
     }
 
     /// The sprites drawing a gun's sight (`ONiDrawLaserSight`,
@@ -724,5 +593,167 @@ impl World {
                     .map(move |p| (p.clone(), m))
             })
             .collect()
+    }
+}
+
+/// The particles as the contrails see them, from the camera at `cam`.
+struct Contrails<'a> {
+    sys: &'a particles::System,
+    cam: Vec3,
+}
+
+impl Contrails<'_> {
+    /// Particle `p`'s band to what it links to, if it draws one: a quad
+    /// from its end to the far one, each as wide as its particle, tinted
+    /// and faded (no texture yet).
+    fn band(&self, p: &particles::Particle) -> Option<Sprite> {
+        let c = self.sys.class(p.class);
+        if !c.sprite_type.is_contrail()
+            || p.flags & particles::pflag::HIDDEN != 0
+            || c.has(cflag::INVISIBLE)
+            || c.instance.is_empty()
+        {
+            return None;
+        }
+        let (link, start_v) = self.link_of(p)?;
+        let (at, to) = (self.sys.world_position(p), self.sys.world_position(link));
+        let along = to - at;
+        if c.max_contrail * c.max_contrail > 0.001
+            && along.length_squared() > c.max_contrail * c.max_contrail
+        {
+            return None;
+        }
+        let w0 = self.width(p, at, to)?;
+        let w1 = self.far_width(link, to, w0);
+        let alpha = self.alpha(p, along, at)?;
+        let rgb = |shade: u32| {
+            let ch = |shift: u32| ((shade >> shift) & 0xFF) as f32 / 255.0 * alpha;
+            [ch(16), ch(8), ch(0)]
+        };
+        let (c0, c1) = (rgb(self.tint(p)), rgb(self.tint(link)));
+        Some(Sprite {
+            at,
+            size: [0.0, 0.0],
+            mode: SpriteMode::Quad([
+                (at + w0, [0.0, start_v], c0),
+                (at - w0, [1.0, start_v], c0),
+                (to - w1, [1.0, 1.0], c1),
+                (to + w1, [0.0, 1.0], c1),
+            ]),
+            rotation: 0.0,
+            color: c0,
+            texture: PathBuf::new(),
+            contrail: true,
+            no_depth: false,
+        })
+    }
+
+    /// What particle `p` joins to, and how much of the band shows (the V
+    /// it starts at): a contrail emitter's last emission, faded in over
+    /// its emission interval; else its own link.
+    fn link_of<'p>(&'p self, p: &particles::Particle) -> Option<(&'p particles::Particle, f32)> {
+        let c = self.sys.class(p.class);
+        if !c.contrail_emitter {
+            return Some((p.link.and_then(|h| self.live(h))?, 0.0));
+        }
+        let k = c
+            .emitters
+            .iter()
+            .enumerate()
+            .position(|(k, e)| e.link == Link::LastEmission(k))?;
+        let st = p.emitters.get(k)?;
+        let l = st.last.and_then(|h| self.live(h))?;
+        let interval = read(&c.emitters[k].rate.1[0], &p.vars).unwrap_or(1.0);
+        let since = (p.time - st.last_time) as f32;
+        let v = if since < 0.0 {
+            1.0
+        } else if since > interval {
+            0.0
+        } else {
+            1.0 - since / interval
+        };
+        Some((l, v))
+    }
+
+    /// Particle `p`'s alpha: fading out, its life left; else its
+    /// appearance's — less toward the band's edge-on view (`edge_fade`;
+    /// None when too edge-on to draw).
+    fn alpha(&self, p: &particles::Particle, along: Vec3, at: Vec3) -> Option<f32> {
+        let c = self.sys.class(p.class);
+        let mut alpha = if p.flags & particles::pflag::FADE_OUT != 0 && p.fadeout_time > 0.0 {
+            (p.lifetime / p.fadeout_time).clamp(0.0, 1.0)
+        } else {
+            read(&c.alpha, &p.vars).unwrap_or(1.0).clamp(0.0, 1.0)
+        };
+        if let Some((lo, hi)) = c.edge_fade {
+            let edge = 1.0
+                - along
+                    .normalize_or_zero()
+                    .dot((at - self.cam).normalize_or_zero())
+                    .abs();
+            if edge < lo {
+                return None;
+            } else if edge < hi {
+                alpha *= (edge - lo) / (hi - lo);
+            }
+        }
+        Some(alpha)
+    }
+
+    /// The particle at `h`, if it is there and may be linked to.
+    fn live(&self, h: particles::Handle) -> Option<&particles::Particle> {
+        self.sys
+            .get(h)
+            .filter(|q| q.flags & particles::pflag::BREAK_LINKS_TO_ME == 0)
+    }
+
+    /// Particle `p`'s tint (`0xRRGGBB` and more; white unless set).
+    fn tint(&self, p: &particles::Particle) -> u32 {
+        match &self.sys.class(p.class).tint {
+            Value::Shade(s) | Value::ShadeRange(s, _) | Value::ShadeBell(s, _) => *s,
+            Value::Var(i) => match p.vars.get(*i) {
+                Some(particles::Val::U(u)) => *u,
+                _ => 0xFFFF_FFFF,
+            },
+            _ => 0xFFFF_FFFF,
+        }
+    }
+
+    /// A particle's half-width at its end of a link toward `to`: along its
+    /// orientation (an oriented contrail), else square to the link as the
+    /// camera sees it.
+    fn width(&self, p: &particles::Particle, at: Vec3, to: Vec3) -> Option<Vec3> {
+        let c = self.sys.class(p.class);
+        let scale = read(&c.scale, &p.vars)?;
+        if c.sprite_type == particles::class::SpriteType::ContrailOriented {
+            if !c.has(cflag::ORIENTATION) {
+                return None;
+            }
+            return Some(self.sys.world_orientation(p).x_axis * scale);
+        }
+        let w = (to - at).cross(at - self.cam);
+        let l = w.length();
+        Some(if l > 0.01 { w * (scale / l) } else { w })
+    }
+
+    /// Its width as the far end of a link: its own (toward its own link),
+    /// or — first in its chain, or its link gone — the near end's.
+    fn far_width(&self, q: &particles::Particle, at: Vec3, near: Vec3) -> Vec3 {
+        q.link
+            .and_then(|h| self.live(h))
+            .and_then(|r| self.width(q, at, self.sys.world_position(r)))
+            .unwrap_or(near)
+    }
+}
+
+/// A particle value read for drawing: a range's middle, a bell's mean, a
+/// variable's value.
+fn read(v: &Value, vars: &[particles::Val]) -> Option<f32> {
+    match v {
+        Value::Float(x) => Some(*x),
+        Value::Range(a, b) => Some((a + b) / 2.0),
+        Value::Bell(m, _) => Some(*m),
+        Value::Var(i) => vars.get(*i)?.f(),
+        _ => None,
     }
 }
