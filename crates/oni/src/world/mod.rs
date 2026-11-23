@@ -53,7 +53,7 @@ use chrphys::Env;
 use consoles::{Console, Event, Use, ALL};
 use decal::Shadow;
 use doors::{Doors, Tick};
-use fighter::{part, Fighter, FilmPlay, Opponent, SightPoints};
+use fighter::{part, Fighter, FilmPlay, Opponent, SightPoints, Thrown};
 use glass::Glass;
 use impacts::{ClassSounds, Impacts};
 use lasers::Laser;
@@ -66,6 +66,7 @@ pub use voices::{speech, vocal, Line, PainState, Speech};
 pub use weapons::{Armory, Item, SightTarget, POWERUPS};
 
 pub mod anim_particles;
+mod body_point;
 pub mod camera;
 pub mod cheats;
 pub mod chrphys;
@@ -2425,8 +2426,8 @@ impl World {
         for (i, (f, m)) in self.fighters.iter_mut().zip(moves).enumerate() {
             if let Some(m) = m {
                 let c = f.commit(m, if f.player { &env } else { &ai_env });
-                f.collisions.0 = c.walls;
-                f.collisions.1 = c.objects;
+                f.collisions.walls = c.walls;
+                f.collisions.objects = c.objects;
                 // (The AI's own movement is told what it met.)
                 if matches!(
                     f.ai.brain,
@@ -2865,7 +2866,15 @@ impl World {
             let env = Env::new(&self.quads, &self.doors.boxes);
             let victim = &mut self.fighters[t.target];
             if victim.alive() && !victim.motion.dying {
-                victim.be_thrown(a, coll, t.target_clip, fight, dest, facing, &env);
+                let thrown = Thrown {
+                    by: a,
+                    coll,
+                    clip: t.target_clip,
+                    fight,
+                    dest,
+                    facing,
+                };
+                victim.be_thrown(thrown, &env);
                 let potency = self.potency(a);
                 self.fighters[t.target].thrown_potency = potency;
                 eprintln!("throw: fighter {a} throws {} ({clip})", t.target);
@@ -2894,7 +2903,7 @@ impl World {
     fn collide(&mut self, moves: &mut [Option<Vec3>]) {
         let n = self.fighters.len();
         for f in &mut self.fighters {
-            f.collisions.2 = 0;
+            f.collisions.characters = 0;
         }
         let spheres: Vec<Vec<(usize, Vec3, f32)>> =
             self.fighters.iter().map(|f| f.body_spheres()).collect();
@@ -2947,7 +2956,7 @@ impl World {
                     // pelvis less half the way.)
                     let through = self.paths_through(me).contains(&other);
                     let f = &mut self.fighters[me];
-                    f.collisions.2 += 1;
+                    f.collisions.characters += 1;
                     let ai = !through
                         && matches!(
                             &f.ai.brain,

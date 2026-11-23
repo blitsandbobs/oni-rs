@@ -188,7 +188,8 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             return Ok((0, 0, 0, 0, 0));
         };
         let (r, s) = f.ai.avoid.count();
-        Ok((f.collisions.0, f.collisions.1, f.collisions.2, r, s))
+        let c = f.collisions;
+        Ok((c.walls, c.objects, c.characters, r, s))
     })?;
 
     // Adds `clips` ammo clips and `cells` energy cells to fighter `id`'s

@@ -37,7 +37,7 @@ use crate::render::draw::CharDraw;
 use crate::world::anim_particles::AnimParticles;
 use crate::world::magic::Magic;
 use crate::world::quads::Quads;
-use crate::world::{chrphys, consoles, impacts};
+use crate::world::{body_point, chrphys, consoles, impacts};
 use crate::world::{neutral, CharClass, PainState, Speech};
 use crate::{angle, geom, world};
 
@@ -197,6 +197,35 @@ pub struct Aim {
     pub exact_done: bool,
 }
 
+/// What a character's movement met last tick (`numWallCollisions`,
+/// `numObjectCollisions`, `numCharacterCollisions`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Collisions {
+    pub walls: u32,
+    pub objects: u32,
+    pub characters: u32,
+}
+
+impl Collisions {
+    pub fn any(self) -> bool {
+        self != Collisions::default()
+    }
+}
+
+/// A throw as its victim takes it ([`Fighter::be_thrown`]).
+pub struct Thrown {
+    /// The thrower.
+    pub by: usize,
+    /// The victim clip `clip` of the thrower's collection `coll`.
+    pub coll: Rc<AnimCollection>,
+    pub clip: usize,
+    /// Whether the throw is a fighting one (`var::FIGHT`).
+    pub fight: bool,
+    /// Where the throw puts the victim, and which way it turns it.
+    pub dest: Vec3,
+    pub facing: f32,
+}
+
 /// One character instance in the world.
 pub struct Fighter {
     /// Its character class: body, animations, tuning, AI settings, sounds —
@@ -317,9 +346,8 @@ pub struct Fighter {
     pub thrown_potency: f32,
     /// Its movement last tick (world).
     pub velocity: Vec3,
-    /// What its movement met last tick: walls, objects, characters
-    /// (`numWallCollisions` …).
-    pub collisions: (u32, u32, u32),
+    /// What its movement met last tick.
+    pub collisions: Collisions,
     /// Being lifted by a weapon ("picked up" damage): ticks left, by whom,
     /// where it began, the share of a lift built up so far, and where the
     /// lifter stands this tick.
@@ -564,7 +592,7 @@ impl Fighter {
             thrown_by: None,
             thrown_potency: 1.0,
             velocity: Vec3::ZERO,
-            collisions: (0, 0, 0),
+            collisions: Collisions::default(),
             lift: Lift::default(),
             no_collision: false,
             env_anim: None,
@@ -658,12 +686,37 @@ impl Fighter {
     /// characters walking into each other first. Returns None for a corpse
     /// (which moves itself).
     pub fn plan(&mut self, held: u32, pressed: u32, opponents: &[Opponent]) -> Option<Vec3> {
-        let ch = self.class.character.clone();
         self.motion.now += 1;
         if self.motion.corpse {
             self.ground_pull = None;
             return self.drift_as_corpse();
         }
+        self.take_controls(held, pressed);
+        self.decide(opponents);
+
+        // This tick's move, character-local, then in the world.
+        self.take_off();
+        let local = self.local_move();
+        let world = Quat::from_rotation_y(self.facing.facing) * local + self.spend_knockback();
+
+        // The frame played this tick (its sounds and footsteps, as the
+        // original checks them before moving on to the next frame).
+        let played = (self.motion.clip, self.motion.frame);
+        let ch = self.class.character.clone();
+        self.motion.advance(&ch);
+        self.facing.adjust(self.motion.take_facing_change());
+        self.track_throw();
+        self.track_aim_screen();
+        self.events.played = Some(played);
+
+        self.make_noise();
+        self.step_on(played);
+        self.hurt_by_own_clip();
+        Some(world)
+    }
+
+    /// Takes this tick's held and freshly pressed controls.
+    fn take_controls(&mut self, held: u32, pressed: u32) {
         // The dead, and anyone being thrown, have no control.
         let held = if self.motion.dying || ty::is_thrown(self.motion.kind) {
             0
@@ -675,7 +728,12 @@ impl Fighter {
         self.buttons.pressed |= pressed & self.buttons.held;
         self.update_sprint();
         self.motion.feet_y = self.physics.feet.y;
+    }
 
+    /// The movement system's decision for this tick: the next clip, the
+    /// facing, a player's attack turned toward an opponent.
+    fn decide(&mut self, opponents: &[Opponent]) {
+        let ch = self.class.character.clone();
         let turn_cap = if self.buttons.holding(key::WALK) {
             SLOW_TURN
         } else {
@@ -698,9 +756,11 @@ impl Fighter {
             self.face_opponent(opponents);
         }
         self.motion.count_down(&ch);
+    }
 
-        // This tick's character-local movement.
-        self.take_off();
+    /// This tick's character-local movement: lifted by a weapon, flying, or
+    /// the clip's own root motion on the ground.
+    fn local_move(&mut self) -> Vec3 {
         // (Grounded, the pull to the floor is added when the move is made:
         // it depends on the level.)
         self.ground_pull = None;
@@ -715,84 +775,84 @@ impl Fighter {
             }
         }
         self.motion.air.lifted = self.lift.timer > 0;
-        let local = if self.lift.timer > 0 {
-            self.lifted()
-        } else if self.motion.air.frames > 0 {
-            self.lift.start = None;
-            self.fly()
-        } else {
-            self.lift.start = None;
-            let c = self.motion.current();
-            self.ground_pull = Some(!reaction::is_victim(self.motion.kind) && c.attacks.is_empty());
-            self.motion.root_delta()
-        };
-        let mut world = Quat::from_rotation_y(self.facing.facing) * local;
+        if self.lift.timer > 0 {
+            return self.lifted();
+        }
+        self.lift.start = None;
+        if self.motion.air.frames > 0 {
+            return self.fly();
+        }
+        let c = self.motion.current();
+        self.ground_pull = Some(!reaction::is_victim(self.motion.kind) && c.attacks.is_empty());
+        self.motion.root_delta()
+    }
 
-        // Knockback: spent a share per tick on the ground; dropped in the air.
+    /// This tick's share of the knockback (world): spent a share per tick on
+    /// the ground; dropped in the air.
+    fn spend_knockback(&mut self) -> Vec3 {
         if self.motion.air.frames > 0 {
             self.knockback = Vec3::ZERO;
-        } else {
-            world += self.knockback * KNOCKBACK_PER_TICK;
-            self.knockback *= KNOCKBACK_KEEP;
-            if self.knockback.length_squared() < 0.01 {
-                self.knockback = Vec3::ZERO;
-            }
+            return Vec3::ZERO;
         }
-
-        // The frame played this tick (its sounds and footsteps, as the
-        // original checks them before moving on to the next frame).
-        let played = (self.motion.clip, self.motion.frame);
-        self.motion.advance(&ch);
-        self.facing.adjust(self.motion.take_facing_change());
-        self.track_throw();
-        self.track_aim_screen();
-
-        // Noises: rolling or sliding (faint) and taunting (interesting), at
-        // the clip's half-way point. (Crouched walking is silent.)
-        if self.motion.frame == self.motion.length() / 2 {
-            self.events.noise = match self.motion.kind {
-                ty::CROUCH_FORWARD
-                | ty::CROUCH_BACK
-                | ty::CROUCH_LEFT
-                | ty::CROUCH_RIGHT
-                | ty::SLIDE => Some((Stimulus::SoundIgnore, 60.0)),
-                ty::TAUNT => Some((Stimulus::SoundInteresting, 150.0)),
-                _ => None,
-            };
+        let share = self.knockback * KNOCKBACK_PER_TICK;
+        self.knockback *= KNOCKBACK_KEEP;
+        if self.knockback.length_squared() < 0.01 {
+            self.knockback = Vec3::ZERO;
         }
+        share
+    }
 
-        self.events.played = Some(played);
+    /// Noises: rolling or sliding (faint) and taunting (interesting), at the
+    /// clip's half-way point. (Crouched walking is silent.)
+    fn make_noise(&mut self) {
+        if self.motion.frame != self.motion.length() / 2 {
+            return;
+        }
+        self.events.noise = match self.motion.kind {
+            ty::CROUCH_FORWARD
+            | ty::CROUCH_BACK
+            | ty::CROUCH_LEFT
+            | ty::CROUCH_RIGHT
+            | ty::SLIDE => Some((Stimulus::SoundIgnore, 60.0)),
+            ty::TAUNT => Some((Stimulus::SoundInteresting, 150.0)),
+            _ => None,
+        };
+    }
 
-        // Footfalls (on the ground): an impact effect of the kind its clip
-        // makes — the sound, and the noise the AI hears (// *Impact effects*) — at the foot that came down.
+    /// A footfall on the frame `played` (clip, frame), on the ground: an
+    /// impact effect of the kind its clip makes — the sound, and the noise
+    /// the AI hears — at the foot that came down.
+    fn step_on(&mut self, played: (usize, u16)) {
+        if self.motion.air.frames != 0 {
+            return;
+        }
         let clip = self.motion.clip_of(played.0);
-        if let Some(k) = clip
-            .footsteps
-            .iter()
-            .position(|&f| f == played.1)
-            .filter(|_| self.motion.air.frames == 0)
-        {
-            let kind_name = oni_schema::name(&oni_schema::ANIM_TYPES, clip.anim_type).unwrap_or("");
-            if let Some(mut kind) = impacts::anim_impact(kind_name) {
-                if kind == impacts::anim::RUN && clip.varient & types::var::SPRINT != 0 {
-                    kind = impacts::anim::SPRINT;
-                }
-                let feet = self.feet();
-                let foot = match clip.footstep_kinds.get(k) {
-                    Some(1) => Some(part::LEFT_FOOT),
-                    Some(2) => Some(part::RIGHT_FOOT),
-                    _ => None,
-                };
-                let at = match foot.and_then(|b| self.bones().get(b).map(|m| m.w_axis.truncate())) {
-                    Some(p) => Vec3::new(p.x, feet.y + 0.5, p.z),
-                    None => feet,
-                };
-                self.events.step = Some((kind, at));
-            }
+        let Some(k) = clip.footsteps.iter().position(|&f| f == played.1) else {
+            return;
+        };
+        let kind_name = oni_schema::name(&oni_schema::ANIM_TYPES, clip.anim_type).unwrap_or("");
+        let Some(mut kind) = impacts::anim_impact(kind_name) else {
+            return;
+        };
+        if kind == impacts::anim::RUN && clip.varient & types::var::SPRINT != 0 {
+            kind = impacts::anim::SPRINT;
         }
+        let foot = match clip.footstep_kinds.get(k) {
+            Some(1) => Some(part::LEFT_FOOT),
+            Some(2) => Some(part::RIGHT_FOOT),
+            _ => None,
+        };
+        let feet = self.feet();
+        let at = match foot.and_then(|b| self.bones().get(b).map(|m| m.w_axis.truncate())) {
+            Some(p) => Vec3::new(p.x, feet.y + 0.5, p.z),
+            None => feet,
+        };
+        self.events.step = Some((kind, at));
+    }
 
-        // A clip can hurt whoever plays it at set frames (a throw's victim
-        // hitting the floor).
+    /// A clip can hurt whoever plays it at set frames (a throw's victim
+    /// hitting the floor).
+    fn hurt_by_own_clip(&mut self) {
         let wound = self.motion.self_damage();
         let wound = if wound > 0 && self.thrown_by.is_some() {
             (wound as f32 * self.thrown_potency).round() as i32
@@ -803,7 +863,6 @@ impl Fighter {
             self.take_damage(wound, Vec3::ZERO);
             eprintln!("thrown: {wound} damage (hp {})", self.hp);
         }
-        Some(world)
     }
 
     /// Its team (the player's is Konoko).
@@ -934,28 +993,17 @@ impl Fighter {
         }
     }
 
-    /// Being thrown by fighter `by`: plays the victim clip `clip` of the
-    /// thrower's collection `coll`, moved to `dest` (sliding against walls on
-    /// the way) and turned to `facing`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn be_thrown(
-        &mut self,
-        by: usize,
-        coll: Rc<AnimCollection>,
-        clip: usize,
-        fight: bool,
-        dest: Vec3,
-        facing: f32,
-        env: &chrphys::Env,
-    ) {
+    /// Being thrown: plays the throw's victim clip, moved to where the throw
+    /// puts it (sliding against walls on the way) and turned to match.
+    pub fn be_thrown(&mut self, t: Thrown, env: &chrphys::Env) {
         let ch = self.class.character.clone();
-        self.motion.thrown(&ch, coll, clip, fight);
+        self.motion.thrown(&ch, t.coll, t.clip, t.fight);
         self.knockback = Vec3::ZERO;
         let tree = self.tree();
-        let at = chrphys::shove(env, &tree, self.physics.feet, dest);
+        let at = chrphys::shove(env, &tree, self.physics.feet, t.dest);
         self.teleport(at);
-        self.facing = Facing::new(facing);
-        self.thrown_by = Some(by);
+        self.facing = Facing::new(t.facing);
+        self.thrown_by = Some(t.by);
         self.throwing = None;
         self.replace();
     }
@@ -1586,172 +1634,15 @@ impl Fighter {
         self.extent().0
     }
 
-    /// A point on the body for an emitter (`ONrParticle3_FindBodySurfacePosition`,
-    /// `ONrParticle3_FindBodyBonePosition`): the part, the point in its
-    /// space and — on the surface — its orientation there (Y out, X along
-    /// the part). The parts are each a box (their geometry's), long along X;
-    /// a surface point is picked by area over the faces each part has, a
-    /// bone point by length, `radius` out. `r`: three random draws.
+    /// A point on the body for an emitter: the part, the point in its space
+    /// and — on the surface — its orientation there ([`body_point::pick`]).
     pub fn body_point(
         &self,
         surface: bool,
         radius: f32,
         r: [f32; 3],
     ) -> Option<(usize, Vec3, Option<Mat3>)> {
-        // The faces each part has (`ONcBodySurfacePartMasks`): 1 −X, 2 +X,
-        // 4 −Y, 8 +Y, 16 −Z, 32 +Z; ends at the feet, head and hands.
-        const MASKS: [u8; 19] = [
-            60, 60, 60, 62, 60, 60, 62, 60, 60, 0, 62, 0, 60, 60, 62, 0, 60, 60, 62,
-        ];
-        let boxes: Vec<(Vec3, Vec3)> = (0..19)
-            .map(|b| {
-                self.class
-                    .character
-                    .parts
-                    .iter()
-                    .find(|p| p.bone == b)
-                    .map_or((Vec3::ZERO, Vec3::ZERO), |p| p.bound_box)
-            })
-            .collect();
-        let size = |b: (Vec3, Vec3)| b.1 - b.0;
-        let area = |k: usize| {
-            let (s, m) = (size(boxes[k]), MASKS[k]);
-            let face = [
-                s.y * s.z,
-                s.y * s.z,
-                s.x * s.z,
-                s.x * s.z,
-                s.x * s.y,
-                s.x * s.y,
-            ];
-            (0..6)
-                .filter(|i| m & (1 << i) != 0)
-                .map(|i| face[i])
-                .sum::<f32>()
-        };
-        if surface {
-            let total: f32 = (0..19).map(area).sum();
-            if total <= 0.0 {
-                return None;
-            }
-            let mut stop = (r[0] * total).clamp(0.0, total - 0.01);
-            let (u, v) = (r[1], r[2]);
-            for k in 0..19 {
-                let a = area(k);
-                if stop >= a {
-                    stop -= a;
-                    continue;
-                }
-                let (lo, hi) = boxes[k];
-                let s = size(boxes[k]);
-                let face = [
-                    s.y * s.z,
-                    s.y * s.z,
-                    s.x * s.z,
-                    s.x * s.z,
-                    s.x * s.y,
-                    s.x * s.y,
-                ];
-                let mut p = Vec3::ZERO;
-                let mut on = 0;
-                for (i, &f) in face.iter().enumerate() {
-                    if MASKS[k] & (1 << i) == 0 {
-                        continue;
-                    }
-                    if stop < f {
-                        on = i;
-                        break;
-                    }
-                    stop -= f;
-                }
-                // The face's own axis at its side; the other two across it.
-                let lerp = |a: f32, b: f32, t: f32| (1.0 - t) * a + t * b;
-                let side = |i: usize, axis: usize| {
-                    if i.is_multiple_of(2) {
-                        lo[axis]
-                    } else {
-                        hi[axis]
-                    }
-                };
-                let (axis, ua, va) = [(0, 1, 2), (1, 2, 0), (2, 0, 1)][on / 2];
-                p[axis] = side(on, axis);
-                p[ua] = lerp(lo[ua], hi[ua], u);
-                p[va] = lerp(lo[va], hi[va], v);
-                let mid = (lo + hi) * 0.5;
-                // The ends are capped: near one, the way out is from the
-                // cap's centre (`project_3d`).
-                let cap = ((hi.y - lo.y) / 2.0).min((hi.z - lo.z) / 2.0);
-                let pos_cap = (hi.x - cap).max(mid.x);
-                let neg_cap = (lo.x + cap).min(mid.x);
-                let project = if on < 2 {
-                    if MASKS[k] & 1 != 0 && p.x < neg_cap {
-                        Some(neg_cap)
-                    } else if MASKS[k] & 2 != 0 && p.x > pos_cap {
-                        Some(pos_cap)
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                let orientation = match project {
-                    Some(px) => {
-                        let out = Vec3::new(p.x - px, p.y - mid.y, p.z - mid.z).normalize_or_zero();
-                        let up = if px > mid.x { 1.0 } else { -1.0 };
-                        let right = Vec3::new(0.0, -up * out.z, up * out.y)
-                            .try_normalize()
-                            .unwrap_or(Vec3::new(0.0, 0.0, up));
-                        let x = out.cross(right).try_normalize().unwrap_or(Vec3::Y);
-                        p += out * radius;
-                        Mat3::from_cols(x, out, right)
-                    }
-                    None => {
-                        let out = Vec3::new(0.0, p.y - mid.y, p.z - mid.z).normalize_or_zero();
-                        p.y += radius * out.y;
-                        p.z += radius * out.z;
-                        Mat3::from_cols(
-                            Vec3::X,
-                            Vec3::new(0.0, out.y, out.z),
-                            Vec3::new(0.0, -out.z, out.y),
-                        )
-                    }
-                };
-                return Some((k, p, Some(orientation)));
-            }
-            None
-        } else {
-            let total: f32 = (0..19).map(|k| size(boxes[k]).x).sum();
-            if total <= 0.0 {
-                return None;
-            }
-            let mut stop = (r[0] * total).clamp(0.0, total - 0.01);
-            for (k, &(lo, hi)) in boxes.iter().enumerate() {
-                let len = hi.x - lo.x;
-                if stop >= len {
-                    stop -= len;
-                    continue;
-                }
-                // (As shipped: with a radius the span runs from past the
-                // positive cap to before the negative one, and every point
-                // lies the full radius out — the end-cap radius it works
-                // out goes unused.)
-                let (x_min, x_max) = if radius > 0.0 {
-                    let cap = ((hi.y - lo.y) / 2.0).min((hi.z - lo.z) / 2.0);
-                    (hi.x - cap + radius, lo.x + cap - radius)
-                } else {
-                    (lo.x, hi.x)
-                };
-                let u = r[1];
-                let mut p = Vec3::new((1.0 - u) * x_min + u * x_max, 0.0, 0.0);
-                if radius > 0.0 {
-                    let th = r[2] * std::f32::consts::TAU;
-                    p.y = th.cos() * radius;
-                    p.z = th.sin() * radius;
-                }
-                return Some((k, p, None));
-            }
-            None
-        }
+        body_point::pick(&self.class.character, surface, radius, r)
     }
 
     /// Body part `part`'s matrix, shared (it follows the part each tick).
