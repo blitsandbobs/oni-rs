@@ -896,51 +896,7 @@ impl World {
         }
         let mut block = false;
         if line.give {
-            if !r.initiated_give {
-                if self.fighters[i]
-                    .feet()
-                    .distance_squared(self.fighters[t].feet())
-                    < GIVE_ITEM_DIST * GIVE_ITEM_DIST
-                {
-                    r.initiated_give = true;
-                    r.give_anim_started = false;
-                    r.receive_anim_started = false;
-                    r.receive_delay = RECEIVE_DELAY;
-                } else {
-                    block = true;
-                }
-            }
-            if r.initiated_give {
-                let give = ty::ACT_GIVE;
-                let mut started = r.give_anim_started;
-                block |= self.conversation_anim(i, give, true, !r.completed_give, &mut started);
-                r.give_anim_started = started;
-                if r.give_anim_started {
-                    r.receive_delay = r.receive_delay.saturating_sub(1);
-                    if r.receive_delay > 0 {
-                        block = true;
-                    } else {
-                        let mut started = r.receive_anim_started;
-                        block |=
-                            self.conversation_anim(t, give, true, !r.completed_give, &mut started);
-                        r.receive_anim_started = started;
-                        let m = &self.fighters[i].motion;
-                        let fire = m.current().action_frame.unwrap_or(0);
-                        if !r.completed_give && m.kind == give && m.frame >= fire {
-                            let s = &mut self.fighters[i].talk.settings;
-                            s.items_given = true;
-                            if r.behavior.no_resume_after_items {
-                                s.disable_resume = true;
-                            }
-                            let b = r.behavior.clone();
-                            self.neutral_give(i, t, &b);
-                            self.fighters[i].talk.settings.resume_at = n + 1;
-                            r.initiated_give = false;
-                            r.completed_give = true;
-                        }
-                    }
-                }
-            }
+            block = self.give_step(i, r, n);
         } else {
             if line.anim != 0 {
                 let mut started = r.line_anim_started;
@@ -973,6 +929,60 @@ impl World {
             r.played_line = false;
             self.fighters[i].talk.settings.resume_at = n + 1;
         }
+    }
+
+    /// Neutral `i` hands its items over to `r`'s target on line `n`: it
+    /// walks up close enough, plays the give (the target the receive, a
+    /// moment later), and at the give's action frame the items change
+    /// hands. Whether it still holds the conversation up.
+    fn give_step(&mut self, i: usize, r: &mut Run, n: usize) -> bool {
+        let t = r.target;
+        let mut block = false;
+        if !r.initiated_give {
+            if self.fighters[i]
+                .feet()
+                .distance_squared(self.fighters[t].feet())
+                < GIVE_ITEM_DIST * GIVE_ITEM_DIST
+            {
+                r.initiated_give = true;
+                r.give_anim_started = false;
+                r.receive_anim_started = false;
+                r.receive_delay = RECEIVE_DELAY;
+            } else {
+                block = true;
+            }
+        }
+        if r.initiated_give {
+            let give = ty::ACT_GIVE;
+            let mut started = r.give_anim_started;
+            block |= self.conversation_anim(i, give, true, !r.completed_give, &mut started);
+            r.give_anim_started = started;
+            if r.give_anim_started {
+                r.receive_delay = r.receive_delay.saturating_sub(1);
+                if r.receive_delay > 0 {
+                    block = true;
+                } else {
+                    let mut started = r.receive_anim_started;
+                    block |= self.conversation_anim(t, give, true, !r.completed_give, &mut started);
+                    r.receive_anim_started = started;
+                    let m = &self.fighters[i].motion;
+                    let fire = m.current().action_frame.unwrap_or(0);
+                    if !r.completed_give && m.kind == give && m.frame >= fire {
+                        let s = &mut self.fighters[i].talk.settings;
+                        s.items_given = true;
+                        if r.behavior.no_resume_after_items {
+                            s.disable_resume = true;
+                        }
+                        let b = r.behavior.clone();
+                        self.neutral_give(i, t, &b);
+                        self.fighters[i].talk.settings.resume_at = n + 1;
+                        r.initiated_give = false;
+                        r.completed_give = true;
+                    }
+                }
+            }
+        }
+        block
     }
 }
 

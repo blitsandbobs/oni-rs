@@ -172,6 +172,98 @@ impl Default for Armory {
     }
 }
 
+/// A hit or a blast reaching a character: at `at`, `radius` across (a
+/// shot's 4, a blast's own), along `dir`; its damage kind and amounts; the
+/// particle's stamp (one hit per particle) and owner.
+struct WeaponHit {
+    at: Vec3,
+    radius: f32,
+    dir: Vec3,
+    kind: u32,
+    damage: i32,
+    stun: i32,
+    knockback: f32,
+    stamp: Option<u64>,
+    owner: u32,
+}
+
+/// What a hit does after the victim's defences.
+struct Harm {
+    damage: i32,
+    stun: i32,
+    knockback: f32,
+}
+
+impl Fighter {
+    /// Picked up (`WPrHitChar`): enough of it (a share of 100 by damage)
+    /// and it is lifted toward the shooter `by`, the hit's stun more ticks
+    /// of it (at most 60).
+    fn picked_up(&mut self, damage: i32, stun: i32, by: Option<usize>) {
+        if !self.alive() || self.is_unstoppable() {
+            return;
+        }
+        let lifted = self.lift.timer > 0 || {
+            self.lift.percent += damage as f32;
+            self.lift.percent >= 100.0
+        };
+        if let (true, Some(a)) = (lifted, by) {
+            self.lift.timer = (self.lift.timer + stun.max(0) as u16).min(60);
+            self.lift.owner = Some(a);
+        }
+    }
+
+    /// Its reaction to a shot of damage `kind` (along `dir`, `stun` ticks):
+    /// a flinch, a stun, a stagger, a knockdown, blown up — facing the shot
+    /// or turned away from it.
+    fn react_to_shot(&mut self, kind: u32, stun: u16, dir: Vec3) {
+        let from = (-dir).x.atan2(-dir.z);
+        let behind = angle::wrap_pi(from - self.facing.facing).abs() > std::f32::consts::FRAC_PI_2;
+        let side = |t: u16| if behind { reaction::from_behind(t) } else { t };
+        let stagger = if behind {
+            ty::STAGGER_BEHIND
+        } else {
+            ty::STAGGER
+        };
+        let current = self.motion.current().anim_type;
+        match kind {
+            damage::NORMAL => self.minor_hit_reaction(),
+            damage::MINOR_STUN if stun > 0 => {
+                self.pending_reaction = ty::STUN;
+                self.motion.dizzy_stun = self.motion.dizzy_stun.max(stun);
+            }
+            damage::MAJOR_STUN if stun > 0 => {
+                if !matches!(current, ty::STAGGER | ty::STAGGER_BEHIND | ty::STUN) {
+                    self.pending_reaction = stagger;
+                }
+                self.motion.stagger_stun = 30;
+                self.motion.dizzy_stun = self.motion.dizzy_stun.max(stun);
+            }
+            damage::MINOR_KNOCKDOWN => {
+                let k = self.knockback.length();
+                if k > 4.1 {
+                    if !reaction::is_knockdown(current) {
+                        self.pending_reaction = side(ty::KNOCKDOWN_HEAD);
+                    }
+                } else if k > 2.2 {
+                    if !reaction::is_victim(current) {
+                        self.pending_reaction = stagger;
+                    }
+                    self.motion.stagger_stun = 22;
+                }
+            }
+            damage::MAJOR_KNOCKDOWN => self.pending_reaction = side(ty::KNOCKDOWN_HEAD),
+            damage::BLOWN_UP => {
+                self.pending_reaction = if behind {
+                    ty::BLOWNUP_BEHIND
+                } else {
+                    ty::BLOWNUP
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// What the particles see of the world while they move.
 pub struct ShotHost<'a> {
     pub fighters: &'a mut [Fighter],
@@ -241,50 +333,19 @@ impl<'a> ShotHost<'a> {
         self.bones[i].as_deref().unwrap_or_default()
     }
 
-    /// `InflictDamage`: a hit or a blast reaching character `who` — at `at`,
-    /// `radius` across (a shot's 4, a blast's own). True when the particle
-    /// already hit it (a duplicate).
-    #[allow(clippy::too_many_arguments)]
-    fn inflict(
-        &mut self,
-        who: usize,
-        at: Vec3,
-        radius: f32,
-        dir: Vec3,
-        kind: u32,
-        damage: i32,
-        stun: i32,
-        knockback: f32,
-        stamp: Option<u64>,
-        owner: u32,
-    ) -> bool {
-        let attacker = particles::owner::character(owner)
+    /// `InflictDamage`: a hit or a blast reaching character `who`. True
+    /// when the particle already hit it (a duplicate).
+    fn inflict(&mut self, who: usize, hit: WeaponHit) -> bool {
+        let attacker = particles::owner::character(hit.owner)
             .and_then(|a| Some((a, self.fighters.get(a)?.feet(), self.teams.get(a).copied())));
-        // A shield lights up where it is struck (`ONrCharacter_FindParts`:
-        // the parts whose bounds come within reach).
-        let shield_mask = match self.fighters.get(who) {
-            Some(f)
-                if f.alive()
-                    && (f.inventory.shield > 0 || f.boss_shield || f.has_super_shield()) =>
-            {
-                let mut spheres = [None; magic::PARTS];
-                for p in &f.class.character.parts {
-                    if let (Some(s), Some(slot)) = (p.bound_sphere, spheres.get_mut(p.bone)) {
-                        *slot = Some(s);
-                    }
-                }
-                let bones = self.bones_of(who).to_vec();
-                magic::parts_near(&bones, &spheres, at, radius)
-            }
-            _ => 0,
-        };
+        let shield_mask = self.shield_mask(who, hit.at, hit.radius);
         let Some(f) = self.fighters.get_mut(who) else {
             return false;
         };
         if !f.alive() {
             return false;
         }
-        if let Some(s) = stamp {
+        if let Some(s) = hit.stamp {
             if f.last_particle == Some(s) {
                 return true;
             }
@@ -300,38 +361,13 @@ impl<'a> ShotHost<'a> {
         if super_shield || f.weapon_immune {
             return false;
         }
-        // Its class shrugs off a share of the stun and knockback (not the
-        // damage) of this kind of hit (`damageResistance`), unless a belt
-        // takes it.
-        let (stun, knockback) = match f.motion.tuning.damage_resistance.get(kind as usize) {
-            Some(&r) if r > 0.0 && f.inventory.shield == 0 => {
-                let keep = (1.0 - r).max(0.0);
-                ((stun.max(0) as f32 * keep).round() as i32, knockback * keep)
-            }
-            _ => (stun, knockback),
-        };
-        // A boss shield takes its class's share off the hit, its knockback
-        // and its stun (a fraction left over counting by chance).
-        let (damage, stun, knockback) = if f.boss_shield && f.inventory.shield == 0 {
-            let keep = 1.0 - f.motion.tuning.boss_shield;
-            let mut chance = |x: f32| {
-                self.rng ^= self.rng << 13;
-                self.rng ^= self.rng >> 17;
-                self.rng ^= self.rng << 5;
-                let whole = x.max(0.0).floor();
-                whole as i32 + i32::from((self.rng & 0xFFFF) as f32 / 65536.0 < x - whole)
-            };
-            (
-                chance(damage as f32 * keep),
-                chance(stun as f32 * keep),
-                knockback * keep,
-            )
-        } else {
-            (damage, stun, knockback)
-        };
-        let Some(f) = self.fighters.get_mut(who) else {
-            return false;
-        };
+        let Harm {
+            damage,
+            stun,
+            knockback,
+        } = self.harm_to(who, &hit);
+        let (kind, dir) = (hit.kind, hit.dir);
+        let f = &mut self.fighters[who];
         if f.inventory.shield > 0 {
             // A shield belt soaks it all (the excess is lost): no hurt, no
             // reaction — only where it came from, on the hit ring.
@@ -340,75 +376,13 @@ impl<'a> ShotHost<'a> {
             return false;
         }
         let physical = if kind == damage::PICK_UP { 0 } else { damage };
-        // Picked up (`WPrHitChar`): enough of it (a share of 100 by damage)
-        // and it is lifted toward the shooter, the hit's stun more ticks of
-        // it (at most 60).
-        if kind == damage::PICK_UP && f.alive() && !f.is_unstoppable() {
-            let lifted = f.lift.timer > 0 || {
-                f.lift.percent += damage as f32;
-                f.lift.percent >= 100.0
-            };
-            if let (true, Some((a, _, _))) = (lifted, attacker) {
-                f.lift.timer = (f.lift.timer + stun.max(0) as u16).min(60);
-                f.lift.owner = Some(a);
-            }
+        if kind == damage::PICK_UP {
+            f.picked_up(damage, stun, attacker.map(|(a, _, _)| a));
         }
         f.last_impact = dir * (damage as f32).clamp(5.0, 15.0);
         f.take_damage(physical, dir * knockback);
-        // Facing the shot, or turned away from it: the reaction's side.
-        let from = (-dir).x.atan2(-dir.z);
-        let behind = {
-            let d = angle::wrap_pi(from - f.facing.facing);
-            d.abs() > std::f32::consts::FRAC_PI_2
-        };
-        let side = |t: u16| if behind { reaction::from_behind(t) } else { t };
-        let stun = stun.max(0) as u16;
-        let current = f.motion.current().anim_type;
         if !f.is_unstoppable() && f.alive() {
-            match kind {
-                damage::NORMAL => f.minor_hit_reaction(),
-                damage::MINOR_STUN if stun > 0 => {
-                    f.pending_reaction = ty::STUN;
-                    f.motion.dizzy_stun = f.motion.dizzy_stun.max(stun);
-                }
-                damage::MAJOR_STUN if stun > 0 => {
-                    if !matches!(current, ty::STAGGER | ty::STAGGER_BEHIND | ty::STUN) {
-                        f.pending_reaction = if behind {
-                            ty::STAGGER_BEHIND
-                        } else {
-                            ty::STAGGER
-                        };
-                    }
-                    f.motion.stagger_stun = 30;
-                    f.motion.dizzy_stun = f.motion.dizzy_stun.max(stun);
-                }
-                damage::MINOR_KNOCKDOWN => {
-                    let k = f.knockback.length();
-                    if k > 4.1 {
-                        if !reaction::is_knockdown(current) {
-                            f.pending_reaction = side(ty::KNOCKDOWN_HEAD);
-                        }
-                    } else if k > 2.2 {
-                        if !reaction::is_victim(current) {
-                            f.pending_reaction = if behind {
-                                ty::STAGGER_BEHIND
-                            } else {
-                                ty::STAGGER
-                            };
-                        }
-                        f.motion.stagger_stun = 22;
-                    }
-                }
-                damage::MAJOR_KNOCKDOWN => f.pending_reaction = side(ty::KNOCKDOWN_HEAD),
-                damage::BLOWN_UP => {
-                    f.pending_reaction = if behind {
-                        ty::BLOWNUP_BEHIND
-                    } else {
-                        ty::BLOWNUP
-                    }
-                }
-                _ => {}
-            }
+            f.react_to_shot(kind, stun.max(0) as u16, dir);
         }
         if let (Some((a, feet, team)), Some(p)) = (attacker, f.ai.perception.as_mut()) {
             p.perceive(
@@ -427,6 +401,69 @@ impl<'a> ShotHost<'a> {
             f.hp, f.pending_reaction
         );
         false
+    }
+
+    /// The parts of shielded fighter `who` a hit at `at`, `radius` across,
+    /// lights up (`ONrCharacter_FindParts`: the parts whose bounds come
+    /// within reach); 0 unshielded.
+    fn shield_mask(&mut self, who: usize, at: Vec3, radius: f32) -> u32 {
+        match self.fighters.get(who) {
+            Some(f)
+                if f.alive()
+                    && (f.inventory.shield > 0 || f.boss_shield || f.has_super_shield()) =>
+            {
+                let mut spheres = [None; magic::PARTS];
+                for p in &f.class.character.parts {
+                    if let (Some(s), Some(slot)) = (p.bound_sphere, spheres.get_mut(p.bone)) {
+                        *slot = Some(s);
+                    }
+                }
+                let bones = self.bones_of(who).to_vec();
+                magic::parts_near(&bones, &spheres, at, radius)
+            }
+            _ => 0,
+        }
+    }
+
+    /// What `hit` does to fighter `who` after its defences. Its class
+    /// shrugs off a share of the stun and knockback (not the damage) of
+    /// this kind of hit (`damageResistance`), unless a belt takes it; a
+    /// boss shield takes its class's share off the hit, its knockback and
+    /// its stun (a fraction left over counting by chance).
+    fn harm_to(&mut self, who: usize, hit: &WeaponHit) -> Harm {
+        let f = &self.fighters[who];
+        let (stun, knockback) = match f.motion.tuning.damage_resistance.get(hit.kind as usize) {
+            Some(&r) if r > 0.0 && f.inventory.shield == 0 => {
+                let keep = (1.0 - r).max(0.0);
+                (
+                    (hit.stun.max(0) as f32 * keep).round() as i32,
+                    hit.knockback * keep,
+                )
+            }
+            _ => (hit.stun, hit.knockback),
+        };
+        if !(f.boss_shield && f.inventory.shield == 0) {
+            return Harm {
+                damage: hit.damage,
+                stun,
+                knockback,
+            };
+        }
+        let keep = 1.0 - f.motion.tuning.boss_shield;
+        Harm {
+            damage: self.by_chance(hit.damage as f32 * keep),
+            stun: self.by_chance(stun as f32 * keep),
+            knockback: knockback * keep,
+        }
+    }
+
+    /// `x` as a whole number: its fraction counting as one by chance.
+    fn by_chance(&mut self, x: f32) -> i32 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 17;
+        self.rng ^= self.rng << 5;
+        let whole = x.max(0.0).floor();
+        whole as i32 + i32::from((self.rng & 0xFFFF) as f32 / 65536.0 < x - whole)
     }
 }
 
@@ -645,15 +682,17 @@ impl Host for ShotHost<'_> {
         });
         self.inflict(
             who,
-            point,
-            4.0,
-            dir,
-            kind,
-            damage.round() as i32,
-            stun.round() as i32,
-            knockback,
-            stamp,
-            owner,
+            WeaponHit {
+                at: point,
+                radius: 4.0,
+                dir,
+                kind,
+                damage: damage.round() as i32,
+                stun: stun.round() as i32,
+                knockback,
+                stamp,
+                owner,
+            },
         )
     }
 
@@ -699,15 +738,17 @@ impl Host for ShotHost<'_> {
             let dir = v.try_normalize().unwrap_or(Vec3::Y);
             self.inflict(
                 who,
-                centre,
-                radius,
-                dir,
-                kind,
-                (p * damage).round() as i32,
-                (p * stun).round() as i32,
-                p * knockback,
-                Some(stamp),
-                owner,
+                WeaponHit {
+                    at: centre,
+                    radius,
+                    dir,
+                    kind,
+                    damage: (p * damage).round() as i32,
+                    stun: (p * stun).round() as i32,
+                    knockback: p * knockback,
+                    stamp: Some(stamp),
+                    owner,
+                },
             );
         }
         self.sounds
@@ -1094,6 +1135,20 @@ impl World {
         self.assets.impacts = Impacts::load(common).map(Rc::new);
         self.assets.anim_sounds = AnimSounds::load(common).map(Rc::new);
         self.assets.game_sounds = super::objects_sound::GameSounds::load(common);
+        self.load_game_settings(common);
+        self.env_particles.list =
+            super::env_particles::load(&self.level_dir, &self.armory.particles.classes.clone());
+        self.load_quads(common);
+        let flags: TextureFlagsFile = json::read_file(common.join("texture_flags.json"));
+        self.assets.additive_textures = flags.additive.into_iter().collect();
+        self.assets.texture_anims = texanim::load(&common.join(".."));
+        self.env_particles.started = false;
+        self.place_items();
+    }
+
+    /// The game settings: hypo values, the magic effects' textures, the
+    /// powerups' looks and the health colour ramp.
+    fn load_game_settings(&mut self, common: &Path) {
         let gs: Option<GameSettingsFile> = json::read_some(common.join("game_settings.json"));
         self.hypo = super::hypo::HypoSettings::load(gs.as_ref());
         // The magic effects' textures (shield, super shield, invisibility).
@@ -1129,12 +1184,16 @@ impl World {
                 ))
             })
             .collect();
-        self.env_particles.list =
-            super::env_particles::load(&self.level_dir, &self.armory.particles.classes.clone());
+    }
+
+    /// The level's quads, with what they hold: the doors' shades and
+    /// leaves, the object animations scripts name (the common ones, then
+    /// the level's), breakable glass. Anyone placed before they were known
+    /// is set on the floor.
+    fn load_quads(&mut self, common: &Path) {
         self.quads = Quads::load(&self.level_dir.join("quads.bin")).unwrap_or_default();
         // (The doors' flat shades come from their quads.)
         self.doors.shade_from(&self.quads);
-        // The object animations scripts name: the common ones, then the level's.
         self.placed.anims.clear();
         for path in [
             common.join("object_animations.json"),
@@ -1152,15 +1211,14 @@ impl World {
         self.doors.mark_quads(&mut self.quads);
         // (Glass is breakable by its material, `AKiComputeBreakableFlags`.)
         self.glass.mark_quads(&mut self.quads);
-        // (Anyone placed before the level's quads were known.)
         for k in 0..self.fighters.len() {
             let quads = &self.quads;
             self.fighters[k].snap_to_floor(quads);
         }
-        let flags: TextureFlagsFile = json::read_file(common.join("texture_flags.json"));
-        self.assets.additive_textures = flags.additive.into_iter().collect();
-        self.assets.texture_anims = texanim::load(&common.join(".."));
-        self.env_particles.started = false;
+    }
+
+    /// The level's placed guns and powerups.
+    fn place_items(&mut self) {
         let items: ItemsFile = json::read_file(self.level_dir.join("items.json"));
         for w in &items.weapons {
             let Some(class) = self.armory.classes.get(&w.class) else {
@@ -2563,70 +2621,8 @@ impl World {
     /// The weapons' tick: guns follow their holders' hands and fire, free
     /// guns fall and fade, shots fly, recoil settles.
     pub(super) fn weapons_tick(&mut self, controls: &[u32]) {
-        let now = self.now as u64;
-        // Guns in hands: where the hand puts them.
         for who in 0..self.fighters.len() {
-            let Some(w) = self.fighters[who].hand else {
-                continue;
-            };
-            let f = &self.fighters[who];
-            if !f.alive() {
-                continue;
-            }
-            let bones = f.bones();
-            // Aiming (the player always; an AI with a target; a film's actor
-            // always, by the film's aim as the player by its own —
-            // `ONrCharacter_DoAiming` takes the vector way for both) in a
-            // clip with a gun's aiming screen: the gun swings to the aim,
-            // clipped to the screen's reach; else it rides the hand.
-            let aim = if f.player {
-                let (lr, ud) = self.auto_aim(who, w);
-                self.fighters[who].aim.auto = (lr, ud);
-                let f = &self.fighters[who];
-                Some((f.facing.aim() + f.aim.lr + lr, f.aim.ud + f.aim.recoil + ud))
-            } else if f.film.is_some() {
-                Some((f.facing.aim() + f.aim.lr, f.aim.ud + f.aim.recoil))
-            } else {
-                f.aim.ai.map(|(y, p)| (y, p + f.aim.recoil))
-            };
-            let f = &self.fighters[who];
-            let hand = hand_matrix(f, &bones);
-            let exact = aim.and_then(|a| f.gun_screen().map(|s| (a, s)));
-            let m = match exact {
-                Some(((yaw, pitch), s)) => {
-                    use crate::angle::wrap_pi as wrap;
-                    let rel = wrap(yaw - f.facing.facing).clamp(
-                        -s.yaw.0[0] * f32::from(s.yaw.1[0]),
-                        s.yaw.0[1] * f32::from(s.yaw.1[1]),
-                    );
-                    let pitch = pitch.clamp(
-                        -s.pitch.0[0] * f32::from(s.pitch.1[0]),
-                        s.pitch.0[1] * f32::from(s.pitch.1[1]),
-                    );
-                    let goal = aim_matrix(hand.w_axis.truncate(), f.facing.facing + rel, pitch);
-                    let f = &mut self.fighters[who];
-                    let since = now.saturating_sub(f.aim.exact_since);
-                    if !f.aim.exact_done && since > EXACT_AIM_TICKS {
-                        f.aim.exact_done = true;
-                    }
-                    if f.aim.exact_done {
-                        goal
-                    } else {
-                        matrix_lerp(hand, goal, since as f32 / EXACT_AIM_TICKS as f32)
-                    }
-                }
-                None => {
-                    let f = &mut self.fighters[who];
-                    f.aim.exact_since = now;
-                    f.aim.exact_done = false;
-                    hand
-                }
-            };
-            let before = self.armory.weapons[w].position;
-            self.armory.weapons[w].infinite_ammo = self.fighters[who].infinite_ammo;
-            self.armory.weapons[w].gatling = self.cheats.gatling && self.fighters[who].player;
-            let motion = m.w_axis.truncate() - before;
-            self.with_shots(|a, host| a.weapons[w].tick_held(&mut a.particles, host, m, motion));
+            self.hold_gun(who);
         }
         // Overlays and pickups.
         for who in 0..self.fighters.len() {
@@ -2639,7 +2635,102 @@ impl World {
                 self.fire_controls(who, held);
             }
         }
-        // What the guns did: kicks and the noise of the shots.
+        self.gun_reports();
+        self.free_guns_tick();
+        self.powerups_tick();
+        // The shots.
+        let tick = self.now as u32;
+        self.with_shots(|a, host| {
+            for f in host.fighters.iter_mut() {
+                f.update_part_cells();
+            }
+            a.particles.update(tick, host);
+        });
+        self.settle_recoil();
+        self.throws_take_guns();
+        // Knocked down: the gun flies.
+        for who in 0..self.fighters.len() {
+            let f = &self.fighters[who];
+            let died = !f.alive() && f.motion.dying;
+            if f.hand.is_some() && (f.motion.current().has_flag(types::flag::DROP_WEAPON) || died) {
+                self.drop_weapon(who, true);
+            }
+            if died {
+                self.drop_inventory(who);
+            }
+        }
+        // (Gone guns stay in the list: fighters hold guns by index.)
+    }
+
+    /// The gun in fighter `who`'s hand (alive) goes where the hand puts it
+    /// — or its aim — and takes its turn.
+    fn hold_gun(&mut self, who: usize) {
+        let Some(w) = self.fighters[who].hand else {
+            return;
+        };
+        if !self.fighters[who].alive() {
+            return;
+        }
+        let m = self.held_gun_matrix(who, w);
+        let before = self.armory.weapons[w].position;
+        self.armory.weapons[w].infinite_ammo = self.fighters[who].infinite_ammo;
+        self.armory.weapons[w].gatling = self.cheats.gatling && self.fighters[who].player;
+        let motion = m.w_axis.truncate() - before;
+        self.with_shots(|a, host| a.weapons[w].tick_held(&mut a.particles, host, m, motion));
+    }
+
+    /// Where fighter `who` holds gun `w`. Aiming (the player always; an AI
+    /// with a target; a film's actor always, by the film's aim as the
+    /// player by its own — `ONrCharacter_DoAiming` takes the vector way for
+    /// both) in a clip with a gun's aiming screen: the gun swings to the
+    /// aim, clipped to the screen's reach; else it rides the hand.
+    fn held_gun_matrix(&mut self, who: usize, w: usize) -> Mat4 {
+        use crate::angle::wrap_pi as wrap;
+        let now = self.now as u64;
+        let f = &self.fighters[who];
+        let bones = f.bones();
+        let aim = if f.player {
+            let (lr, ud) = self.auto_aim(who, w);
+            self.fighters[who].aim.auto = (lr, ud);
+            let f = &self.fighters[who];
+            Some((f.facing.aim() + f.aim.lr + lr, f.aim.ud + f.aim.recoil + ud))
+        } else if f.film.is_some() {
+            Some((f.facing.aim() + f.aim.lr, f.aim.ud + f.aim.recoil))
+        } else {
+            f.aim.ai.map(|(y, p)| (y, p + f.aim.recoil))
+        };
+        let f = &self.fighters[who];
+        let hand = hand_matrix(f, &bones);
+        let Some(((yaw, pitch), s)) = aim.and_then(|a| f.gun_screen().map(|s| (a, s))) else {
+            let f = &mut self.fighters[who];
+            f.aim.exact_since = now;
+            f.aim.exact_done = false;
+            return hand;
+        };
+        let rel = wrap(yaw - f.facing.facing).clamp(
+            -s.yaw.0[0] * f32::from(s.yaw.1[0]),
+            s.yaw.0[1] * f32::from(s.yaw.1[1]),
+        );
+        let pitch = pitch.clamp(
+            -s.pitch.0[0] * f32::from(s.pitch.1[0]),
+            s.pitch.0[1] * f32::from(s.pitch.1[1]),
+        );
+        let goal = aim_matrix(hand.w_axis.truncate(), f.facing.facing + rel, pitch);
+        // (Eased from the hand into the aim over `EXACT_AIM_TICKS`.)
+        let f = &mut self.fighters[who];
+        let since = now.saturating_sub(f.aim.exact_since);
+        if !f.aim.exact_done && since > EXACT_AIM_TICKS {
+            f.aim.exact_done = true;
+        }
+        if f.aim.exact_done {
+            goal
+        } else {
+            matrix_lerp(hand, goal, since as f32 / EXACT_AIM_TICKS as f32)
+        }
+    }
+
+    /// What the guns did: kicks and the noise of the shots.
+    fn gun_reports(&mut self) {
         for w in 0..self.armory.weapons.len() {
             let reports = std::mem::take(&mut self.armory.weapons[w].reports);
             let Some(who) = self.armory.weapons[w].owner else {
@@ -2647,41 +2738,47 @@ impl World {
             };
             for r in reports {
                 match r {
-                    Report::Shot { recoil, volume } => {
-                        let f = &mut self.fighters[who];
-                        let compensation = f
-                            .class
-                            .shooting
-                            .get(self.armory.weapons[w].class.ai.skill_index)
-                            .filter(|_| !f.player)
-                            .map_or(0.0, |s| s.recoil_compensation);
-                        f.aim.recoil_speed += recoil * (1.0 - compensation);
-                        if let Some(Brain::Agent(a)) = f.ai.brain.as_mut() {
-                            a.fired();
-                        }
-                        let kind = oni_type(&self.armory.weapons[w].class.recoil_anim);
-                        self.start_overlay(who, fighter::RECOIL, kind, st::ANYTHING, false);
-                        if volume > 0.0 {
-                            let at = self.fighters[who].feet()
-                                + Vec3::Y * self.fighters[who].pelvis_height();
-                            self.sound(Stimulus::SoundGunshot, at, volume, Some(who), None);
-                        }
-                    }
+                    Report::Shot { recoil, volume } => self.gun_kicks(who, w, recoil, volume),
                     Report::Empty => eprintln!("weapon: fighter {who} *click*"),
                 }
             }
         }
-        // Free guns.
+    }
+
+    /// Gun `w` fired in fighter `who`'s hand: it kicks (an AI's shooting
+    /// skill makes up for some), the recoil overlay plays, and the shot is
+    /// heard (at `volume`).
+    fn gun_kicks(&mut self, who: usize, w: usize, recoil: f32, volume: f32) {
+        let f = &mut self.fighters[who];
+        let compensation = f
+            .class
+            .shooting
+            .get(self.armory.weapons[w].class.ai.skill_index)
+            .filter(|_| !f.player)
+            .map_or(0.0, |s| s.recoil_compensation);
+        f.aim.recoil_speed += recoil * (1.0 - compensation);
+        if let Some(Brain::Agent(a)) = f.ai.brain.as_mut() {
+            a.fired();
+        }
+        let kind = oni_type(&self.armory.weapons[w].class.recoil_anim);
+        self.start_overlay(who, fighter::RECOIL, kind, st::ANYTHING, false);
+        if volume > 0.0 {
+            let at = self.fighters[who].feet() + Vec3::Y * self.fighters[who].pelvis_height();
+            self.sound(Stimulus::SoundGunshot, at, volume, Some(who), None);
+        }
+    }
+
+    /// The free guns fall and settle. Meeting a surface hard enough: its
+    /// "Weapon" impact. (Other bodies stop it too: characters, objects,
+    /// loose things.)
+    fn free_guns_tick(&mut self) {
         let mut characters: Option<Vec<Obstacle>> = None;
         for w in 0..self.armory.weapons.len() {
             let gun = &self.armory.weapons[w];
             if gun.owner.is_some() || gun.gone {
                 continue;
             }
-            // Meeting a surface hard enough: its "Weapon" impact. (Other
-            // bodies stop it too: characters, objects, loose things.)
-            let others = if self.armory.weapons[w].body.is_some() && !self.armory.weapons[w].resting
-            {
+            let others = if gun.body.is_some() && !gun.resting {
                 if characters.is_none() {
                     characters = Some(self.character_obstacles());
                 }
@@ -2693,16 +2790,12 @@ impl World {
                 self.fall_impact_on(c, "Weapon");
             }
         }
-        self.powerups_tick();
-        // The shots.
-        let tick = self.now as u32;
-        self.with_shots(|a, host| {
-            for f in host.fighters.iter_mut() {
-                f.update_part_cells();
-            }
-            a.particles.update(tick, host);
-        });
-        // Recoil settling.
+    }
+
+    /// Recoil settles: the kick runs out, then the aim comes back (faster
+    /// while not firing). The player's direct-recoil gun leaves its kick in
+    /// the aim instead.
+    fn settle_recoil(&mut self) {
         for f in &mut self.fighters {
             let Some(w) = f.hand else {
                 f.aim.recoil = 0.0;
@@ -2736,9 +2829,12 @@ impl World {
                 .ud
                 .clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
         }
-        // A throw's action frame takes the victim's gun
-        // (`ONrCharacter_Update`'s throw swap): into the thrower's hand if
-        // it has none in hand or stowed, else knocked from the victim's.
+    }
+
+    /// A throw's action frame takes the victim's gun
+    /// (`ONrCharacter_Update`'s throw swap): into the thrower's hand if it
+    /// has none in hand or stowed, else knocked from the victim's.
+    fn throws_take_guns(&mut self) {
         for who in 0..self.fighters.len() {
             let f = &self.fighters[who];
             let Some(victim) = f.throwing else { continue };
@@ -2759,18 +2855,6 @@ impl World {
                 self.drop_weapon(victim, true);
             }
         }
-        // Knocked down: the gun flies.
-        for who in 0..self.fighters.len() {
-            let f = &self.fighters[who];
-            let died = !f.alive() && f.motion.dying;
-            if f.hand.is_some() && (f.motion.current().has_flag(types::flag::DROP_WEAPON) || died) {
-                self.drop_weapon(who, true);
-            }
-            if died {
-                self.drop_inventory(who);
-            }
-        }
-        // (Gone guns stay in the list: fighters hold guns by index.)
     }
 }
 

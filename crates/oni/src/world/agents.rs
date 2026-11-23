@@ -86,19 +86,13 @@ impl World {
     /// world.
     pub(super) fn with_agent(&mut self, i: usize, run: impl FnOnce(&mut Agent, &mut Ctx)) {
         let me_team = self.fighters[i].team();
-        // (In the goals' pass, the pass's view; else made now.)
         // (Only an agent: nothing taken — its brain nor the pass's view — for
         // any other.)
         if !matches!(self.fighters[i].ai.brain, Some(Brain::Agent(_))) {
             return;
         }
         let in_pass = self.ai.agent_view.is_some();
-        let mut view = self
-            .ai
-            .agent_view
-            .take()
-            .unwrap_or_else(|| self.agent_view_now());
-        view.ensure(&self.fighters, me_team);
+        let view = self.take_agent_view(me_team);
         let gun = self.gun_view(i);
         let guns = self.free_guns(i);
         let Some(Brain::Agent(mut agent)) = self.fighters[i].ai.brain.take() else {
@@ -185,6 +179,18 @@ impl World {
         if in_pass {
             self.ai.agent_view = Some(view);
         }
+    }
+
+    /// The agents' view, taken: the goals' pass's, else made now — with
+    /// team `team`'s list made.
+    fn take_agent_view(&mut self, team: Team) -> AgentView {
+        let mut view = self
+            .ai
+            .agent_view
+            .take()
+            .unwrap_or_else(|| self.agent_view_now());
+        view.ensure(&self.fighters, team);
+        view
     }
 
     /// What agents see of everyone now (`AgentView`).
