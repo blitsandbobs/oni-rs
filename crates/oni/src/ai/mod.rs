@@ -18,7 +18,7 @@ pub mod navigate;
 pub mod perception;
 pub mod ranged;
 
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use glam::Vec3;
 
@@ -278,6 +278,122 @@ pub enum Brain {
     Agent(Box<goals::Agent>),
 }
 
+/// An agent's orders: its path's way, with its movement modifiers on top,
+/// steered round what it bumps into; and the keys its goals press.
+fn agent_orders(
+    a: &mut goals::Agent,
+    senses: &Senses,
+    facing: &Facing,
+    avoid: &mut avoid::Avoid,
+) -> (Orders, u32) {
+    let (orders, press) = a.orders(senses.feet, facing.facing, senses.now);
+    let (modifiers, avoid_way, pace) = a.movement_modifiers();
+    let path =
+        (orders.direction != Direction::Stopped).then(|| orders.face.unwrap_or(facing.facing));
+    let (way, held) = avoid::modified_way(
+        path,
+        modifiers,
+        avoid_way,
+        &avoid.serious_hits(),
+        senses.quirks.modifier_avoid_drops_rest(),
+    );
+    let orders = match way {
+        Some(w) if way != path => Orders {
+            direction: Direction::Forward,
+            pace: if path.is_some() { orders.pace } else { pace },
+            face: Some(w),
+        },
+        _ => orders,
+    };
+    let orders = steer_around(orders, avoid, facing, senses.feet, held);
+    if std::mem::take(&mut avoid.stuck) {
+        if let Some(n) = a.nav.as_mut() {
+            n.collision_stuck(senses.now);
+        }
+    }
+    (orders, press)
+}
+
+/// The AI's own movement steers round what it keeps bumping into
+/// (`ai/avoid.rs`; wedged, its path fails). `held`: its modifiers held it
+/// back.
+fn steer_around(
+    orders: Orders,
+    avoid: &mut avoid::Avoid,
+    facing: &Facing,
+    feet: Vec3,
+    held: bool,
+) -> Orders {
+    let wanted = match orders.direction {
+        Direction::Stopped => None,
+        Direction::Forward => Some(orders.face.unwrap_or(facing.facing)),
+        Direction::Backpedal => Some(facing.facing + PI),
+        Direction::SidestepLeft => Some(facing.facing + FRAC_PI_2),
+        Direction::SidestepRight => Some(facing.facing - FRAC_PI_2),
+    };
+    let way = avoid.steer(wanted, feet, held.then_some(facing.facing));
+    // Standing, its modifiers held back: it moves the least bad way.
+    if let (None, Some(w)) = (wanted, way) {
+        return Orders {
+            direction: Direction::Forward,
+            face: Some(w),
+            ..orders
+        };
+    }
+    // Steered off its way: the move relative to the body
+    // (`AI2iMovementState_FindMovementDirection`) — ahead within 45°,
+    // behind past 135°, else a sidestep — still facing as it was.
+    match (orders.direction, way, wanted) {
+        (Direction::Forward, Some(w), Some(m)) if (w - m).abs() > 1e-4 => {
+            let delta = relative(facing.facing - w);
+            let direction = if delta.abs() < FRAC_PI_4 {
+                Direction::Forward
+            } else if delta.abs() > 3.0 * FRAC_PI_4 {
+                Direction::Backpedal
+            } else if delta > 0.0 {
+                Direction::SidestepRight
+            } else {
+                Direction::SidestepLeft
+            };
+            Orders {
+                direction,
+                ..orders
+            }
+        }
+        _ => orders,
+    }
+}
+
+impl Steer {
+    /// Where the script sends the player: along the navigator's path
+    /// (steered round what it bumps into), then facing as ordered.
+    fn orders(&mut self, senses: &Senses, facing: &Facing, avoid: &mut avoid::Avoid) -> Orders {
+        let now = senses.now;
+        let mut o = match self.nav.as_mut() {
+            Some(n) => {
+                let orders = n.orders(senses.feet, facing.facing, now);
+                steer_around(orders, avoid, facing, senses.feet, false)
+            }
+            None => Orders::default(),
+        };
+        if std::mem::take(&mut avoid.stuck) {
+            if let Some(n) = self.nav.as_mut() {
+                n.collision_stuck(now);
+            }
+        }
+        let walking = self.nav.as_ref().is_some_and(|n| {
+            matches!(
+                n.state,
+                navigate::State::Following | navigate::State::Planning
+            )
+        });
+        if o.direction == Direction::Stopped && !walking {
+            o.face = self.face;
+        }
+        o
+    }
+}
+
 impl Brain {
     /// This tick's control bits; turns `facing` as ordered.
     pub fn think(&mut self, senses: &Senses, facing: &mut Facing, avoid: &mut avoid::Avoid) -> u32 {
@@ -291,115 +407,25 @@ impl Brain {
                 _ => false,
             },
         };
-        // The AI's own movement steers round what it keeps bumping into
-        // (`ai/avoid.rs`); wedged, its path fails.
-        let steer_held = |orders: Orders, avoid: &mut avoid::Avoid, facing: &Facing, held: bool| {
-            let wanted = match orders.direction {
-                Direction::Stopped => None,
-                Direction::Forward => Some(orders.face.unwrap_or(facing.facing)),
-                Direction::Backpedal => Some(facing.facing + std::f32::consts::PI),
-                Direction::SidestepLeft => Some(facing.facing + std::f32::consts::FRAC_PI_2),
-                Direction::SidestepRight => Some(facing.facing - std::f32::consts::FRAC_PI_2),
-            };
-            let way = avoid.steer(wanted, senses.feet, held.then_some(facing.facing));
-            // Standing, its modifiers held back: it moves the least bad way.
-            if let (None, Some(w)) = (wanted, way) {
-                return Orders {
-                    direction: Direction::Forward,
-                    face: Some(w),
-                    ..orders
-                };
-            }
-            // Steered off its way: the move relative to the body
-            // (`AI2iMovementState_FindMovementDirection`) — ahead within 45°,
-            // behind past 135°, else a sidestep — still facing as it was.
-            match (orders.direction, way, wanted) {
-                (Direction::Forward, Some(w), Some(m)) if (w - m).abs() > 1e-4 => {
-                    let delta = relative(facing.facing - w);
-                    let direction = if delta.abs() < std::f32::consts::FRAC_PI_4 {
-                        Direction::Forward
-                    } else if delta.abs() > 3.0 * std::f32::consts::FRAC_PI_4 {
-                        Direction::Backpedal
-                    } else if delta > 0.0 {
-                        Direction::SidestepRight
-                    } else {
-                        Direction::SidestepLeft
-                    };
-                    Orders {
-                        direction,
-                        ..orders
-                    }
-                }
-                _ => orders,
-            }
-        };
-        let steer = |orders: Orders, avoid: &mut avoid::Avoid, facing: &Facing| {
-            steer_held(orders, avoid, facing, false)
-        };
+        let feet = senses.feet;
         match self {
-            Brain::Route(r) => execute(
-                steer(r.orders(senses.feet, facing.facing), avoid, facing),
-                facing,
-                turning,
-            ),
+            Brain::Route(r) => {
+                let orders =
+                    steer_around(r.orders(feet, facing.facing), avoid, facing, feet, false);
+                execute(orders, facing, turning)
+            }
             Brain::Hold(o) => execute(*o, facing, turning),
             Brain::Melee(_) => 0, // decided by the world (`World::step`)
             Brain::Agent(a) => {
-                let (orders, press) = a.orders(senses.feet, facing.facing, senses.now);
-                // Its movement modifiers on top of its path's way.
-                let (modifiers, avoid_way, pace) = a.movement_modifiers();
-                let path = (orders.direction != Direction::Stopped)
-                    .then(|| orders.face.unwrap_or(facing.facing));
-                let (way, held) = avoid::modified_way(
-                    path,
-                    modifiers,
-                    avoid_way,
-                    &avoid.serious_hits(),
-                    senses.quirks.modifier_avoid_drops_rest(),
-                );
-                let orders = match way {
-                    Some(w) if way != path => Orders {
-                        direction: Direction::Forward,
-                        pace: if path.is_some() { orders.pace } else { pace },
-                        face: Some(w),
-                    },
-                    _ => orders,
-                };
-                let orders = steer_held(orders, avoid, facing, held);
-                if std::mem::take(&mut avoid.stuck) {
-                    if let Some(n) = a.nav.as_mut() {
-                        n.collision_stuck(senses.now);
-                    }
-                }
+                let (orders, press) = agent_orders(a, senses, facing, avoid);
                 execute(orders, facing, turning) | press
             }
-            Brain::Steer(s) => {
-                let now = senses.now;
-                let mut o = match s.nav.as_mut() {
-                    Some(n) => steer(n.orders(senses.feet, facing.facing, now), avoid, facing),
-                    None => Orders::default(),
-                };
-                if std::mem::take(&mut avoid.stuck) {
-                    if let Some(n) = s.nav.as_mut() {
-                        n.collision_stuck(now);
-                    }
-                }
-                let walking = s.nav.as_ref().is_some_and(|n| {
-                    matches!(
-                        n.state,
-                        navigate::State::Following | navigate::State::Planning
-                    )
-                });
-                if o.direction == Direction::Stopped && !walking {
-                    o.face = s.face;
-                }
-                execute(o, facing, turning)
-            }
+            Brain::Steer(s) => execute(s.orders(senses, facing, avoid), facing, turning),
             Brain::GoTo(n) => {
-                let now = senses.now;
-                let orders = steer(n.orders(senses.feet, facing.facing, now), avoid, facing);
+                let orders = n.orders(feet, facing.facing, senses.now);
+                let orders = steer_around(orders, avoid, facing, feet, false);
                 if std::mem::take(&mut avoid.stuck) {
-                    n.collision_stuck(now);
+                    n.collision_stuck(senses.now);
                 }
                 execute(orders, facing, turning)
             }
