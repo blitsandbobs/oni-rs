@@ -9,7 +9,7 @@
 //! conversions in `input.rs`.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -22,7 +22,6 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::audio::mixer::Law;
-use crate::mission::Mission;
 use crate::render::billboard::Particle;
 use crate::render::camera::Camera;
 use crate::render::frame::quad;
@@ -31,8 +30,6 @@ use crate::render::{Gpu, Renderer};
 use crate::world::classes::Classes;
 use crate::{Cast, CharView};
 use display::{Display, Overrides};
-use movie::Movie;
-use opening::Opening;
 
 pub mod display;
 mod front;
@@ -46,11 +43,12 @@ pub mod settings;
 
 mod input;
 mod play;
+mod setup;
 mod view;
 
 use input::{to_config_key, to_config_mouse};
-use play::exec_file;
-use play::{mission_level, open_audio, MoviePlay, PlayHost, PlayWorld, Settings};
+use play::{mission_level, MoviePlay, PlayWorld, Settings};
+use setup::open_surface;
 
 const TICK: f32 = 1.0 / 60.0;
 /// Mouse sensitivity: radians of desired-facing per pixel of motion (tuned to
@@ -182,223 +180,38 @@ impl ApplicationHandler for App {
             return;
         }
         let scene = self.scene.take().expect("scene");
-        // The window as kept, as the command line has it (#97).
-        let mut display = settings::Settings::load().display();
-        self.setup.display.apply(&mut display);
-        let window = Arc::new(
-            event_loop
-                .create_window(display::attributes(
-                    &display,
-                    display::first_monitor(event_loop),
-                ))
-                .expect("window"),
-        );
-
+        let (display, window) = self.open_window(event_loop);
         let gpu = pollster::block_on(Gpu::new(None));
         eprintln!("GPU: {}", gpu.adapter.get_info().name);
-        let surface = gpu
-            .instance
-            .create_surface(window.clone())
-            .expect("surface");
-
-        let caps = surface.get_capabilities(&gpu.adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| f.is_srgb())
-            .unwrap_or(caps.formats[0]);
-        let sz = window.inner_size();
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: sz.width.max(1),
-            height: sz.height.max(1),
-            present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 2,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-        };
-        surface.configure(&gpu.device, &config);
-
+        let (surface, config) = open_surface(&gpu, &window);
+        let format = config.format;
         let mut charview = self.charview.take();
         let mut renderer = Renderer::new(&gpu, &scene, &self.particles, format);
-
-        // Play mode consumes the character into a `World` of fighters (player =
-        // fighter 0, plus a training dummy in front); the static viewer keeps the
-        // single `CharView` for direct posing.
         // The player's options: at the menu they set the game up; given on
         // the command line, the line's choices win.
         let user = settings::Settings::load();
         renderer.flares_behind_characters = user.flares_behind_characters;
-        let settings = Settings {
-            player: self.setup.cast.player.clone(),
-            difficulty: if self.setup.front_end.is_some() || self.setup.launcher {
-                user.difficulty.clone()
-            } else {
-                self.setup.cast.difficulty.clone()
-            },
-            faithful: self.setup.faithful,
-            subtitles: self.setup.subtitles
-                || ((self.setup.front_end.is_some() || self.setup.launcher) && user.subtitles),
-            sound_law: self.setup.sound_law,
-            volume: user.overall_volume,
-        };
+        let settings = self.level_settings(&user);
         let mut front = self
             .setup
             .front_end
             .clone()
             .map(|root| front::Front::new(root, user.clone(), true));
-        // Mission play: the level as the game plays it (its scripts, its
-        // flow from level to level).
+        // Play mode consumes the character into a `World` of fighters; the
+        // static viewer keeps the single `CharView` for direct posing.
         let mission_play = if self.setup.play && self.setup.mission {
-            let level_dir = self.setup.cast.level_dir.clone();
-            let level = level_dir
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(1);
-            let oni_root = level_dir
-                .parent()
-                .and_then(|p| p.parent())
-                .map(Path::to_path_buf)
-                .unwrap_or_default();
-            // (Started at a save point: its continue, if one was kept.)
-            let saved = (self.setup.save_point > 0)
-                .then(|| game::load_continue(level, self.setup.save_point))
-                .flatten();
-            if self.setup.save_point > 0 && saved.is_none() {
-                eprintln!(
-                    "game: no continue kept for save point {} (the level's start)",
-                    self.setup.save_point
-                );
-            }
-            // (The game's mode kept with it, for its continues.)
-            game::set_game_faithful(settings.faithful);
-            match mission_level(
-                &gpu,
-                format,
-                &oni_root,
-                level,
-                Some(scene.clone()),
-                &settings,
-                self.setup.save_point,
-                saved,
-                &mut |_| {},
-            ) {
-                Ok((r, mut pw)) => {
-                    if let (Some(path), Some((m, _))) = (&self.setup.exec, pw.mission.as_mut()) {
-                        exec_file(m, path);
-                    }
-                    renderer = r;
-                    charview = None;
-                    // (Esc brings up the main menu over it.)
-                    front = Some(front::Front::new(oni_root.clone(), user.clone(), false));
-                    Some(pw)
-                }
-                Err(e) => {
-                    eprintln!("mission: {e}");
-                    None
-                }
-            }
+            self.mission_play(&gpu, format, &scene, &settings, &user)
         } else {
             None
         };
-        let (char_model, play) = if let Some(pw) = mission_play {
+        let (char_model, play) = if let Some((r, pw, f)) = mission_play {
+            renderer = r;
+            charview = None;
+            front = Some(f);
             (None, Some(pw))
         } else if self.setup.play {
-            let kinds = self.setup.classes.as_mut().map(|classes| {
-                let mut kind =
-                    |name: &str| classes.char_class(name, |ch| renderer.add_character(&gpu, ch));
-                let player = kind(&self.setup.cast.player);
-                let opponent = match &self.setup.cast.opponent {
-                    Some(o) => kind(o),
-                    None => player.clone(),
-                };
-                (player, opponent)
-            });
-            match (charview.take(), kinds) {
-                (Some(cv), Some((Ok(kind), Ok(opponent_kind)))) => {
-                    let spawn_pos = cv.placement.transform_point3(Vec3::ZERO);
-                    // (The kinds came from the classes.)
-                    let classes = self.setup.classes.as_mut().expect("classes");
-                    // Player faces +Z (yaw 0); a passive training dummy 14 units
-                    // ahead faces back toward the player, within easy reach.
-                    let mut world = opening::open_world(
-                        &gpu,
-                        &mut renderer,
-                        &scene,
-                        classes,
-                        Opening {
-                            level_dir: &self.setup.cast.level_dir,
-                            faithful: self.setup.faithful,
-                            difficulty: &self.setup.cast.difficulty,
-                            player: &kind,
-                            at: spawn_pos,
-                        },
-                        &mut |_| {},
-                    );
-                    let mut mission = None;
-                    world.hud.subtitles_on = self.setup.subtitles;
-                    if self.setup.mission {
-                        // The level's own scripts populate it.
-                        match (
-                            Mission::load(&self.setup.cast.level_dir),
-                            self.setup.classes.take(),
-                        ) {
-                            (Ok(mut m), Some(mut classes)) => {
-                                m.state.vars.insert(
-                                    "save_point".into(),
-                                    mlua::Value::Integer(self.setup.save_point),
-                                );
-                                let mut host = PlayHost {
-                                    world: &mut world,
-                                    classes: &mut classes,
-                                    renderer: &mut renderer,
-                                    gpu: &gpu,
-                                };
-                                m.begin(&mut host);
-                                mission = Some((m, classes));
-                            }
-                            (Err(e), classes) => {
-                                eprintln!("mission: {e}");
-                                self.setup.classes = classes;
-                            }
-                            (_, None) => eprintln!("mission: no character classes"),
-                        }
-                    } else {
-                        let dummy_pos = spawn_pos + Vec3::new(0.0, 0.0, 14.0);
-                        let opponent = world.spawn(
-                            &opponent_kind,
-                            dummy_pos,
-                            std::f32::consts::PI,
-                            !self.setup.spar,
-                        );
-                        if self.setup.spar && !world.fight(opponent, 0) {
-                            eprintln!("--spar: {} has no melee AI", opponent_kind.name);
-                        }
-                    }
-                    let audio = open_audio(&mut world, self.setup.sound_law, settings.volume);
-                    (
-                        None,
-                        Some(PlayWorld {
-                            world,
-                            mouse_dx: 0.0,
-                            mouse_dy: 0.0,
-                            accum: 0.0,
-                            audio_accum: 0.0,
-                            mission,
-                            _audio: audio,
-                            flow: None,
-                        }),
-                    )
-                }
-                (_, Some((Err(e), _) | (_, Err(e)))) => {
-                    eprintln!("play: {e}");
-                    (None, None)
-                }
-                _ => (None, None),
-            }
+            let pw = self.free_play(&gpu, &mut renderer, &scene, &mut charview, &settings);
+            (None, pw)
         } else {
             // Static viewer: keep the single character for direct posing.
             let model = charview
@@ -406,19 +219,8 @@ impl ApplicationHandler for App {
                 .map(|c| renderer.add_character(&gpu, &c.character));
             (model, None)
         };
-
-        let move_speed = scene.extent() * 0.4;
         let aspect = config.width as f32 / config.height as f32;
-        let mut cam = match &charview {
-            Some(cv) => crate::frame_character(cv, aspect, 0.0),
-            None => crate::default_camera(&scene, aspect),
-        };
-        match (self.eye, self.target) {
-            (Some(e), Some(t)) => cam.look_at(e, t),
-            (Some(e), None) => cam.look_at(e, scene.center()),
-            _ => {}
-        }
-
+        let cam = self.start_camera(&scene, charview.as_ref(), aspect);
         let now = Instant::now();
         let focused = window.has_focus();
         self.state = Some(State {
@@ -441,7 +243,7 @@ impl ApplicationHandler for App {
                 invert_y: user.invert_mouse,
                 ..InputTuning::default()
             },
-            move_speed,
+            move_speed: scene.extent() * 0.4,
             last: now,
             start: now,
             charview,
@@ -454,27 +256,7 @@ impl ApplicationHandler for App {
             movie: None,
             launcher: self.setup.launcher.then(launcher::Launcher::new),
         });
-        // No level given: the main menu (after the ending movie, asked to).
-        if let Some(st) = self
-            .state
-            .as_mut()
-            .filter(|_| self.setup.front_end.is_some())
-        {
-            let outro = self
-                .setup
-                .front_end
-                .as_ref()
-                .filter(|_| self.setup.outro)
-                .map(|r| r.join("movies/outro.bik"));
-            match outro.map(|p| Movie::open(&p)) {
-                Some(Ok(movie)) => st.start_movie(movie, true),
-                Some(Err(e)) => {
-                    eprintln!("movie: {e}");
-                    st.open_menu();
-                }
-                None => st.open_menu(),
-            }
-        }
+        self.start_front();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
