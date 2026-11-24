@@ -1,6 +1,7 @@
 //! Engine commands: the prelude's requests and output.
 
 use super::*;
+use crate::mission::NewTask;
 use crate::world::cutscene::CutsceneKeeps;
 
 pub(super) fn dispatch(
@@ -11,7 +12,7 @@ pub(super) fn dispatch(
     args: Variadic<Value>,
 ) -> mlua::Result<Reply> {
     let a = |k: usize| args.get(k);
-    let done = |v: Value| Ok((v, Value::Boolean(false), None, None));
+    let done = |v: Value| Ok(Reply::done(v));
     let nil = || done(Value::Nil);
     match name {
         // --- the prelude's requests --------------------------------------
@@ -56,7 +57,12 @@ pub(super) fn dispatch(
             if let Some(Value::Thread(t)) = a(0) {
                 let delay = int(a(1)).unwrap_or(0).max(0) as u64;
                 let label = a(2).and_then(text).unwrap_or_else(|| "fork".into());
-                state.started.push((t.clone(), label, None, delay));
+                state.started.push(NewTask {
+                    co: t.clone(),
+                    label,
+                    waiter: None,
+                    delay,
+                });
             }
             nil()
         }

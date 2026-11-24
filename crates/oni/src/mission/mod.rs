@@ -21,6 +21,7 @@ use crate::anim::collection::AnimCollection;
 use crate::app::game;
 use crate::hud::Subtitles;
 use crate::world::classes::Classes;
+use crate::world::ScriptCall;
 use crate::world::{CharClass, World};
 use crate::{hud, json};
 
@@ -57,6 +58,22 @@ pub trait Host {
     }
 }
 
+/// The blocking command a task waits on, and since which tick.
+struct Blocked {
+    command: String,
+    since: u64,
+}
+
+/// A task started this tick (a fork, an event's script): its coroutine,
+/// its label, the fighter waiting for it to end, and in how many ticks it
+/// first runs.
+pub(super) struct NewTask {
+    pub(super) co: Thread,
+    pub(super) label: String,
+    pub(super) waiter: Option<usize>,
+    pub(super) delay: u64,
+}
+
 /// A running script task.
 struct Task {
     co: Thread,
@@ -66,7 +83,44 @@ struct Task {
     /// A patrolling fighter waiting for this script to end.
     waiter: Option<usize>,
     /// The blocking command it waits on, and since which tick (none: asleep).
-    on: Option<(String, u64)>,
+    on: Option<Blocked>,
+}
+
+impl Task {
+    /// Runs the task until it sleeps (for the ticks it yields; a blocking
+    /// command names itself as it waits) or ends. Err: it failed (the
+    /// message).
+    fn resume(&mut self, now: u64) -> Result<(), String> {
+        match self.co.resume::<MultiValue>(()) {
+            Ok(v) if self.co.status() == ThreadStatus::Resumable => {
+                let n = v
+                    .front()
+                    .and_then(|x| x.as_number().or(x.as_integer().map(|i| i as f64)));
+                self.wake = now + n.unwrap_or(1.0).max(1.0) as u64;
+                let cmd = v
+                    .get(1)
+                    .and_then(|x| x.as_string())
+                    .map(|s| s.to_string_lossy());
+                self.on = match (cmd, self.on.take()) {
+                    (Some(c), Some(b)) if c == b.command => Some(b),
+                    (Some(c), _) => Some(Blocked {
+                        command: c,
+                        since: now,
+                    }),
+                    (None, _) => None,
+                };
+                Ok(())
+            }
+            Ok(_) => {
+                self.wake = u64::MAX; // done
+                Ok(())
+            }
+            Err(e) => {
+                self.wake = u64::MAX;
+                Err(format!("{}: {}", self.label, first_line(&e.to_string())))
+            }
+        }
+    }
 }
 
 /// What the scripts have changed or asked for, besides the world.
@@ -95,13 +149,13 @@ pub struct State {
     pub stubbed: HashMap<String, u32>,
     /// Tasks started this tick (forks, events): label, who waits for it,
     /// and in how many ticks it next runs.
-    started: Vec<(Thread, String, Option<usize>, u64)>,
+    started: Vec<NewTask>,
     /// Placements (`LevelAi::characters` indices) already spawned.
     pub spawned: HashSet<usize>,
     /// Each spawned fighter's event scripts.
     pub scripts: HashMap<usize, HashMap<String, String>>,
     /// Event scripts to start at the next tick (a spawn's script, …).
-    pub(super) pending_events: Vec<(String, Vec<String>)>,
+    pub(super) pending_events: Vec<ScriptCall>,
     /// Character event scripts fired, per fighter (once per life).
     fired: HashMap<usize, HashSet<&'static str>>,
 }
@@ -228,7 +282,10 @@ impl Mission {
             .filter(|c| !c.has("player") && !c.has("notInitiallyPresent"))
         {
             if let Some((script, arg)) = commands::spawn(&mut self.state, host, &c.name, false) {
-                self.state.pending_events.push((script, vec![arg]));
+                self.state.pending_events.push(ScriptCall {
+                    name: script,
+                    args: vec![arg],
+                });
             }
         }
         if !self.start("main", &[]) {
@@ -289,7 +346,12 @@ impl Mission {
             });
         match made {
             Ok(co) => {
-                self.state.started.push((co, name.to_string(), waiter, 0));
+                self.state.started.push(NewTask {
+                    co,
+                    label: name.to_string(),
+                    waiter,
+                    delay: 0,
+                });
                 true
             }
             Err(e) => {
@@ -299,11 +361,29 @@ impl Mission {
         }
     }
 
-    /// One tick: the world's events start their scripts, then every task
-    /// that is due runs until it sleeps or ends.
+    /// One tick: shown messages time out, the world's events and patrols
+    /// start their scripts, then every task that is due runs until it
+    /// sleeps or ends.
     pub fn tick(&mut self, host: &mut dyn Host) {
         self.state.now += 1;
-        // Messages shown for a while go away.
+        self.expire_messages();
+        self.start_events(host);
+        self.start_patrol_scripts(host);
+        let finished_waits = self.run_tasks(host);
+        for id in finished_waits {
+            if let Some(Brain::Agent(a)) = host
+                .world()
+                .fighters
+                .get_mut(id)
+                .and_then(|f| f.ai.brain.as_mut())
+            {
+                a.script_done();
+            }
+        }
+    }
+
+    /// Messages shown for a while go away.
+    fn expire_messages(&mut self) {
         let now = self.state.now;
         let st = &mut self.state;
         let expired: Vec<String> = st
@@ -316,17 +396,26 @@ impl Mission {
             st.message_until.remove(&m);
             st.messages.retain(|x| *x != m);
         }
+    }
+
+    /// The scripts this tick's events call: those queued (a spawn's, a
+    /// trigger's), the world's (consoles, neutral characters), then the
+    /// character and trigger-volume events.
+    fn start_events(&mut self, host: &mut dyn Host) {
         let mut events = std::mem::take(&mut self.state.pending_events);
-        let calls = std::mem::take(&mut host.world().outbox.script_calls);
-        events.extend(calls.into_iter().map(|c| (c.name, c.args)));
+        events.append(&mut host.world().outbox.script_calls);
         events.extend(commands::events(&mut self.state, host));
-        for (name, arg) in events {
-            let args: Vec<&str> = arg.iter().map(String::as_str).collect();
-            if !self.start(&name, &args) {
-                eprintln!("script: no function {name} to run");
+        for e in events {
+            let args: Vec<&str> = e.args.iter().map(String::as_str).collect();
+            if !self.start(&e.name, &args) {
+                eprintln!("script: no function {} to run", e.name);
             }
         }
-        // Patrol scripts (`patrolscriptNNNN`, with the character's name).
+    }
+
+    /// Patrol scripts (`patrolscriptNNNN`, with the character's name), the
+    /// patrol waiting for each to end.
+    fn start_patrol_scripts(&mut self, host: &mut dyn Host) {
         for id in 0..host.world().fighters.len() {
             let Some(Brain::Agent(a)) = host.world().fighters[id].ai.brain.as_mut() else {
                 continue;
@@ -341,6 +430,13 @@ impl Mission {
                 }
             }
         }
+    }
+
+    /// Every due task resumed in turn — those started now run this tick, and
+    /// so do those they start — with the engine's commands at hand; a
+    /// failing task ends the round. Then, beyond the task limit, the newest
+    /// waiting tasks die. The fighters whose scripts ended.
+    fn run_tasks(&mut self, host: &mut dyn Host) -> Vec<usize> {
         let mut finished_waits = Vec::new();
         let Mission { lua, tasks, state } = self;
         // (The dispatcher and the loop below share the state.)
@@ -352,15 +448,14 @@ impl Mission {
                 })?;
             lua.globals().set("__cmd", dispatch)?;
             let now = cell.borrow().now;
-            // Tasks started now run this tick; so do those they start.
             let mut i = 0;
             loop {
-                for (co, label, waiter, delay) in cell.borrow_mut().started.drain(..) {
+                for s in cell.borrow_mut().started.drain(..) {
                     tasks.push(Task {
-                        co,
-                        wake: now + delay,
-                        label,
-                        waiter,
+                        co: s.co,
+                        wake: now + s.delay,
+                        label: s.label,
+                        waiter: s.waiter,
                         on: None,
                     });
                 }
@@ -368,37 +463,13 @@ impl Mission {
                     break;
                 }
                 if tasks[i].wake <= now {
-                    let t = &mut tasks[i];
-                    match t.co.resume::<MultiValue>(()) {
-                        Ok(v) if t.co.status() == ThreadStatus::Resumable => {
-                            let n = v
-                                .front()
-                                .and_then(|x| x.as_number().or(x.as_integer().map(|i| i as f64)));
-                            t.wake = now + n.unwrap_or(1.0).max(1.0) as u64;
-                            // (A blocking command names itself as it waits.)
-                            let cmd = v
-                                .get(1)
-                                .and_then(|x| x.as_string())
-                                .map(|s| s.to_string_lossy());
-                            t.on = match (cmd, t.on.take()) {
-                                (Some(c), Some((p, since))) if c == p => Some((p, since)),
-                                (Some(c), _) => Some((c, now)),
-                                (None, _) => None,
-                            };
-                        }
-                        Ok(_) => t.wake = u64::MAX, // done
-                        Err(e) => {
-                            let msg = format!("{}: {}", t.label, first_line(&e.to_string()));
-                            t.wake = u64::MAX;
-                            cell.borrow_mut().error(msg);
-                            // (A failing task skips the rest of the tick.)
-                            break;
-                        }
+                    if let Err(msg) = tasks[i].resume(now) {
+                        cell.borrow_mut().error(msg);
+                        break;
                     }
                 }
                 i += 1;
             }
-            // Beyond the task limit, the newest waiting tasks die.
             let waiting: Vec<usize> = (0..tasks.len())
                 .filter(|&k| tasks[k].wake != u64::MAX)
                 .collect();
@@ -415,20 +486,11 @@ impl Mission {
             tasks.retain(|t| t.wake != u64::MAX);
             Ok(())
         });
-        for id in finished_waits {
-            if let Some(Brain::Agent(a)) = host
-                .world()
-                .fighters
-                .get_mut(id)
-                .and_then(|f| f.ai.brain.as_mut())
-            {
-                a.script_done();
-            }
-        }
         *state = cell.into_inner();
         if let Err(e) = result {
             state.errors.push(format!("scheduler: {e}"));
         }
+        finished_waits
     }
 
     /// How many tasks are alive (running or sleeping).
@@ -443,11 +505,12 @@ impl Mission {
         self.tasks
             .iter()
             .map(|t| match &t.on {
-                Some((cmd, since)) => {
+                Some(b) => {
                     format!(
-                        "{}: {cmd} for {} ticks",
+                        "{}: {} for {} ticks",
                         t.label,
-                        now.saturating_sub(*since)
+                        b.command,
+                        now.saturating_sub(b.since)
                     )
                 }
                 None if t.wake == u64::MAX => format!("{}: done", t.label),

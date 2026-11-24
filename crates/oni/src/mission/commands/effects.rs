@@ -11,7 +11,7 @@ pub(super) fn dispatch(
     args: Variadic<Value>,
 ) -> mlua::Result<Reply> {
     let a = |k: usize| args.get(k);
-    let done = |v: Value| Ok((v, Value::Boolean(false), None, None));
+    let done = |v: Value| Ok(Reply::done(v));
     let nil = || done(Value::Nil);
     match name {
         // --- environmental particles ----------------------
@@ -44,9 +44,7 @@ pub(super) fn dispatch(
                 .audio
                 .dialog_start(&line, name.ends_with("_interrupt"))
             {
-                Err(_) if name.ends_with("_block") => {
-                    Ok((Value::Nil, Value::Boolean(true), None, None))
-                }
+                Err(_) if name.ends_with("_block") => Ok(Reply::again()),
                 Err(_) => nil(),
                 // (No such line: nothing, quietly, no subtitle — as shipped.)
                 Ok(None) => nil(),

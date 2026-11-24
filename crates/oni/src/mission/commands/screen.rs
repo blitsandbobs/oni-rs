@@ -12,7 +12,7 @@ pub(super) fn dispatch(
     args: Variadic<Value>,
 ) -> mlua::Result<Reply> {
     let a = |k: usize| args.get(k);
-    let done = |v: Value| Ok((v, Value::Boolean(false), None, None));
+    let done = |v: Value| Ok(Reply::done(v));
     let nil = || done(Value::Nil);
     match name {
         // --- cutscene inserts (`hud/cinematic.rs`) ---------------------------
@@ -132,7 +132,7 @@ pub(super) fn dispatch(
         | "cm_orbit_block"
             if name.ends_with("_block") && host.world().camera.busy =>
         {
-            Ok((Value::Nil, Value::Boolean(true), None, None))
+            Ok(Reply::again())
         }
         // `cm_interpolate clip ticks`: the camera eases to the camera clip's first
         // frame over `ticks` (`_block`: once the camera is free); warns if there is
@@ -166,7 +166,7 @@ pub(super) fn dispatch(
             host.world().camera_orbit(speed, float(a(1)));
             nil()
         }
-        "cm_wait" if host.world().camera.busy => Ok((Value::Nil, Value::Boolean(true), None, None)),
+        "cm_wait" if host.world().camera.busy => Ok(Reply::again()),
         // Waits while the camera is busy (easing or riding a clip; the guarded
         // arm just above does the waiting).
         "cm_wait" => nil(),

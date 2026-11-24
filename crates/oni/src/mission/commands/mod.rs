@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use glam::Vec3;
-use mlua::{Lua, Value, Variadic};
+use mlua::{IntoLuaMulti, Lua, MultiValue, Value, Variadic};
 use oni_schema::files::TriggersFile;
 
 use super::{Host, State};
@@ -27,6 +27,7 @@ use crate::ai::navigate::Navigator;
 use crate::ai::perception::Alert;
 use crate::ai::{level, Brain};
 use crate::app::game;
+use crate::world::ScriptCall;
 use crate::world::PLAYER;
 use crate::{geom, json};
 
@@ -227,7 +228,7 @@ impl Triggers {
 
     /// Fires volume `i`'s script of `kind` (0 entry, 1 inside, 2 exit) for
     /// `who` — and its parent's — honouring the disabled / once flags.
-    fn fire(&mut self, i: usize, kind: usize, who: &str, out: &mut Vec<(String, Vec<String>)>) {
+    fn fire(&mut self, i: usize, kind: usize, who: &str, out: &mut Vec<ScriptCall>) {
         let parent = self.volumes[i]
             .parent
             .and_then(|p| self.volumes.iter().position(|v| v.id == p));
@@ -237,7 +238,10 @@ impl Triggers {
             if v.scripts[kind].is_empty() || v.flags & off != 0 {
                 continue;
             }
-            out.push((v.scripts[kind].clone(), vec![who.to_string()]));
+            out.push(ScriptCall {
+                name: v.scripts[kind].clone(),
+                args: vec![who.to_string()],
+            });
             if v.flags & once != 0 {
                 v.flags |= off;
             }
@@ -248,22 +252,32 @@ impl Triggers {
 // --- events -------------------------------------------------------------------
 
 /// The script functions this tick's events call, each with the character's
-/// name: character events (once per life) and trigger volumes.
-pub fn events(state: &mut State, host: &mut dyn Host) -> Vec<(String, Vec<String>)> {
+/// name: a countdown run out, character events (once per life) and trigger
+/// volumes.
+pub fn events(state: &mut State, host: &mut dyn Host) -> Vec<ScriptCall> {
     let mut out = Vec::new();
-
     // A countdown run out: its script, once.
     if let Some(script) = host.world().outbox.timer_expired.take() {
-        out.push((script, Vec::new()));
+        out.push(ScriptCall {
+            name: script,
+            args: Vec::new(),
+        });
     }
+    character_events(state, host, &mut out);
+    trigger_events(state, host, &mut out);
+    out
+}
 
-    // Character events.
+/// Each character's events (an AI's by its name; the player's — its die
+/// script loses the level — by its placement's): hurt, combat, alarm, out
+/// of ammo (its gun empty with nothing to reload it), defeated and die.
+/// Its die script runs at each death (brought back to life, it may die
+/// again); the others run once.
+fn character_events(state: &mut State, host: &mut dyn Host, out: &mut Vec<ScriptCall>) {
     let n = host.world().fighters.len();
     for id in 0..n {
         let world = host.world();
         let f = &world.fighters[id];
-        // (An AI's, by its name; the player's — its die script loses the
-        // level — by its placement's.)
         let (combat, name) = match &f.ai.brain {
             Some(Brain::Agent(a)) => (matches!(a.goal, Goal::Combat(_)), a.name.clone()),
             _ if id == PLAYER => (false, world.player_name.clone()),
@@ -275,11 +289,8 @@ pub fn events(state: &mut State, host: &mut dyn Host) -> Vec<(String, Vec<String
         let (dying, hurt) = (f.dead(), f.hp < f.max_hp && !f.invincible);
         let defeated = dying || f.defeated;
         let alarmed = std::mem::take(&mut host.world().fighters[id].ai.alarmed);
-        // (Its gun empty with nothing to reload it.)
         let dry = host.world().has_empty_weapon(id);
         let fired = state.fired.entry(id).or_default();
-        // (Its die script runs at each death: brought back to life, it may
-        // die again. Hurt and defeated run once.)
         if !dying {
             fired.remove("die");
         }
@@ -293,15 +304,31 @@ pub fn events(state: &mut State, host: &mut dyn Host) -> Vec<(String, Vec<String
         ] {
             if now && fired.insert(event) {
                 if let Some(s) = scripts.get(event) {
-                    out.push((s.clone(), vec![name.clone()]));
+                    out.push(ScriptCall {
+                        name: s.clone(),
+                        args: vec![name.clone()],
+                    });
                 }
             }
         }
     }
+}
 
-    // Trigger volumes: each active character's vertical extent against
-    // each enabled volume (`docs`: `docs/lua.md`, *Trigger volumes*).
-    let bodies: Vec<(usize, Vec3, Vec3, u32)> = host
+/// A character as the trigger volumes see it: its index, its vertical
+/// extent (feet to top), and its team's bit.
+struct Body {
+    index: usize,
+    feet: Vec3,
+    top: Vec3,
+    team: u32,
+}
+
+/// Trigger volumes: each active character's vertical extent against each
+/// enabled volume (`docs/lua.md`, *Trigger volumes*) — entering, inside,
+/// leaving.
+fn trigger_events(state: &mut State, host: &mut dyn Host, out: &mut Vec<ScriptCall>) {
+    let n = host.world().fighters.len();
+    let bodies: Vec<Body> = host
         .world()
         .fighters
         .iter()
@@ -309,12 +336,12 @@ pub fn events(state: &mut State, host: &mut dyn Host) -> Vec<(String, Vec<String
         .filter(|(_, f)| !f.gone)
         .map(|(i, f)| {
             let feet = f.feet();
-            (
-                i,
+            Body {
+                index: i,
                 feet,
-                feet + Vec3::Y * f.pelvis_height().max(12.0),
-                1u32 << (f.team() as u32),
-            )
+                top: feet + Vec3::Y * f.pelvis_height().max(12.0),
+                team: 1u32 << (f.team() as u32),
+            }
         })
         .collect();
     let names: Vec<String> = (0..n).map(|i| host.world().name_of(i)).collect();
@@ -329,35 +356,89 @@ pub fn events(state: &mut State, host: &mut dyn Host) -> Vec<(String, Vec<String
             .and_then(|p| tr.volumes.iter().find(|x| x.id == p))
             .map_or(v.teams, |p| p.teams);
         let (id, player_only) = (v.id, v.flags & tv::PLAYER_ONLY != 0);
-        for &(i, feet, top, team) in &bodies {
+        for b in &bodies {
+            let i = b.index;
             if player_only && i != PLAYER {
                 continue;
             }
-            let hit = teams & team != 0 && tr.volumes[vi].crossed(feet, top);
+            let hit = teams & b.team != 0 && tr.volumes[vi].crossed(b.feet, b.top);
             let list = tr.inside.entry(i).or_default();
             let was = list.contains(&id);
             if hit {
                 if !was && list.len() < TRACKED {
                     list.push(id);
-                    tr.fire(vi, 0, &names[i], &mut out);
+                    tr.fire(vi, 0, &names[i], out);
                 }
-                tr.fire(vi, 1, &names[i], &mut out);
+                tr.fire(vi, 1, &names[i], out);
             } else if was {
                 list.retain(|&x| x != id);
-                tr.fire(vi, 2, &names[i], &mut out);
+                tr.fire(vi, 2, &names[i], out);
             }
         }
     }
-    out
 }
 
 // --- commands -----------------------------------------------------------------
 
-/// What a command gives back to the calling script: its value, whether the
-/// script must wait, and a script function to run right now (as part of the
-/// command, with a character's name).
-/// (`wait`: `true` — call me again next tick; a number — sleep that long.)
-pub type Reply = (Value, Value, Option<String>, Option<String>);
+/// What a command gives back to the calling script: its value; whether the
+/// script waits (`true`: call me again next tick; a number: sleep that
+/// long; `false`: go on); and a script function to run right now, as part
+/// of the command, with its argument (a character's name). The script gets
+/// them as four values.
+pub struct Reply {
+    pub value: Value,
+    pub wait: Value,
+    pub run: Option<String>,
+    pub run_arg: Option<String>,
+}
+
+impl Reply {
+    /// Done: `value`, and the script goes on.
+    pub fn done(value: Value) -> Reply {
+        Reply {
+            value,
+            wait: Value::Boolean(false),
+            run: None,
+            run_arg: None,
+        }
+    }
+
+    /// Not yet: call the command again next tick.
+    pub fn again() -> Reply {
+        Reply::wait_while(true)
+    }
+
+    /// Called again next tick while `waiting`, else done.
+    pub fn wait_while(waiting: bool) -> Reply {
+        Reply {
+            wait: Value::Boolean(waiting),
+            ..Reply::done(Value::Nil)
+        }
+    }
+
+    /// Done, the script sleeping `ticks` first.
+    pub fn sleep(ticks: i64) -> Reply {
+        Reply {
+            wait: Value::Integer(ticks),
+            ..Reply::done(Value::Nil)
+        }
+    }
+
+    /// Done, script function `script` run now with `arg`.
+    pub fn run(script: String, arg: String) -> Reply {
+        Reply {
+            run: Some(script),
+            run_arg: Some(arg),
+            ..Reply::done(Value::Nil)
+        }
+    }
+}
+
+impl IntoLuaMulti for Reply {
+    fn into_lua_multi(self, lua: &Lua) -> mlua::Result<MultiValue> {
+        (self.value, self.wait, self.run, self.run_arg).into_lua_multi(lua)
+    }
+}
 
 /// Carries out one script command (or a prelude request, `@…`): each area
 /// module matches its own commands and passes the rest to the next
@@ -393,7 +474,7 @@ fn stubbed(state: &mut State, name: &str) -> mlua::Result<Reply> {
         eprintln!("script: {name} (not carried out yet)");
     }
     *n += 1;
-    Ok((Value::Integer(0), Value::Boolean(false), None, None))
+    Ok(Reply::done(Value::Integer(0)))
 }
 
 /// A movement order for fighter `id` (`AI2rPath_GoToPoint`): go to `at`,

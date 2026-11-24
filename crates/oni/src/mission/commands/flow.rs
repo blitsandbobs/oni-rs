@@ -11,7 +11,7 @@ pub(super) fn dispatch(
     args: Variadic<Value>,
 ) -> mlua::Result<Reply> {
     let a = |k: usize| args.get(k);
-    let done = |v: Value| Ok((v, Value::Boolean(false), None, None));
+    let done = |v: Value| Ok(Reply::done(v));
     let nil = || done(Value::Nil);
     match name {
         // --- films -------------------------------------------------------------
@@ -26,9 +26,7 @@ pub(super) fn dispatch(
             let mode = a(2).and_then(text).unwrap_or_default();
             let interp = int(a(3)).unwrap_or(30).max(0) as u32;
             match host.world().play_film(id, &film, &mode, interp) {
-                Some(len) if name.ends_with("_block") => {
-                    Ok((Value::Nil, Value::Integer(len as i64), None, None))
-                }
+                Some(len) if name.ends_with("_block") => Ok(Reply::sleep(len as i64)),
                 Some(_) => nil(),
                 None => {
                     state.warn(format!("{name}: can't play film {film}"));

@@ -12,7 +12,7 @@ pub(super) fn dispatch(
     args: Variadic<Value>,
 ) -> mlua::Result<Reply> {
     let a = |k: usize| args.get(k);
-    let done = |v: Value| Ok((v, Value::Boolean(false), None, None));
+    let done = |v: Value| Ok(Reply::done(v));
     let nil = || done(Value::Nil);
     match name {
         // --- characters ------------------------------------------------------
@@ -25,9 +25,7 @@ pub(super) fn dispatch(
             };
             let force = a(1).and_then(text).is_some_and(|f| f == "force");
             match spawn(state, host, &who, force) {
-                Some((script, arg)) => {
-                    Ok((Value::Nil, Value::Boolean(false), Some(script), Some(arg)))
-                }
+                Some((script, arg)) => Ok(Reply::run(script, arg)),
                 None => nil(),
             }
         }
@@ -35,9 +33,7 @@ pub(super) fn dispatch(
             // (The second argument, start / create, the original ignores.)
             let Some(sid) = int(a(0)) else { return nil() };
             match create(state, host, sid) {
-                Some((script, arg)) => {
-                    Ok((Value::Nil, Value::Boolean(false), Some(script), Some(arg)))
-                }
+                Some((script, arg)) => Ok(Reply::run(script, arg)),
                 None => nil(),
             }
         }
@@ -133,7 +129,7 @@ pub(super) fn dispatch(
             };
             let f = &mut host.world().fighters[id];
             if name == "chr_animate_block" && f.motion.lock_frames > 1 {
-                return Ok((Value::Nil, Value::Boolean(true), None, None)); // wait for the earlier one
+                return Ok(Reply::again()); // wait for the earlier one
             }
             let frames = int(a(2)).unwrap_or(0);
             let interp = int(a(3)).filter(|&n| n >= 0).map(|n| n as u16);
@@ -233,7 +229,7 @@ pub(super) fn dispatch(
                 .skip(1)
                 .filter_map(text)
                 .any(|w| now.contains(&key(&w)));
-            Ok((Value::Nil, Value::Boolean(!hit), None, None))
+            Ok(Reply::wait_while(!hit))
         }
         // `chr_wait_health who hp`: waits until the character's hit points are `hp`
         // or less.
@@ -242,7 +238,7 @@ pub(super) fn dispatch(
                 return nil();
             };
             let above = host.world().fighters[id].hp as i64 > hp;
-            Ok((Value::Nil, Value::Boolean(above), None, None))
+            Ok(Reply::wait_while(above))
         }
         "chr_is_player" => done(Value::Integer((fighter(host, a(0)) == Some(0)) as i64)),
         // How many of the references in a range have all their glass broken.

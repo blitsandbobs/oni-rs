@@ -11,7 +11,7 @@ pub(super) fn dispatch(
     args: Variadic<Value>,
 ) -> mlua::Result<Reply> {
     let a = |k: usize| args.get(k);
-    let done = |v: Value| Ok((v, Value::Boolean(false), None, None));
+    let done = |v: Value| Ok(Reply::done(v));
     let nil = || done(Value::Nil);
     match name {
         // --- placed objects (`world/objects.rs`) -----------------------------
@@ -42,7 +42,7 @@ pub(super) fn dispatch(
                 .world()
                 .env_anim(lo.max(0) as u32, hi, name == "env_anim_block")
             {
-                return Ok((Value::Nil, Value::Boolean(true), None, None));
+                return Ok(Reply::again());
             }
             nil()
         }
@@ -85,7 +85,7 @@ pub(super) fn dispatch(
             if name == "chr_envanim_block" {
                 if let Some((anim, frame)) = &world.fighters[id].env_anim {
                     if frame + 1 < i32::from(anim.num_frames) {
-                        return Ok((Value::Nil, Value::Boolean(true), None, None));
+                        return Ok(Reply::again());
                     }
                 }
             }
