@@ -7,7 +7,6 @@ use glam::Vec3;
 
 use super::scan::Scan;
 use super::{Agent, Ctx, Goal, Job, Look, MoveMode};
-use crate::ai::level;
 use crate::ai::level::{PatrolPath, Target, Waypoint};
 use crate::ai::navigate::State as NavState;
 use crate::ai::ranged::Targeting;
@@ -220,18 +219,7 @@ impl Agent {
                     self.do_waypoint(0, true, false, cx);
                 }
             }
-            Waypoint::LoopTo(to) => {
-                let n = self.patrol().path.waypoints.len();
-                let cur = self.patrol().current;
-                let mut next = to.min(n.saturating_sub(1));
-                if next == cur {
-                    next = (cur + 1) % n.max(1);
-                }
-                if next != cur {
-                    self.patrol().current = next;
-                    self.do_waypoint(next, true, false, cx);
-                }
-            }
+            Waypoint::LoopTo(to) => self.loop_to(to, cx),
             Waypoint::Pace(m) => self.mode = MoveMode::from_name(&m),
             Waypoint::StopLooking => self.look = Look::None,
             Waypoint::LookInDirection | Waypoint::FreeFacing => {}
@@ -244,16 +232,7 @@ impl Agent {
                     self.look = Look::None;
                 }
             }
-            Waypoint::Guard { flag: id, .. } => {
-                match flag(id) {
-                    Some(f) => self.go_to(f.at, 0.0, true, Some(f.facing), cx),
-                    None => eprintln!("ai: {}: patrol: no flag {id}", self.name),
-                }
-                let p = self.patrol();
-                p.started_guarding = false;
-                p.guarding = false;
-                p.scanguard = 0;
-            }
+            Waypoint::Guard { flag: id, .. } => self.go_guard(id, cx),
             Waypoint::Script { name, wait } => {
                 // The mission runs it (with this character's name); a played
                 // script holds the patrol until it ends.
@@ -262,35 +241,61 @@ impl Agent {
                     self.waiting_script = true;
                 }
             }
-            Waypoint::Lock(lock) => {
-                self.patrol().locked = lock;
-                cx.perception.locked = lock;
-                if !lock {
-                    // Released: react to what it knows.
-                    let notices = cx.perception.reconsider(cx.now);
-                    for n in notices {
-                        self.notice(n, cx);
-                        if !self.patrolling() {
-                            return;
-                        }
-                    }
-                }
-            }
+            Waypoint::Lock(lock) => self.lock(lock, cx),
             Waypoint::ShootAt {
                 at,
                 ticks,
                 inaccuracy,
             } => {
                 // Shoots at the spot for its time (no gun: just waits).
-                let point = match at {
-                    level::Target::Flag(id) => cx.level.flags.get(&id).map(|f| f.at),
-                    level::Target::Point(p) => Some(p),
-                };
+                let point = level.place(at);
                 let p = self.patrol();
                 p.shooting = ticks;
                 p.shoot_at = point;
                 p.shoot_spread = inaccuracy;
                 p.shot = None;
+            }
+        }
+    }
+
+    /// On to waypoint `to` (the next one if that is where it is).
+    fn loop_to(&mut self, to: usize, cx: &mut Ctx) {
+        let n = self.patrol().path.waypoints.len();
+        let cur = self.patrol().current;
+        let mut next = to.min(n.saturating_sub(1));
+        if next == cur {
+            next = (cur + 1) % n.max(1);
+        }
+        if next != cur {
+            self.patrol().current = next;
+            self.do_waypoint(next, true, false, cx);
+        }
+    }
+
+    /// To a guard flag, to stand facing its way.
+    fn go_guard(&mut self, id: i16, cx: &mut Ctx) {
+        match cx.level.flags.get(&id).copied() {
+            Some(f) => self.go_to(f.at, 0.0, true, Some(f.facing), cx),
+            None => eprintln!("ai: {}: patrol: no flag {id}", self.name),
+        }
+        let p = self.patrol();
+        p.started_guarding = false;
+        p.guarding = false;
+        p.scanguard = 0;
+    }
+
+    /// Locks the patrol against distraction, or releases it — then it
+    /// reacts to what it knows.
+    fn lock(&mut self, lock: bool, cx: &mut Ctx) {
+        self.patrol().locked = lock;
+        cx.perception.locked = lock;
+        if lock {
+            return;
+        }
+        for n in cx.perception.reconsider(cx.now) {
+            self.notice(n, cx);
+            if !self.patrolling() {
+                return;
             }
         }
     }
@@ -440,86 +445,98 @@ impl Agent {
             return true;
         };
         match w {
-            Waypoint::MoveTo { face, .. } => {
-                if self.arrived(cx) {
-                    self.patrol().on_path = true;
-                    return true;
-                }
-                if let Some(d) = self.dest {
-                    if !face && d.within > 0.0 && self.distance_to_dest(cx) < d.within {
-                        self.patrol().on_path = true;
-                        return true;
-                    }
-                }
-                false
-            }
-            Waypoint::Glance { .. } | Waypoint::Scan { .. } => {
-                if self.patrol().done_glance == Some(i) {
-                    let glancing = self.glance.is_some();
-                    let p = self.patrol();
-                    return if p.stationary_glance {
-                        !glancing && !p.scanning
-                    } else {
-                        true
-                    };
-                }
-                if self.glance.is_some() || self.patrol().scanning {
-                    return false;
-                }
-                match w {
-                    Waypoint::Glance { at, ticks } => match cx.level.place(at) {
-                        Some(p) => self.glance_at(p, ticks, cx),
-                        None => return true,
-                    },
-                    Waypoint::Scan { ticks, angle } => {
-                        let facing = cx.facing;
-                        let p = self.patrol();
-                        p.scan = Scan::reset(Some(facing));
-                        p.scanning = true;
-                        p.guarding = false;
-                        p.scanguard = ticks;
-                        p.scan_course = None;
-                        p.scan.dir_times = (10000, 0);
-                        p.scan.angle_times = SCAN_ANGLE;
-                        p.scan.angle_range = angle;
-                    }
-                    _ => unreachable!(),
-                }
-                let stopped = self.dest.is_none_or(|d| d.stop) && self.arrived(cx);
-                let p = self.patrol();
-                p.done_glance = Some(i);
-                p.stationary_glance = stopped;
-                if stopped {
-                    self.halt();
-                    return false;
-                }
-                true
-            }
-            Waypoint::Guard { ticks, angle, .. } => {
-                if !self.arrived(cx) {
-                    return false;
-                }
-                let facing = self.dest.and_then(|d| d.face).unwrap_or(cx.facing);
-                let p = self.patrol();
-                p.on_path = true;
-                if !p.started_guarding {
-                    p.scan = Scan::reset(Some(cx.facing));
-                    p.scanning = false;
-                    p.guarding = true;
-                    p.started_guarding = true;
-                    p.scanguard = ticks.unwrap_or(0);
-                    p.scan.stay_facing = true;
-                    p.scan.stay_dir = Some(facing);
-                    p.scan.stay_range = angle.clamp(0.0, PI);
-                    p.scan.dir_times = GUARD_DIR;
-                    p.scan.angle_times = GUARD_ANGLE;
-                    p.scan.angle_range = GUARD_ANGLE_RANGE;
-                }
-                !p.guarding
-            }
+            Waypoint::MoveTo { face, .. } => self.moved_to(face, cx),
+            Waypoint::Glance { .. } | Waypoint::Scan { .. } => self.glanced(&w, i, cx),
+            Waypoint::Guard { ticks, angle, .. } => self.guarded(ticks, angle, cx),
             Waypoint::ShootAt { .. } => self.patrol().shooting == 0,
             Waypoint::Script { wait: true, .. } => !self.waiting_script,
             _ => true,
         }
+    }
+
+    /// A move waypoint is done on arrival — or, with no facing to end
+    /// with, once within its distance.
+    fn moved_to(&mut self, face: bool, cx: &Ctx) -> bool {
+        if self.arrived(cx) {
+            self.patrol().on_path = true;
+            return true;
+        }
+        if let Some(d) = self.dest {
+            if !face && d.within > 0.0 && self.distance_to_dest(cx) < d.within {
+                self.patrol().on_path = true;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A glance or scan waypoint: starts it on getting there; done at once
+    /// unless it stopped for it, then once the glance or scan is over.
+    fn glanced(&mut self, w: &Waypoint, i: usize, cx: &mut Ctx) -> bool {
+        if self.patrol().done_glance == Some(i) {
+            let glancing = self.glance.is_some();
+            let p = self.patrol();
+            return if p.stationary_glance {
+                !glancing && !p.scanning
+            } else {
+                true
+            };
+        }
+        if self.glance.is_some() || self.patrol().scanning {
+            return false;
+        }
+        match *w {
+            Waypoint::Glance { at, ticks } => match cx.level.place(at) {
+                Some(p) => self.glance_at(p, ticks, cx),
+                None => return true,
+            },
+            Waypoint::Scan { ticks, angle } => {
+                let facing = cx.facing;
+                let p = self.patrol();
+                p.scan = Scan::reset(Some(facing));
+                p.scanning = true;
+                p.guarding = false;
+                p.scanguard = ticks;
+                p.scan_course = None;
+                p.scan.dir_times = (10000, 0);
+                p.scan.angle_times = SCAN_ANGLE;
+                p.scan.angle_range = angle;
+            }
+            _ => unreachable!(),
+        }
+        let stopped = self.dest.is_none_or(|d| d.stop) && self.arrived(cx);
+        let p = self.patrol();
+        p.done_glance = Some(i);
+        p.stationary_glance = stopped;
+        if stopped {
+            self.halt();
+            return false;
+        }
+        true
+    }
+
+    /// A guard waypoint: on arrival it starts guarding (looking about round
+    /// the flag's facing), done once the guarding is over.
+    fn guarded(&mut self, ticks: Option<u32>, angle: f32, cx: &Ctx) -> bool {
+        if !self.arrived(cx) {
+            return false;
+        }
+        let facing = self.dest.and_then(|d| d.face).unwrap_or(cx.facing);
+        let p = self.patrol();
+        p.on_path = true;
+        if !p.started_guarding {
+            p.scan = Scan::reset(Some(cx.facing));
+            p.scanning = false;
+            p.guarding = true;
+            p.started_guarding = true;
+            p.scanguard = ticks.unwrap_or(0);
+            p.scan.stay_facing = true;
+            p.scan.stay_dir = Some(facing);
+            p.scan.stay_range = angle.clamp(0.0, PI);
+            p.scan.dir_times = GUARD_DIR;
+            p.scan.angle_times = GUARD_ANGLE;
+            p.scan.angle_range = GUARD_ANGLE_RANGE;
+        }
+        !p.guarding
     }
 }

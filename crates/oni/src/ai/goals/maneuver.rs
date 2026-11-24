@@ -71,6 +71,17 @@ fn local_weight(sq: Square) -> f32 {
     }
 }
 
+/// A local move along `heading`: its weight scaled by the worst square on
+/// the way — taken only if it still outweighs the `second` choice.
+fn steer(weight: f32, worst: Square, heading: f32, second: f32) -> (f32, Option<AdvanceWay>) {
+    let weight = weight * local_weight(worst);
+    if weight < second {
+        (weight, None)
+    } else {
+        (weight, Some(AdvanceWay::Steer(heading)))
+    }
+}
+
 /// The local path search toward `heading` (`AI2rFindLocalPath`): the
 /// heading, then ±15°, ±30°, ±45°, ±60°, each probed 15 ahead stopping at
 /// border 3 (3 squares of escape); the first that gets there, and its worst
@@ -177,12 +188,7 @@ impl Agent {
         }
         let worst = straight.map_or(Square::Impassable, |p| p.worst);
         if reached && worst < Square::Border3 {
-            let weight = weight * local_weight(worst);
-            return if weight < second {
-                (weight, None)
-            } else {
-                (weight, Some(AdvanceWay::Steer(heading)))
-            };
+            return steer(weight, worst, heading, second);
         }
         // A route — if there is one and it isn't simple.
         let simple = reached;
@@ -190,14 +196,7 @@ impl Agent {
             return (weight, Some(AdvanceWay::Route));
         }
         match fan(heading, from, cx) {
-            Some((h, worst)) => {
-                let weight = weight * local_weight(worst);
-                if weight < second {
-                    (weight, None)
-                } else {
-                    (weight, Some(AdvanceWay::Steer(h)))
-                }
-            }
+            Some((h, worst)) => steer(weight, worst, h, second),
             None => (0.0, None),
         }
     }
