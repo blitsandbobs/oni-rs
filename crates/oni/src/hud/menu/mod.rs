@@ -158,12 +158,19 @@ impl Look {
     }
 }
 
+/// A level as the Load Game list names it.
+#[derive(Clone, Debug)]
+pub struct LevelName {
+    pub level: u16,
+    pub name: String,
+}
+
 /// Everything the menus are made of (`common/menus.json`).
 #[derive(Clone, Debug, Default)]
 pub struct Data {
     dialogs: HashMap<String, DialogDef>,
     /// The level descriptors: number and name, in their order.
-    pub levels: Vec<(u16, String)>,
+    pub levels: Vec<LevelName>,
     popups: HashMap<String, Vec<(i64, String)>>,
     pub look: Look,
 }
@@ -203,7 +210,10 @@ impl Data {
         let levels = doc
             .levels
             .iter()
-            .map(|l| (l.level as u16, l.name.clone()))
+            .map(|l| LevelName {
+                level: l.level as u16,
+                name: l.name.clone(),
+            })
             .collect();
         let popups = doc
             .popups

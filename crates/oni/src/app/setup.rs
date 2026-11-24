@@ -14,14 +14,13 @@ use super::display::Display;
 use super::movie::Movie;
 use super::opening::Opening;
 use super::play::{
-    exec_file, mission_level, open_audio, LevelStart, PlayHost, PlayWorld, Settings,
+    exec_file, mission_level, open_audio, LevelScripts, LevelStart, PlayHost, PlayWorld, Settings,
 };
 use super::{display, front, game, opening, settings, App};
 use crate::mission::Mission;
 use crate::render::camera::Camera;
 use crate::render::gltf::Scene;
 use crate::render::{Gpu, Renderer};
-use crate::world::classes::Classes;
 use crate::world::World;
 use crate::CharView;
 
@@ -142,8 +141,8 @@ impl App {
             &mut |_| {},
         ) {
             Ok((r, mut pw)) => {
-                if let (Some(path), Some((m, _))) = (&self.setup.exec, pw.mission.as_mut()) {
-                    exec_file(m, path);
+                if let (Some(path), Some(s)) = (&self.setup.exec, pw.mission.as_mut()) {
+                    exec_file(&mut s.mission, path);
                 }
                 let front = front::Front::new(oni_root.clone(), user.clone(), false);
                 Some((r, pw, front))
@@ -240,7 +239,7 @@ impl App {
         world: &mut World,
         renderer: &mut Renderer,
         gpu: &Gpu,
-    ) -> Option<(Mission, Classes)> {
+    ) -> Option<LevelScripts> {
         match (
             Mission::load(&self.setup.cast.level_dir),
             self.setup.classes.take(),
@@ -257,7 +256,10 @@ impl App {
                     gpu,
                 };
                 m.begin(&mut host);
-                Some((m, classes))
+                Some(LevelScripts {
+                    mission: m,
+                    classes,
+                })
             }
             (Err(e), classes) => {
                 eprintln!("mission: {e}");

@@ -44,7 +44,7 @@ pub(super) struct PlayWorld {
     pub(super) audio_accum: f32,
     /// The level's own scripts (`--mission`), and the classes they spawn
     /// from.
-    pub(super) mission: Option<(Mission, Classes)>,
+    pub(super) mission: Option<LevelScripts>,
     /// The sound output (none without a device).
     pub(super) _audio: Option<output::Output>,
     /// Mission play's flow: which level, a splash up,
@@ -81,6 +81,12 @@ impl PlayWorld {
 }
 
 /// Where mission play is, and what it goes on to.
+/// The level's own scripts, and the character classes they spawn from.
+pub(super) struct LevelScripts {
+    pub(super) mission: Mission,
+    pub(super) classes: Classes,
+}
+
 pub(super) struct Flow {
     pub(super) oni_root: PathBuf,
     level: u16,
@@ -198,7 +204,10 @@ pub(super) fn mission_level(
             mouse_dy: 0.0,
             accum: 0.0,
             audio_accum: 0.0,
-            mission: Some((m, classes)),
+            mission: Some(LevelScripts {
+                mission: m,
+                classes,
+            }),
             _audio: audio,
             flow: Some(Flow {
                 oni_root: oni_root.to_path_buf(),
@@ -468,7 +477,10 @@ impl State {
                 None => break,
             }
             match pw.mission.as_mut() {
-                Some((m, classes)) => {
+                Some(LevelScripts {
+                    mission: m,
+                    classes,
+                }) => {
                     let mut host = PlayHost {
                         world: &mut pw.world,
                         classes,

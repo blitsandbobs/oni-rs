@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use glam::Vec3;
 
 use crate::app::install;
-use crate::hud::menu::LoadRow;
+use crate::hud::menu::{LevelName, LoadRow};
 use crate::json;
 
 /// What happens once a splash screen is over.
@@ -283,9 +283,9 @@ pub fn level_unlocked(level: u16) -> bool {
 /// The load game list (`OWrLevelList_Initialize`): each level (of the
 /// descriptors `levels`, in their order) shipped and reached, then its
 /// continues; and the place last played.
-pub fn load_rows(levels: &[(u16, String)], oni_root: &Path) -> (Vec<LoadRow>, Option<(u16, i64)>) {
+pub fn load_rows(levels: &[LevelName], oni_root: &Path) -> (Vec<LoadRow>, Option<(u16, i64)>) {
     let mut rows = Vec::new();
-    for (level, name) in levels {
+    for LevelName { level, name } in levels {
         let exists = oni_root
             .join(format!("levels/{level:02}/environment.glb"))
             .is_file();

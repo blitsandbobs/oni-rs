@@ -29,6 +29,20 @@ const TICK: f32 = 1.0 / 60.0;
 const PROGRESS: &str = "Progress";
 const PROGRESS_BAR: i64 = 100;
 
+/// The menus' sound with no level: its engine, its output (kept open),
+/// and the real time banked toward its next tick.
+struct MenuSound {
+    audio: Audio,
+    _output: Option<output::Output>,
+    banked: f32,
+}
+
+/// An action waiting for the music to fade, and when it is due.
+struct Pending {
+    action: Action,
+    at: Instant,
+}
+
 /// The menus: their data, the menu up, its own sound when no level plays.
 pub(super) struct Front {
     pub data: Data,
@@ -36,10 +50,10 @@ pub(super) struct Front {
     pub oni_root: PathBuf,
     /// The player's options (`settings.json`).
     pub user: settings::Settings,
-    /// The menus' sound with no level: its engine, output, real time banked.
-    audio: Option<(Audio, Option<output::Output>, f32)>,
+    /// The menus' sound with no level.
+    audio: Option<MenuSound>,
     /// What to do once the music has faded (`ONiOGU_MainMenu_FadeMusic`).
-    pending: Option<(Action, Instant)>,
+    pending: Option<Pending>,
     /// The left button down (for drags).
     left: bool,
     /// The game began here (its end comes back to the menu).
@@ -88,7 +102,7 @@ impl State {
         if let Some(pw) = self.play.as_mut() {
             return Some(&mut pw.world.audio);
         }
-        self.front.as_mut()?.audio.as_mut().map(|(a, _, _)| a)
+        self.front.as_mut()?.audio.as_mut().map(|s| &mut s.audio)
     }
 
     /// The main menu up (`ONrOutGameUI_MainMenu_Display`,
@@ -120,7 +134,11 @@ impl State {
             let output = output::Output::open(audio.mixer.clone());
             audio.realtime = output.is_some();
             audio.set_volume(front.user.overall_volume);
-            front.audio = Some((audio, output, 0.0));
+            front.audio = Some(MenuSound {
+                audio,
+                _output: output,
+                banked: 0.0,
+            });
         }
         if let Some(a) = self.menu_audio() {
             a.script_only = true;
@@ -207,7 +225,10 @@ impl State {
                     au.script_stop(MUSIC);
                 }
                 if let Some(f) = self.front.as_mut() {
-                    f.pending = Some((a, Instant::now() + Duration::from_secs_f32(FADE)));
+                    f.pending = Some(Pending {
+                        action: a,
+                        at: Instant::now() + Duration::from_secs_f32(FADE),
+                    });
                 }
             }
         }
@@ -318,21 +339,21 @@ impl State {
         let Some(front) = self.front.as_mut() else {
             return;
         };
-        if let Some((audio, _, banked)) = front.audio.as_mut().filter(|_| no_level) {
-            *banked += dt;
-            while *banked >= TICK {
-                *banked -= TICK;
-                audio.tick(None);
+        if let Some(s) = front.audio.as_mut().filter(|_| no_level) {
+            s.banked += dt;
+            while s.banked >= TICK {
+                s.banked -= TICK;
+                s.audio.tick(None);
             }
         }
         let due = front
             .pending
             .as_ref()
-            .is_some_and(|(_, at)| Instant::now() >= *at);
+            .is_some_and(|p| Instant::now() >= p.at);
         if !due {
             return;
         }
-        let Some((action, _)) = front.pending.take() else {
+        let Some(Pending { action, .. }) = front.pending.take() else {
             return;
         };
         match action {
