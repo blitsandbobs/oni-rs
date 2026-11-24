@@ -9,6 +9,7 @@ use glam::Vec3;
 use super::dodge::Dodge;
 use super::maneuver::{fan_with, AdvanceWay};
 use super::{Agent, Ctx, Flat, Goal, Look, MoveMode, COMBAT_PERIOD};
+use crate::ai::level::CombatProfile;
 use crate::ai::melee::brain::Melee;
 use crate::ai::perception::{Priority, Stimulus, Strength};
 use crate::ai::ranged::Targeting;
@@ -54,6 +55,36 @@ pub(super) enum Band {
     Short,
     MediumRetreat,
     LongRetreat,
+}
+
+impl Band {
+    /// The band at `dist` for a profile — a retreat band if it was closer
+    /// before (`prev`).
+    pub(super) fn at(dist: f32, prev: Band, profile: &CombatProfile) -> Band {
+        use Band::*;
+        if dist < profile.short_range {
+            Short
+        } else if dist < profile.medium_range {
+            if matches!(prev, Short | MediumRetreat | LongRetreat) {
+                MediumRetreat
+            } else {
+                Medium
+            }
+        } else if matches!(prev, Short | MediumRetreat | LongRetreat | Medium) {
+            LongRetreat
+        } else {
+            Long
+        }
+    }
+
+    /// A retreat band's plain band.
+    pub(super) fn base(self) -> Band {
+        match self {
+            Band::MediumRetreat => Band::Medium,
+            Band::LongRetreat => Band::Long,
+            b => b,
+        }
+    }
 }
 
 /// Fighting an enemy.

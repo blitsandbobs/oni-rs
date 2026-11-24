@@ -7,6 +7,8 @@ use glam::{Vec2, Vec3};
 use super::combat::{band_index, Band, Primary};
 use super::shoot::line_of_fire;
 use super::{Agent, Ctx, Flat, MoveMode, COMBAT_PERIOD, SHOOT};
+use crate::ai::bosses::pm::{ADVANCE, FIND_ALARM, GETUP, GUN, HOLD, MELEE, RETREAT};
+use crate::ai::bosses::Boss;
 use crate::ai::{relative, Pace};
 use crate::angle;
 use crate::nav::Square;
@@ -24,6 +26,27 @@ const ADVANCE_MIN: f32 = 6.0;
 
 /// Going for a gun: how far it looks, and how near it bends for it.
 const GUN_SEARCH: f32 = 200.0;
+
+/// The primary movements' weights, by `bosses::pm` index.
+type Weights = [f32; 7];
+
+/// The primary movement at each `bosses::pm` index.
+const BY_WEIGHT_INDEX: [Primary; 7] = [
+    Primary::Hold,
+    Primary::Advance,
+    Primary::Retreat,
+    Primary::FindAlarm,
+    Primary::Melee,
+    Primary::GetUp,
+    Primary::Gun,
+];
+
+/// The target, as the combat decision sizes it up: where it stands, and
+/// how far that is on the level.
+struct Foe {
+    feet: Vec3,
+    dist: f32,
+}
 
 /// How an advance moves: by a route through the rooms, or walking a heading
 /// (the local move: straight at the target, or the clearest way near it).
@@ -233,290 +256,24 @@ impl Agent {
     /// The combat layer's decision (every 5 ticks): the range band, the
     /// profile's behaviour for it, and the highest viable primary movement.
     pub(super) fn choose_primary(&mut self, target_feet: Vec3, cx: &mut Ctx) {
-        use crate::ai::bosses::pm::*;
-        let profile = self.profile.clone();
         let alarm = self.find_alarm(cx);
-        let dist = (target_feet - cx.feet).with_y_zero().length();
-        let now = cx.now;
-        let has_melee = self.combat().melee.is_some();
-        // (Mutant Muro held in his thunderbolt keeps its band:
-        // `AI2cCombatMessage_SwitchBehavior`.)
-        let band = self.combat().band;
-        let locked = band != Band::None && self.muro_locked(&profile.behavior[band_index(band)]);
+        let to = Foe {
+            feet: target_feet,
+            dist: (target_feet - cx.feet).with_y_zero().length(),
+        };
+        let locked = self.band_locked();
         let k = self.combat();
         k.try_advance = k.try_advance.saturating_sub(COMBAT_PERIOD as u32);
         let mut w = [0.0f32; 7];
-
         if k.target_dead {
             // Go and look at the body.
             w[ADVANCE] = 1.2;
             w[HOLD] = 0.8;
             k.advance = (12.0, 30.0);
         } else {
-            // The range band (a retreat band if it was closer before).
-            let prev = k.band;
-            let closer_before = |p: Band| {
-                matches!(
-                    p,
-                    Band::Short | Band::MediumRetreat | Band::LongRetreat | Band::Medium
-                )
-            };
-            k.band = if dist < profile.short_range {
-                Band::Short
-            } else if dist < profile.medium_range {
-                if matches!(prev, Band::Short | Band::MediumRetreat | Band::LongRetreat) {
-                    Band::MediumRetreat
-                } else {
-                    Band::Medium
-                }
-            } else if prev != Band::None && closer_before(prev) {
-                Band::LongRetreat
-            } else {
-                Band::Long
-            };
-            if locked {
-                k.band = prev;
-            }
-            let behavior = profile.behavior[band_index(k.band)].as_str();
-            let base = match k.band {
-                Band::MediumRetreat => Band::Medium,
-                Band::LongRetreat => Band::Long,
-                b => b,
-            };
-            let fight_back = match profile.melee_when.as_str() {
-                "always" => true,
-                "never" => false,
-                "ifShortRange" => base == Band::Short,
-                "ifMediumRange" => matches!(base, Band::Short | Band::Medium),
-                "ifPunched" => k.last_melee_hit > 0 && now < k.last_melee_hit + RECENTLY_HURT,
-                _ => base == Band::Short,
-            };
-            let armed = cx.gun.is_some_and(|g| g.usable);
-            // (A behaviour that isn't a boss's: no boss state.)
-            let boss = (behavior.starts_with("barabbas")
-                || behavior.starts_with("superNinja")
-                || behavior.starts_with("mutantMuro"))
-            .then(|| behavior.to_string());
-            if boss.is_none() && !matches!(k.boss, crate::ai::bosses::Boss::None) {
-                k.boss = crate::ai::bosses::Boss::None;
-                self.mode = MoveMode::ByAlert;
-            }
-            let k = self.combat();
-            match behavior {
-                // A boss's: its own mode machine (`ai/bosses.rs`).
-                _ if boss.is_some() => {}
-                "stare" => w[HOLD] = 1.0,
-                "melee" | "barabbasMelee" | "superNinjaMelee" | "mutantMuroMelee" => w[MELEE] = 1.0,
-                "runForAlarm" => {
-                    w[FIND_ALARM] = 1.2;
-                    w[RETREAT] = 0.8;
-                }
-                // Shooting, armed: hold and fire, or charge while firing.
-                "firingCharge" if armed => {
-                    w[ADVANCE] = 1.0;
-                    w[HOLD] = 0.2;
-                    k.advance = (20.0, 80.0);
-                }
-                _ if armed => w[HOLD] = 1.0,
-                // Shooting behaviours, unarmed (no guns yet, #10): fight
-                // back hand to hand if the profile says so, else the
-                // no-gun option (looking for a gun finds none).
-                _ => {
-                    if fight_back {
-                        w[MELEE] = 1.0;
-                    } else {
-                        // Go for a gun — if the roll says so and one is near.
-                        w[GUN] = 1.0;
-                        match profile.no_gun.as_str() {
-                            "retreat" => {
-                                w[RETREAT] = 0.8;
-                                k.retreat = (100.0, 1000.0);
-                            }
-                            "alarm" => {
-                                w[FIND_ALARM] = 1.0;
-                                w[MELEE] = 0.8;
-                            }
-                            _ => w[MELEE] = 0.8,
-                        }
-                    }
-                }
-            }
-            match &boss {
-                Some(b) if b.starts_with("barabbas") => self.barabbas_primary(b, dist, &mut w, cx),
-                Some(b) if b.starts_with("superNinja") => self.ninja_primary(b, dist, &mut w, cx),
-                Some(b) => self.muro_primary(b, dist, &mut w, cx),
-                None => {}
-            }
-            // (A boss may not mind being too close for its gun.)
-            let ignores_too_close = self.boss_mode().is_some() && self.barabbas_ignores_too_close();
-            let k = self.combat();
-            // Its gun put the target down: in to finish it hand to hand.
-            let t = cx.others.get(k.target);
-            if let Some(g) = cx
-                .gun
-                .filter(|_| armed && has_melee && profile.melee_when != "never")
-            {
-                let earned = t.is_some_and(|t| {
-                    (g.stuns && (t.dizzy || t.fallen)) || (g.knocks_down && t.fallen)
-                });
-                if earned && k.weapon_melee == 0 {
-                    k.weapon_melee = g.ai.melee_assist / COMBAT_PERIOD as u32;
-                }
-            }
-            let weapon_melee = k.weapon_melee > 0;
-            if weapon_melee {
-                k.weapon_melee -= 1;
-                w[MELEE] = 1.2;
-                w[HOLD] = w[HOLD].max(0.2);
-                k.have_los = true;
-            }
-            // Too close for the gun: back off — or,
-            // if it would fight back hand to hand, melee.
-            let min_safe = cx.gun.map_or(0.0, |g| g.ai.min_safe_distance);
-            k.too_close = 0.0;
-            if armed && !weapon_melee && min_safe > 0.0 && dist < min_safe {
-                let tc = (1.5 * (1.0 - dist / min_safe)).min(1.0);
-                k.too_close = tc;
-                if tc >= 0.75 && !ignores_too_close {
-                    w[HOLD] *= 1.0 - tc;
-                    w[ADVANCE] *= 1.0 - tc;
-                    if fight_back {
-                        w[MELEE] = w[MELEE].max(tc);
-                    } else {
-                        w[RETREAT] = tc;
-                        k.retreat = (min_safe, 1.5 * min_safe);
-                    }
-                }
-            }
-            // A gun with no line of fire (or out of range): close in.
-            if armed && !weapon_melee {
-                k.have_los = line_of_fire(target_feet, cx);
-                if !k.have_los && w[MELEE] < 1.0 {
-                    w[ADVANCE] = 1.2;
-                    w[HOLD] = 0.4;
-                    k.advance = (12.0, 30.0);
-                    if dist < 18.0 {
-                        w[MELEE] = w[MELEE].max(0.7);
-                    }
-                }
-            }
-            if cx.fallen && k.daze == Some(0) {
-                w[GETUP] = 1.5;
-            }
+            self.weigh_primaries(&mut w, &to, locked, cx);
         }
-
-        // The highest viable one.
-        let mut checked = [false; 7];
-        let gun_chance = self.class.gun_pickup_percent;
-        let gun_roll = self.rng.next() % 100;
-        let pick = loop {
-            let (best, &bw) =
-                w.iter().enumerate().fold(
-                    (0, &w[0]),
-                    |(bi, bw), (i, v)| if *v > *bw { (i, v) } else { (bi, bw) },
-                );
-            if bw <= 0.0 {
-                break Primary::Hold;
-            }
-            if checked[best] {
-                break [
-                    Primary::Hold,
-                    Primary::Advance,
-                    Primary::Retreat,
-                    Primary::FindAlarm,
-                    Primary::Melee,
-                    Primary::GetUp,
-                    Primary::Gun,
-                ][best];
-            }
-            checked[best] = true;
-            let k = self.combat();
-            match best {
-                ADVANCE => {
-                    let second = w
-                        .iter()
-                        .enumerate()
-                        .filter(|&(i, _)| i != ADVANCE)
-                        .map(|(_, v)| *v)
-                        .fold(0.0, f32::max);
-                    let (weight, way) =
-                        self.check_advance(target_feet, dist, w[ADVANCE], second, cx);
-                    w[ADVANCE] = weight;
-                    self.combat().advance_way = way;
-                    self.combat().advance_weight = weight;
-                }
-                RETREAT => {
-                    // (`AI2iManeuver_CheckRetreat`: a clear way away from the
-                    // target, ±22.5° at a time up to ±90°, 15 out; its
-                    // urgency by distance and its ground scale the weight.)
-                    w[MELEE] = 0.0;
-                    let (min, max) = k.retreat;
-                    let away = angle::yaw_of((cx.feet - target_feet).with_y_zero());
-                    let way = fan_with(away, cx.feet + Vec3::Y * 2.0, 15.0, PI / 8.0, 4, cx);
-                    match way {
-                        Some((h, worst)) if dist < max => {
-                            let urgency = if dist <= min {
-                                1.0
-                            } else {
-                                1.0 - (dist - min) / (max - min)
-                            };
-                            w[RETREAT] *= urgency * local_weight(worst);
-                            self.combat().retreat_way = Some((h, w[RETREAT]));
-                        }
-                        _ => {
-                            w[RETREAT] = 0.0;
-                            self.combat().retreat_way = None;
-                        }
-                    }
-                }
-                FIND_ALARM => {
-                    if alarm.is_none() {
-                        w[FIND_ALARM] = 0.0;
-                    }
-                }
-                GUN => {
-                    // Once a fight it decides whether it goes for guns at all.
-                    let goes = *k.gun_roll.get_or_insert(gun_roll < gun_chance);
-                    let still = k
-                        .gun_target
-                        .and_then(|g| cx.guns.iter().find(|f| f.index == g))
-                        .filter(|f| f.usable);
-                    // (How far it looks: a boss's own radii, else these.)
-                    let (near, far) = k.gun_search.take().unwrap_or((30.0, GUN_SEARCH));
-                    let pick = still.or_else(|| {
-                        cx.guns
-                            .iter()
-                            .filter(|f| f.usable && !k.unreachable.contains(&f.index))
-                            .filter(|f| f.at.distance(cx.feet) <= far)
-                            .min_by(|a, b| {
-                                a.at.distance(cx.feet).total_cmp(&b.at.distance(cx.feet))
-                            })
-                    });
-                    match pick.filter(|_| goes) {
-                        Some(f) => {
-                            k.gun_target = Some(f.index);
-                            let d = f.at.distance(cx.feet);
-                            w[GUN] *= 1.0 - ((d - near) / (far - near)).max(0.0);
-                        }
-                        None => {
-                            k.gun_target = None;
-                            w[GUN] = 0.0;
-                        }
-                    }
-                }
-                MELEE => {
-                    let clear =
-                        (cx.sight)(cx.feet + Vec3::Y * 5.0, target_feet + Vec3::Y * 5.0, SHOOT);
-                    if !has_melee || dist > MELEE_RANGE || k.try_advance > 0 || !clear {
-                        w[MELEE] = 0.0;
-                        w[ADVANCE] = w[ADVANCE].max(1.0);
-                        k.advance = (15.0, 20.0);
-                        w[HOLD] = w[HOLD].max(0.2);
-                    }
-                }
-                _ => {}
-            }
-        };
+        let pick = self.highest_viable(w, &to, alarm.is_some(), cx);
         // (Barabbas doesn't dodge.)
         if self.boss_mode().is_none() {
             self.find_dodges(cx);
@@ -530,6 +287,296 @@ impl Agent {
             self.alarm_setup(alarm, cx);
             return;
         }
+        self.switch_primary(pick, to.dist);
+        self.maybe_run_for_gun(pick, cx);
+    }
+
+    /// Mutant Muro held in his thunderbolt keeps his band
+    /// (`AI2cCombatMessage_SwitchBehavior`).
+    fn band_locked(&mut self) -> bool {
+        let band = self.combat().band;
+        band != Band::None && self.muro_locked(&self.profile.behavior[band_index(band)])
+    }
+
+    /// The weights of the primary movements for the target's range band
+    /// and the profile's behaviour there, a boss's own on top, then what
+    /// the gun in hand asks for.
+    fn weigh_primaries(&mut self, w: &mut Weights, to: &Foe, locked: bool, cx: &mut Ctx) {
+        let profile = self.profile.clone();
+        let k = self.combat();
+        let prev = k.band;
+        k.band = if locked {
+            prev
+        } else {
+            Band::at(to.dist, prev, &profile)
+        };
+        let band = k.band;
+        let behavior = profile.behavior[band_index(band)].as_str();
+        let fight_back = match profile.melee_when.as_str() {
+            "always" => true,
+            "never" => false,
+            "ifShortRange" => band.base() == Band::Short,
+            "ifMediumRange" => matches!(band.base(), Band::Short | Band::Medium),
+            "ifPunched" => k.last_melee_hit > 0 && cx.now < k.last_melee_hit + RECENTLY_HURT,
+            _ => band.base() == Band::Short,
+        };
+        let armed = cx.gun.is_some_and(|g| g.usable);
+        // (A behaviour that isn't a boss's: no boss state.)
+        let boss = behavior.starts_with("barabbas")
+            || behavior.starts_with("superNinja")
+            || behavior.starts_with("mutantMuro");
+        if !boss && !matches!(k.boss, Boss::None) {
+            k.boss = Boss::None;
+            self.mode = MoveMode::ByAlert;
+        }
+        if boss {
+            // A boss's: its own mode machine (`ai/bosses.rs`).
+            if behavior.starts_with("barabbas") {
+                self.barabbas_primary(behavior, to.dist, w, cx);
+            } else if behavior.starts_with("superNinja") {
+                self.ninja_primary(behavior, to.dist, w, cx);
+            } else {
+                self.muro_primary(behavior, to.dist, w, cx);
+            }
+        } else {
+            self.behavior_weights(w, behavior, armed, fight_back);
+        }
+        // (A boss may not mind being too close for its gun.)
+        let ignores_too_close = self.boss_mode().is_some() && self.barabbas_ignores_too_close();
+        let may_finish = armed && self.combat().melee.is_some() && profile.melee_when != "never";
+        let finishing = self.finish_hand_to_hand(w, may_finish, cx);
+        self.combat().too_close = 0.0;
+        if armed && !finishing {
+            self.keep_gun_distance(w, to.dist, fight_back, ignores_too_close, cx);
+            self.close_in_for_line_of_fire(w, to, cx);
+        }
+        if cx.fallen && self.combat().daze == Some(0) {
+            w[GETUP] = 1.5;
+        }
+    }
+
+    /// A behaviour's weights (not a boss's).
+    fn behavior_weights(&mut self, w: &mut Weights, behavior: &str, armed: bool, fight_back: bool) {
+        let no_gun = self.profile.no_gun.clone();
+        let k = self.combat();
+        match behavior {
+            "stare" => w[HOLD] = 1.0,
+            "melee" => w[MELEE] = 1.0,
+            "runForAlarm" => {
+                w[FIND_ALARM] = 1.2;
+                w[RETREAT] = 0.8;
+            }
+            // Shooting, armed: hold and fire, or charge while firing.
+            "firingCharge" if armed => {
+                w[ADVANCE] = 1.0;
+                w[HOLD] = 0.2;
+                k.advance = (20.0, 80.0);
+            }
+            _ if armed => w[HOLD] = 1.0,
+            // Shooting behaviours, unarmed: fight back hand to hand if the
+            // profile says so, else go for a gun — if the roll says so and
+            // one is near — or the profile's no-gun option.
+            _ if fight_back => w[MELEE] = 1.0,
+            _ => {
+                w[GUN] = 1.0;
+                match no_gun.as_str() {
+                    "retreat" => {
+                        w[RETREAT] = 0.8;
+                        k.retreat = (100.0, 1000.0);
+                    }
+                    "alarm" => {
+                        w[FIND_ALARM] = 1.0;
+                        w[MELEE] = 0.8;
+                    }
+                    _ => w[MELEE] = 0.8,
+                }
+            }
+        }
+    }
+
+    /// Its gun put the target down: in to finish it hand to hand, for as
+    /// long as the gun's melee assist lasts (earned only if `may`). True
+    /// while it does.
+    fn finish_hand_to_hand(&mut self, w: &mut Weights, may: bool, cx: &Ctx) -> bool {
+        let k = self.combat();
+        let t = cx.others.get(k.target);
+        if let Some(g) = cx.gun.filter(|_| may) {
+            let earned = t
+                .is_some_and(|t| (g.stuns && (t.dizzy || t.fallen)) || (g.knocks_down && t.fallen));
+            if earned && k.weapon_melee == 0 {
+                k.weapon_melee = g.ai.melee_assist / COMBAT_PERIOD as u32;
+            }
+        }
+        if k.weapon_melee == 0 {
+            return false;
+        }
+        k.weapon_melee -= 1;
+        w[MELEE] = 1.2;
+        w[HOLD] = w[HOLD].max(0.2);
+        k.have_los = true;
+        true
+    }
+
+    /// Too close for the gun: back off — or, if it would fight back hand to
+    /// hand, melee.
+    fn keep_gun_distance(
+        &mut self,
+        w: &mut Weights,
+        dist: f32,
+        fight_back: bool,
+        ignores_too_close: bool,
+        cx: &Ctx,
+    ) {
+        let min_safe = cx.gun.map_or(0.0, |g| g.ai.min_safe_distance);
+        if min_safe <= 0.0 || dist >= min_safe {
+            return;
+        }
+        let k = self.combat();
+        let tc = (1.5 * (1.0 - dist / min_safe)).min(1.0);
+        k.too_close = tc;
+        if tc >= 0.75 && !ignores_too_close {
+            w[HOLD] *= 1.0 - tc;
+            w[ADVANCE] *= 1.0 - tc;
+            if fight_back {
+                w[MELEE] = w[MELEE].max(tc);
+            } else {
+                w[RETREAT] = tc;
+                k.retreat = (min_safe, 1.5 * min_safe);
+            }
+        }
+    }
+
+    /// A gun with no line of fire (or out of range): close in.
+    fn close_in_for_line_of_fire(&mut self, w: &mut Weights, to: &Foe, cx: &Ctx) {
+        let k = self.combat();
+        k.have_los = line_of_fire(to.feet, cx);
+        if !k.have_los && w[MELEE] < 1.0 {
+            w[ADVANCE] = 1.2;
+            w[HOLD] = 0.4;
+            k.advance = (12.0, 30.0);
+            if to.dist < 18.0 {
+                w[MELEE] = w[MELEE].max(0.7);
+            }
+        }
+    }
+
+    /// The heaviest movement that holds up once checked: each in turn is
+    /// checked once (which may lower its weight) until the heaviest is one
+    /// already checked.
+    fn highest_viable(&mut self, mut w: Weights, to: &Foe, has_alarm: bool, cx: &Ctx) -> Primary {
+        let mut checked = [false; 7];
+        let goes_for_guns = self.rng.next() % 100 < self.class.gun_pickup_percent;
+        loop {
+            // The first of the heaviest.
+            let (best, &weight) =
+                w.iter().enumerate().fold(
+                    (0, &w[0]),
+                    |(bi, bw), (i, v)| if *v > *bw { (i, v) } else { (bi, bw) },
+                );
+            if weight <= 0.0 {
+                return Primary::Hold;
+            }
+            if checked[best] {
+                return BY_WEIGHT_INDEX[best];
+            }
+            checked[best] = true;
+            match best {
+                ADVANCE => {
+                    let second = w
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, _)| i != ADVANCE)
+                        .map(|(_, v)| *v)
+                        .fold(0.0, f32::max);
+                    let (weight, way) =
+                        self.check_advance(to.feet, to.dist, w[ADVANCE], second, cx);
+                    w[ADVANCE] = weight;
+                    self.combat().advance_way = way;
+                    self.combat().advance_weight = weight;
+                }
+                RETREAT => {
+                    w[MELEE] = 0.0;
+                    w[RETREAT] = self.check_retreat(w[RETREAT], to, cx);
+                }
+                FIND_ALARM if !has_alarm => w[FIND_ALARM] = 0.0,
+                GUN => w[GUN] = self.check_gun(w[GUN], goes_for_guns, cx),
+                MELEE => self.check_melee(&mut w, to, cx),
+                _ => {}
+            }
+        }
+    }
+
+    /// A retreat's weight (`AI2iManeuver_CheckRetreat`): a clear way away from
+    /// the target, ±22.5° at a time up to ±90°, 15 out; its urgency by
+    /// distance and its ground scale the weight.
+    fn check_retreat(&mut self, weight: f32, to: &Foe, cx: &Ctx) -> f32 {
+        let (min, max) = self.combat().retreat;
+        let away = angle::yaw_of((cx.feet - to.feet).with_y_zero());
+        let way = fan_with(away, cx.feet + Vec3::Y * 2.0, 15.0, PI / 8.0, 4, cx);
+        match way {
+            Some((h, worst)) if to.dist < max => {
+                let urgency = if to.dist <= min {
+                    1.0
+                } else {
+                    1.0 - (to.dist - min) / (max - min)
+                };
+                let weight = weight * urgency * local_weight(worst);
+                self.combat().retreat_way = Some((h, weight));
+                weight
+            }
+            _ => {
+                self.combat().retreat_way = None;
+                0.0
+            }
+        }
+    }
+
+    /// Going for a gun's weight: none unless it goes for guns this fight
+    /// (rolled once) and one is near enough; less the further it is.
+    fn check_gun(&mut self, weight: f32, roll: bool, cx: &Ctx) -> f32 {
+        let k = self.combat();
+        let goes = *k.gun_roll.get_or_insert(roll);
+        let still = k
+            .gun_target
+            .and_then(|g| cx.guns.iter().find(|f| f.index == g))
+            .filter(|f| f.usable);
+        // (How far it looks: a boss's own radii, else these.)
+        let (near, far) = k.gun_search.take().unwrap_or((30.0, GUN_SEARCH));
+        let pick = still.or_else(|| {
+            cx.guns
+                .iter()
+                .filter(|f| f.usable && !k.unreachable.contains(&f.index))
+                .filter(|f| f.at.distance(cx.feet) <= far)
+                .min_by(|a, b| a.at.distance(cx.feet).total_cmp(&b.at.distance(cx.feet)))
+        });
+        match pick.filter(|_| goes) {
+            Some(f) => {
+                k.gun_target = Some(f.index);
+                let d = f.at.distance(cx.feet);
+                weight * (1.0 - ((d - near) / (far - near)).max(0.0))
+            }
+            None => {
+                k.gun_target = None;
+                0.0
+            }
+        }
+    }
+
+    /// Melee needs a melee AI, the target in reach and in sight, and no
+    /// advance it was told to try: else advance instead.
+    fn check_melee(&mut self, w: &mut Weights, to: &Foe, cx: &Ctx) {
+        let k = self.combat();
+        let clear = (cx.sight)(cx.feet + Vec3::Y * 5.0, to.feet + Vec3::Y * 5.0, SHOOT);
+        if k.melee.is_none() || to.dist > MELEE_RANGE || k.try_advance > 0 || !clear {
+            w[MELEE] = 0.0;
+            w[ADVANCE] = w[ADVANCE].max(1.0);
+            k.advance = (15.0, 20.0);
+            w[HOLD] = w[HOLD].max(0.2);
+        }
+    }
+
+    /// Takes up the chosen primary movement.
+    fn switch_primary(&mut self, pick: Primary, dist: f32) {
         let name = self.name.clone();
         let k = self.combat();
         if pick != k.primary {
@@ -540,7 +587,10 @@ impl Agent {
             k.primary = pick;
             k.advance_goal = None;
         }
-        // Going for a gun: maybe on the run (its chance rolled once a gun).
+    }
+
+    /// Going for a gun: maybe on the run (its chance rolled once a gun).
+    fn maybe_run_for_gun(&mut self, pick: Primary, cx: &Ctx) {
         if pick == Primary::Gun && self.combat().gun_target.is_some() {
             if self.combat().running_roll.is_none() {
                 let roll = self.rng.next() % 100 < self.class.gun_running_pickup_percent;
