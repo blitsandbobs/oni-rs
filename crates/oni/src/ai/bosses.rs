@@ -4,11 +4,11 @@
 //! weights, how it aims and fires, and reacting to being hurt or knocked
 //! down.
 
-use std::f32::consts::PI;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use glam::{Vec2, Vec3};
 
-use super::goals::{Agent, Ctx};
+use super::goals::{Agent, Body, Ctx};
 use crate::angle;
 use crate::anim::types::ty;
 use crate::nav::Square;
@@ -716,24 +716,29 @@ impl Agent {
         w: &mut [f32; 7],
         cx: &mut Ctx,
     ) {
-        use pm::*;
         let b = cx.body;
+        self.ninja_behavior(behavior, b);
+        self.ninja_override(dist, b);
+        self.ninja_mode_changed(cx);
         let n = self.ninja();
-        match behavior {
-            "superNinjaFireball" => {
-                n.mode = if n.disable_fireball == 0 && b.inactive_upright {
-                    NinjaMode::Fireball
-                } else {
-                    NinjaMode::Advance
-                }
+        n.prev = n.mode;
+        self.ninja_weights(w, b);
+    }
+
+    /// The behaviour's mode; his timers count down, and his hurt decays 3
+    /// every 30 ticks, once 4 s have passed.
+    fn ninja_behavior(&mut self, behavior: &str, b: Body) {
+        let n = self.ninja();
+        n.mode = match behavior {
+            "superNinjaFireball" if n.disable_fireball == 0 && b.inactive_upright => {
+                NinjaMode::Fireball
             }
-            "superNinjaAdvance" => n.mode = NinjaMode::Advance,
-            _ => n.mode = NinjaMode::Melee,
-        }
+            "superNinjaFireball" | "superNinjaAdvance" => NinjaMode::Advance,
+            _ => NinjaMode::Melee,
+        };
         n.disable_fireball = n.disable_fireball.saturating_sub(UPDATE);
         n.disable_invis = n.disable_invis.saturating_sub(UPDATE);
         n.disable_teleport = n.disable_teleport.saturating_sub(UPDATE);
-        // His hurt decays 3 every 30 ticks, once 4 s have passed.
         if n.flee_ticks == 0 {
             n.flee_ticks = SN_DAMAGE_DECAY_FRAMES / UPDATE;
             if n.flee_stay > SN_DAMAGE_DECAY_FRAMES {
@@ -743,6 +748,12 @@ impl Agent {
             }
         }
         n.flee_ticks -= 1;
+    }
+
+    /// What overrides the behaviour's mode: a teleport under way, fleeing
+    /// hurt, a teleport in when advancing from far, or invisibility.
+    fn ninja_override(&mut self, dist: f32, b: Body) {
+        let n = self.ninja();
         let invisible = b.invisibility > 0;
         // (As shipped this tests the mode just set by the behaviour above —
         // never a teleport — so a teleport under way is never "continued";
@@ -776,66 +787,67 @@ impl Agent {
         } else if invis_ok && !self.ninja_medium_teleport() {
             self.ninja().mode = NinjaMode::Invisible;
         }
+    }
+
+    /// A new mode: the old one's start is forgotten, and a teleport finds
+    /// where to go — a retreat flag away from his enemy, or a spot behind
+    /// it — else melee (or the advance) instead.
+    fn ninja_mode_changed(&mut self, cx: &Ctx) {
         let target = self.combat().target;
         let enemy = cx.others.get(target).map(|o| (o.feet, o.facing));
         let name = self.name.clone();
         let n = self.ninja();
-        if n.mode != n.prev {
-            eprintln!("ai: {name}: super ninja {:?}", n.mode);
-            match n.prev {
-                NinjaMode::Fireball => n.fireball_started = false,
-                NinjaMode::Invisible => n.invis_started = false,
-                _ => {}
-            }
-            match (n.mode, enemy) {
-                (NinjaMode::TeleportFlee, Some((at, facing))) => {
-                    match retreat_flag(
-                        at,
-                        facing,
-                        SN_RETREAT_ANGLE_DELTA,
-                        SN_RETREAT_RANGE,
-                        SN_RETREAT_RANGE_DELTA,
-                        SN_RETREAT_FLAG_BASE,
-                        cx,
-                    ) {
-                        Some(dest) => {
-                            self.teleport_to = Some((
-                                dest,
-                                (at.x - dest.x)
-                                    .atan2(at.z - dest.z)
-                                    .rem_euclid(std::f32::consts::TAU),
-                            ))
-                        }
-                        None => self.ninja().mode = NinjaMode::Melee,
-                    }
-                }
-                (NinjaMode::TeleportAdvance, Some((at, facing))) => {
-                    let behind = facing + std::f32::consts::PI;
-                    match nearby_point(
-                        at,
-                        SN_BEHIND_DISTANCE,
-                        SN_BEHIND_MIN_DISTANCE,
-                        behind,
-                        std::f32::consts::FRAC_PI_2 / 6.0,
-                        6,
-                        cx,
-                    ) {
-                        Some(dest) => {
-                            self.teleport_to = Some((
-                                dest,
-                                (at.x - dest.x)
-                                    .atan2(at.z - dest.z)
-                                    .rem_euclid(std::f32::consts::TAU),
-                            ))
-                        }
-                        None => self.ninja().mode = NinjaMode::Advance,
-                    }
-                }
-                _ => {}
-            }
+        if n.mode == n.prev {
+            return;
         }
+        eprintln!("ai: {name}: super ninja {:?}", n.mode);
+        match n.prev {
+            NinjaMode::Fireball => n.fireball_started = false,
+            NinjaMode::Invisible => n.invis_started = false,
+            _ => {}
+        }
+        let toward = |at: Vec3, dest: Vec3| (at.x - dest.x).atan2(at.z - dest.z).rem_euclid(TAU);
+        match (n.mode, enemy) {
+            (NinjaMode::TeleportFlee, Some((at, facing))) => {
+                let flag = retreat_flag(
+                    at,
+                    facing,
+                    SN_RETREAT_ANGLE_DELTA,
+                    SN_RETREAT_RANGE,
+                    SN_RETREAT_RANGE_DELTA,
+                    SN_RETREAT_FLAG_BASE,
+                    cx,
+                );
+                match flag {
+                    Some(dest) => self.teleport_to = Some((dest, toward(at, dest))),
+                    None => self.ninja().mode = NinjaMode::Melee,
+                }
+            }
+            (NinjaMode::TeleportAdvance, Some((at, facing))) => {
+                let behind = nearby_point(
+                    at,
+                    SN_BEHIND_DISTANCE,
+                    SN_BEHIND_MIN_DISTANCE,
+                    facing + PI,
+                    FRAC_PI_2 / 6.0,
+                    6,
+                    cx,
+                );
+                match behind {
+                    Some(dest) => self.teleport_to = Some((dest, toward(at, dest))),
+                    None => self.ninja().mode = NinjaMode::Advance,
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The mode's weights. A fireball, invisibility or teleport holds still
+    /// to start its clip once standing still; knocked about first, it is
+    /// off a while (a teleport gives way to melee).
+    fn ninja_weights(&mut self, w: &mut [f32; 7], b: Body) {
+        use pm::*;
         let n = self.ninja();
-        n.prev = n.mode;
         let mode = n.mode;
         match mode {
             NinjaMode::Fireball
@@ -848,27 +860,27 @@ impl Agent {
                     NinjaMode::Invisible => (n.invis_started, ty::NINJA_INVISIBLE),
                     _ => (n.teleport_started, ty::TELEPORT_IN),
                 };
-                if !started {
-                    if b.standing_still {
-                        self.fight_mode = true;
-                        self.anim_request = Some((kind, false));
-                        let n = self.ninja();
-                        match mode {
-                            NinjaMode::Fireball => n.fireball_started = true,
-                            NinjaMode::Invisible => n.invis_started = true,
-                            _ => n.teleport_started = true,
-                        }
-                    } else if b.fallen || b.victim {
-                        let n = self.ninja();
-                        match mode {
-                            NinjaMode::Fireball => n.disable_fireball = SN_UNSUCCESSFUL,
-                            NinjaMode::Invisible => n.disable_invis = SN_UNSUCCESSFUL,
-                            _ => {
-                                n.disable_teleport = SN_UNSUCCESSFUL;
-                                n.mode = NinjaMode::Melee;
-                                n.prev = NinjaMode::None;
-                                w[MELEE] = 1.2;
-                            }
+                if started {
+                    return;
+                }
+                if b.standing_still {
+                    self.fight_mode = true;
+                    self.anim_request = Some((kind, false));
+                    let n = self.ninja();
+                    match mode {
+                        NinjaMode::Fireball => n.fireball_started = true,
+                        NinjaMode::Invisible => n.invis_started = true,
+                        _ => n.teleport_started = true,
+                    }
+                } else if b.fallen || b.victim {
+                    match mode {
+                        NinjaMode::Fireball => n.disable_fireball = SN_UNSUCCESSFUL,
+                        NinjaMode::Invisible => n.disable_invis = SN_UNSUCCESSFUL,
+                        _ => {
+                            n.disable_teleport = SN_UNSUCCESSFUL;
+                            n.mode = NinjaMode::Melee;
+                            n.prev = NinjaMode::None;
+                            w[MELEE] = 1.2;
                         }
                     }
                 }
