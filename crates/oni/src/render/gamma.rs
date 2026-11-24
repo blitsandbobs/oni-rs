@@ -38,13 +38,21 @@ fn dec(c: vec3<f32>) -> vec3<f32> {
 }
 "#;
 
+/// The texture the frame is drawn into: its view, its bind group (to read
+/// it through the ramp), its size.
+struct Frame {
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+    size: (u32, u32),
+}
+
 /// The pass: its pipeline, and the frame texture (by size).
 pub struct GammaPass {
     pipeline: wgpu::RenderPipeline,
     bgl: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     format: wgpu::TextureFormat,
-    frame: Option<(wgpu::TextureView, wgpu::BindGroup, u32, u32)>,
+    frame: Option<Frame>,
 }
 
 impl GammaPass {
@@ -122,10 +130,8 @@ impl GammaPass {
 
     /// The texture to draw a `w` × `h` frame into (made to size).
     pub fn frame(&mut self, device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
-        if let Some((view, _, fw, fh)) = &self.frame {
-            if *fw == w && *fh == h {
-                return view.clone();
-            }
+        if let Some(f) = self.frame.as_ref().filter(|f| f.size == (w, h)) {
+            return f.view.clone();
         }
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("gamma frame"),
@@ -156,7 +162,11 @@ impl GammaPass {
                 },
             ],
         });
-        self.frame = Some((view.clone(), bg, w, h));
+        self.frame = Some(Frame {
+            view: view.clone(),
+            bind_group: bg,
+            size: (w, h),
+        });
         view
     }
 
@@ -167,7 +177,7 @@ impl GammaPass {
         target: &wgpu::TextureView,
         power: f32,
     ) {
-        let Some((_, bg, _, _)) = &self.frame else {
+        let Some(Frame { bind_group: bg, .. }) = &self.frame else {
             return;
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

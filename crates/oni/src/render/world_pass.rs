@@ -18,7 +18,13 @@ struct Extras {
     beams: Option<GpuPrim>,
     sprites: Vec<GpuPrim>,
     decals: Vec<DecalBatch>,
-    magic: Vec<(MagicDraw, usize)>,
+    magic: Vec<Magic>,
+}
+
+/// A magic effect to draw, and its texture's index.
+struct Magic {
+    draw: MagicDraw,
+    texture: usize,
 }
 
 /// How a part draws: placed by `model`, with the push constants' vec4
@@ -162,9 +168,9 @@ impl Renderer {
         // The magic effects, their textures loaded.
         let magic = std::mem::take(&mut self.scene.magic)
             .into_iter()
-            .map(|m| {
-                let t = self.texture_index(gpu, &m.texture);
-                (m, t)
+            .map(|draw| {
+                let texture = self.texture_index(gpu, &draw.texture);
+                Magic { draw, texture }
             })
             .collect();
         Extras {
@@ -507,9 +513,9 @@ impl Renderer {
 
     /// The magic effects over the bodies, added on (`TRrBody_DrawMagic`):
     /// each part at its own alpha.
-    fn draw_magic(&self, pass: &mut wgpu::RenderPass, magic: &[(MagicDraw, usize)]) {
+    fn draw_magic(&self, pass: &mut wgpu::RenderPass, magic: &[Magic]) {
         pass.set_pipeline(&self.pipes.magic);
-        for (m, texture) in magic {
+        for Magic { draw: m, texture } in magic {
             let Some(cm) = self.char_models.get(m.model) else {
                 continue;
             };

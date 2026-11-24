@@ -196,6 +196,13 @@ pub(super) struct Movie {
     size: (u32, u32),
 }
 
+/// An animated texture loaded: its animation, and its frames' indices in
+/// the texture table (the first: the texture itself).
+pub(super) struct Animated {
+    anim: TexAnim,
+    frames: Vec<usize>,
+}
+
 impl Renderer {
     /// Takes the animated textures (`common/texture_animations.json`) and
     /// loads the frames of those among the scene's and models' textures;
@@ -214,14 +221,14 @@ impl Renderer {
         let mut out: Vec<(String, usize)> = self
             .animated
             .iter()
-            .filter_map(|(i, (anim, _))| {
+            .filter_map(|(i, a)| {
                 let stem = self
                     .tex_paths
                     .get(i)?
                     .file_stem()?
                     .to_string_lossy()
                     .into_owned();
-                Some((stem, anim.frame(self.scene.anim_time, 0)))
+                Some((stem, a.anim.frame(self.scene.anim_time, 0)))
             })
             .collect();
         out.sort();
@@ -249,7 +256,7 @@ impl Renderer {
         for f in anim.frames.iter().skip(1) {
             frames.push(self.texture_index(gpu, f));
         }
-        self.animated.insert(i, (anim, frames));
+        self.animated.insert(i, Animated { anim, frames });
     }
 
     /// The texture showing for texture `i` now: an animated one's frame at
@@ -257,8 +264,11 @@ impl Renderer {
     /// index of their own: 0).
     pub(super) fn shown(&self, i: usize) -> usize {
         match self.animated.get(&i) {
-            Some((anim, frames)) => {
-                frames[anim.frame(self.scene.anim_time, 0).min(frames.len() - 1)]
+            Some(a) => {
+                a.frames[a
+                    .anim
+                    .frame(self.scene.anim_time, 0)
+                    .min(a.frames.len() - 1)]
             }
             None => i,
         }

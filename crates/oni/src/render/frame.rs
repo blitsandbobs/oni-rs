@@ -52,7 +52,13 @@ impl WorldFrame {
         let mut models: Vec<ModelDraw> = Vec::new();
         let mut add = |k: Option<usize>, m: Mat4, see_through: bool, alpha: f32, shade| {
             if let Some(k) = k {
-                models.push((k, vec![m], see_through, alpha, shade));
+                models.push(ModelDraw {
+                    model: k,
+                    bones: vec![m],
+                    see_through,
+                    alpha,
+                    shade,
+                });
             }
         };
         for (path, m) in world
@@ -97,17 +103,13 @@ impl WorldFrame {
             .zip(&self.bones)
             .map(|(f, b)| f.draw(b))
             .chain(world.corpse_draws())
-            .chain(
-                self.models
-                    .iter()
-                    .map(|(m, b, see_through, alpha, shade)| CharDraw {
-                        model: *m,
-                        bones: b,
-                        see_through: *see_through,
-                        alpha: *alpha,
-                        shade: *shade,
-                    }),
-            )
+            .chain(self.models.iter().map(|m| CharDraw {
+                model: m.model,
+                bones: &m.bones,
+                see_through: m.see_through,
+                alpha: m.alpha,
+                shade: m.shade,
+            }))
             .collect()
     }
 }

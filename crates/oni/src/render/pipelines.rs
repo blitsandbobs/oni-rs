@@ -32,6 +32,43 @@ const KEEP_COLOUR: BlendState = BlendState {
 
 const ALPHA: BlendState = BlendState::ALPHA_BLENDING;
 
+/// The vertex layouts: the level's (and characters' and objects'), the
+/// particles', the decals' and the overlay's.
+const LEVEL_VERTEX: VertexBufferLayout = VertexBufferLayout {
+    array_stride: std::mem::size_of::<Vertex>() as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![
+        0 => Float32x3, // pos
+        1 => Float32x3, // normal
+        2 => Float32x2, // uv
+        3 => Float32x3, // color
+    ],
+};
+const PARTICLE_VERTEX: VertexBufferLayout = VertexBufferLayout {
+    array_stride: std::mem::size_of::<ParticleVertex>() as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![
+        0 => Float32x3, // center
+        1 => Float32,   // size
+        2 => Float32x2, // corner
+        3 => Float32x2, // uv
+    ],
+};
+const DECAL_VERTEX: VertexBufferLayout = VertexBufferLayout {
+    array_stride: std::mem::size_of::<DecalVertex>() as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![
+        0 => Float32x3, // pos
+        1 => Float32x2, // uv
+        2 => Float32x4, // color
+    ],
+};
+const OVERLAY_VERTEX: VertexBufferLayout = VertexBufferLayout {
+    array_stride: std::mem::size_of::<OverlayVertex>() as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4],
+};
+
 /// How a pipeline uses the depth buffer: whether it writes it, and its test.
 #[derive(Clone, Copy)]
 struct Depth {
@@ -211,41 +248,6 @@ impl Pipelines {
         let particle_shader = shader(device, "particle", shaders::PARTICLE);
         let decal_shader = shader(device, "decal", shaders::DECAL);
         let overlay_shader = shader(device, "overlay", shaders::OVERLAY);
-        let level_vertex = VertexBufferLayout {
-            array_stride: std::mem::size_of::<Vertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![
-                0 => Float32x3, // pos
-                1 => Float32x3, // normal
-                2 => Float32x2, // uv
-                3 => Float32x3, // color
-            ],
-        };
-        let particle_vertex = VertexBufferLayout {
-            array_stride: std::mem::size_of::<ParticleVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![
-                0 => Float32x3, // center
-                1 => Float32,   // size
-                2 => Float32x2, // corner
-                3 => Float32x2, // uv
-            ],
-        };
-        let decal_vertex = VertexBufferLayout {
-            array_stride: std::mem::size_of::<DecalVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![
-                0 => Float32x3, // pos
-                1 => Float32x2, // uv
-                2 => Float32x4, // color
-            ],
-        };
-        let overlay_vertex = VertexBufferLayout {
-            array_stride: std::mem::size_of::<OverlayVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4],
-        };
-
         // The level's, characters' and objects' draws (two-sided, but for
         // the level's one-sided quads: their backs culled, as the original
         // culls them).
@@ -255,7 +257,7 @@ impl Pipelines {
             shader: &level_shader,
             vertex: "vs_main",
             fragment: "fs_main",
-            buffer: &level_vertex,
+            buffer: &LEVEL_VERTEX,
             blend: None,
             depth: Some(Depth::SOLID),
             cull: None,
@@ -278,14 +280,14 @@ impl Pipelines {
             label: "particle",
             shader: &particle_shader,
             fragment: "fs_main",
-            buffer: &particle_vertex,
+            buffer: &PARTICLE_VERTEX,
             ..glowing
         };
         let decal = Spec {
             label: "decal",
             shader: &decal_shader,
             fragment: "fs_main",
-            buffer: &decal_vertex,
+            buffer: &DECAL_VERTEX,
             ..see_through
         };
         let overlay = Spec {
@@ -293,7 +295,7 @@ impl Pipelines {
             layout: &overlay_layout,
             shader: &overlay_shader,
             fragment: "fs_main",
-            buffer: &overlay_vertex,
+            buffer: &OVERLAY_VERTEX,
             depth: None,
             ..see_through
         };

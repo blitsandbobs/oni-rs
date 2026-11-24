@@ -211,180 +211,234 @@ pub(crate) fn material(json: &Value, idx: usize) -> io::Result<Material> {
 /// Loads a `.glb` file into a [`Scene`].
 pub fn load(path: &Path) -> io::Result<Scene> {
     let bytes = std::fs::read(path)?;
-    let dir = path.parent().unwrap_or(Path::new("."));
     let (json, bin) = glb_json_bin(&bytes)?;
-
     let nodes = json["nodes"].as_array().cloned().unwrap_or_default();
-    let parent = parents(&nodes)?;
-    let local = |n: &Value| -> Mat4 {
-        let t = n["translation"]
-            .as_array()
-            .map(|a| Vec3::new(f(a, 0), f(a, 1), f(a, 2)))
-            .unwrap_or(Vec3::ZERO);
-        let r = n["rotation"]
-            .as_array()
-            .map(|a| Quat::from_xyzw(f(a, 0), f(a, 1), f(a, 2), f(a, 3)))
-            .unwrap_or(Quat::IDENTITY);
-        Mat4::from_rotation_translation(r, t)
+    let mut l = Loader {
+        json: &json,
+        bin,
+        dir: path.parent().unwrap_or(Path::new(".")),
+        parent: parents(&nodes)?,
+        nodes,
+        textures: Vec::new(),
+        texture_index: BTreeMap::new(),
+        min: Vec3::splat(f32::INFINITY),
+        max: Vec3::splat(f32::NEG_INFINITY),
     };
-    let world = |i: usize| -> Mat4 {
+    let mut prims = Vec::new();
+    for i in 0..l.nodes.len() {
+        if let Some(mesh) = l.nodes[i]["mesh"].as_u64() {
+            l.node_prims(i, mesh as usize, &mut prims)?;
+        }
+    }
+    Ok(Scene {
+        prims,
+        textures: l.textures,
+        min: l.min,
+        max: l.max,
+    })
+}
+
+/// Loading one `.glb`: its JSON and BIN chunk, its nodes and their parents,
+/// the textures its materials name so far (each once), and the bounds of
+/// the vertices so far.
+struct Loader<'a> {
+    json: &'a Value,
+    bin: &'a [u8],
+    dir: &'a Path,
+    nodes: Vec<Value>,
+    parent: Vec<Option<usize>>,
+    textures: Vec<PathBuf>,
+    texture_index: BTreeMap<String, usize>,
+    min: Vec3,
+    max: Vec3,
+}
+
+/// What a node's name and place say about its prims.
+#[derive(Clone, Copy)]
+struct NodeFlags {
+    door: Option<u32>,
+    visible: bool,
+    collide: bool,
+    env_ref: Option<u32>,
+    glass: Option<u32>,
+}
+
+/// A node's own transform (translation and rotation).
+fn local(n: &Value) -> Mat4 {
+    let t = n["translation"]
+        .as_array()
+        .map(|a| Vec3::new(f(a, 0), f(a, 1), f(a, 2)))
+        .unwrap_or(Vec3::ZERO);
+    let r = n["rotation"]
+        .as_array()
+        .map(|a| Quat::from_xyzw(f(a, 0), f(a, 1), f(a, 2), f(a, 3)))
+        .unwrap_or(Quat::IDENTITY);
+    Mat4::from_rotation_translation(r, t)
+}
+
+/// The number right after `tag` in a node's name (`…__ref12…`: 12).
+fn number_after(name: &str, tag: &str) -> Option<u32> {
+    name.split(tag).nth(1).and_then(|r| {
+        r.chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
+            .parse()
+            .ok()
+    })
+}
+
+impl Loader<'_> {
+    /// Node `i`'s world transform: its ancestors' and its own, root first.
+    fn world(&self, i: usize) -> Mat4 {
         let mut m = Mat4::IDENTITY;
         let mut chain = Vec::new();
         let mut cur = Some(i);
         while let Some(j) = cur {
             chain.push(j);
-            cur = parent[j];
+            cur = self.parent[j];
         }
         for &j in chain.iter().rev() {
-            m *= local(&nodes[j]);
+            m *= local(&self.nodes[j]);
         }
         m
-    };
-
-    // Texture path per material (deduplicated).
-    let mut tex_paths: Vec<PathBuf> = Vec::new();
-    let mut tex_index: BTreeMap<String, usize> = BTreeMap::new();
-    // Returns (texture index, blend, additive, self_illuminated).
-    // (Sidedness is read on its own, below.)
-    let mut material_texture = |mat_idx: usize| -> io::Result<(Option<usize>, bool, bool, bool)> {
-        let m = material(&json, mat_idx)?;
-        let idx = m.uri.map(|uri| {
-            let path = normalize(dir, &uri);
-            let key = path.to_string_lossy().into_owned();
-            *tex_index.entry(key).or_insert_with(|| {
-                tex_paths.push(path);
-                tex_paths.len() - 1
-            })
-        });
-        Ok((idx, m.blend, m.additive, m.self_illum))
-    };
-
-    let mut prims = Vec::new();
-    let mut min = Vec3::splat(f32::INFINITY);
-    let mut max = Vec3::splat(f32::NEG_INFINITY);
-
-    // `material_texture` borrows tex_paths/tex_index mutably, so collect per node.
-    let mut jobs: Vec<(Mat4, usize, usize)> = Vec::new(); // (world, mesh, node)
-    for (i, n) in nodes.iter().enumerate() {
-        if let Some(mesh) = n["mesh"].as_u64() {
-            jobs.push((world(i), mesh as usize, i));
-        }
     }
 
-    // The door a node belongs to (itself or an ancestor named `door_0x…`).
-    let door_of = |i: usize| -> Option<u32> {
+    /// The door a node belongs to (itself or an ancestor named `door_0x…`).
+    fn door_of(&self, i: usize) -> Option<u32> {
         let mut cur = Some(i);
         while let Some(j) = cur {
-            let name = nodes[j]["name"].as_str().unwrap_or("");
+            let name = self.nodes[j]["name"].as_str().unwrap_or("");
             if let Some(hex) = name.strip_prefix("door_0x") {
                 let digits: String = hex.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
                 return u32::from_str_radix(&digits, 16).ok();
             }
-            cur = parent[j];
+            cur = self.parent[j];
         }
         None
-    };
-    for (wm, mesh_idx, node) in jobs {
-        let door = door_of(node);
-        let name = nodes[node]["name"].as_str().unwrap_or("");
+    }
+
+    fn flags(&self, node: usize) -> NodeFlags {
+        let name = self.nodes[node]["name"].as_str().unwrap_or("");
         // (Placed objects — under a pivot node — are flagged not to collide
         // as level geometry because the object itself collides: they do.)
-        let object = parent[node].is_some();
-        let (visible, collide) = (
-            !name.ends_with("__invisible"),
-            object || !name.ends_with("__nocollide"),
-        );
-        let number_after = |tag: &str| -> Option<u32> {
-            name.split(tag).nth(1).and_then(|r| {
-                r.chars()
-                    .take_while(char::is_ascii_digit)
-                    .collect::<String>()
-                    .parse()
-                    .ok()
-            })
-        };
-        let (env_ref, glass) = (number_after("__ref"), number_after("__glass"));
-        let normal_mat = Mat4::from_mat3(Mat3::from_mat4(wm));
-        let prims_of = json["meshes"][mesh_idx]["primitives"].as_array();
-        for prim in prims_of.into_iter().flatten() {
-            let attrs = &prim["attributes"];
-            let Some(pos_acc) = attrs["POSITION"].as_u64() else {
-                continue;
-            };
-            let floats = |a: u64| read_floats(&json, bin, a as usize);
-            let pos = floats(pos_acc)?;
-            let nrm = attrs["NORMAL"].as_u64().map(floats).transpose()?;
-            let uv = attrs["TEXCOORD_0"].as_u64().map(floats).transpose()?;
-            let col = attrs["COLOR_0"].as_u64().map(floats).transpose()?;
-            let idx = read_indices(&json, bin, index(&prim["indices"], "primitive's indices")?)?;
-            let (texture, blend, additive, self_illum) = match prim["material"].as_u64() {
-                Some(m) => material_texture(m as usize)?,
-                None => (None, false, false, false),
-            };
-            let one_sided = prim["material"].as_u64().is_some_and(|m| {
-                json["materials"][m as usize]["doubleSided"].as_bool() == Some(false)
-            });
-            // Self-lit / additive surfaces ignore baked lighting (full bright).
-            let full_bright = additive || self_illum;
-
-            let n = pos.len() / 3;
-            check_primitive(
-                n,
-                &[(nrm.as_ref(), 3), (uv.as_ref(), 2), (col.as_ref(), 3)],
-                &idx,
-            )?;
-            let mut verts = Vec::with_capacity(n);
-            for v in 0..n {
-                let p = wm.transform_point3(Vec3::new(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]));
-                min = min.min(p);
-                max = max.max(p);
-                let normal = match &nrm {
-                    Some(a) => normal_mat
-                        .transform_vector3(Vec3::new(a[v * 3], a[v * 3 + 1], a[v * 3 + 2]))
-                        .normalize_or_zero(),
-                    None => Vec3::Y,
-                };
-                let uvv = uv
-                    .as_ref()
-                    .map(|a| [a[v * 2], a[v * 2 + 1]])
-                    .unwrap_or([0.0, 0.0]);
-                let color = if full_bright {
-                    [1.0, 1.0, 1.0]
-                } else {
-                    col.as_ref()
-                        .map(|a| [a[v * 3], a[v * 3 + 1], a[v * 3 + 2]])
-                        .unwrap_or([1.0, 1.0, 1.0])
-                };
-                verts.push(Vertex {
-                    pos: p.into(),
-                    normal: normal.into(),
-                    uv: uvv,
-                    color,
-                });
-            }
-            prims.push(Prim {
-                vertices: verts,
-                indices: idx,
-                texture,
-                blend,
-                additive,
-                door,
-                leaf: 0,
-                visible,
-                collide,
-                env_ref,
-                glass,
-                one_sided,
-            });
+        let object = self.parent[node].is_some();
+        NodeFlags {
+            door: self.door_of(node),
+            visible: !name.ends_with("__invisible"),
+            collide: object || !name.ends_with("__nocollide"),
+            env_ref: number_after(name, "__ref"),
+            glass: number_after(name, "__glass"),
         }
     }
 
-    Ok(Scene {
-        prims,
-        textures: tex_paths,
-        min,
-        max,
-    })
+    /// A texture's index in the scene's list (added the first time).
+    fn texture(&mut self, uri: &str) -> usize {
+        let path = normalize(self.dir, uri);
+        let key = path.to_string_lossy().into_owned();
+        *self.texture_index.entry(key).or_insert_with(|| {
+            self.textures.push(path);
+            self.textures.len() - 1
+        })
+    }
+
+    /// A node's mesh's primitives, onto `prims`.
+    fn node_prims(&mut self, node: usize, mesh: usize, prims: &mut Vec<Prim>) -> io::Result<()> {
+        let flags = self.flags(node);
+        let wm = self.world(node);
+        let json = self.json;
+        for prim in json["meshes"][mesh]["primitives"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if let Some(p) = self.primitive(prim, wm, flags)? {
+                prims.push(p);
+            }
+        }
+        Ok(())
+    }
+
+    /// One primitive, its vertices placed by `wm` (none: it has no
+    /// positions).
+    fn primitive(&mut self, prim: &Value, wm: Mat4, flags: NodeFlags) -> io::Result<Option<Prim>> {
+        let (json, bin) = (self.json, self.bin);
+        let attrs = &prim["attributes"];
+        let Some(pos_acc) = attrs["POSITION"].as_u64() else {
+            return Ok(None);
+        };
+        let floats = |a: u64| read_floats(json, bin, a as usize);
+        let pos = floats(pos_acc)?;
+        let nrm = attrs["NORMAL"].as_u64().map(floats).transpose()?;
+        let uv = attrs["TEXCOORD_0"].as_u64().map(floats).transpose()?;
+        let col = attrs["COLOR_0"].as_u64().map(floats).transpose()?;
+        let idx = read_indices(json, bin, index(&prim["indices"], "primitive's indices")?)?;
+        let m = prim["material"]
+            .as_u64()
+            .map(|m| material(json, m as usize))
+            .transpose()?;
+        let texture = m
+            .as_ref()
+            .and_then(|m| m.uri.as_deref())
+            .map(|uri| self.texture(uri));
+        let (blend, additive, self_illum) = m.map_or((false, false, false), |m| {
+            (m.blend, m.additive, m.self_illum)
+        });
+        let one_sided = prim["material"]
+            .as_u64()
+            .is_some_and(|m| json["materials"][m as usize]["doubleSided"].as_bool() == Some(false));
+        // Self-lit / additive surfaces ignore baked lighting (full bright).
+        let full_bright = additive || self_illum;
+        let n = pos.len() / 3;
+        check_primitive(
+            n,
+            &[(nrm.as_ref(), 3), (uv.as_ref(), 2), (col.as_ref(), 3)],
+            &idx,
+        )?;
+        let normal_mat = Mat4::from_mat3(Mat3::from_mat4(wm));
+        let mut verts = Vec::with_capacity(n);
+        for v in 0..n {
+            let p = wm.transform_point3(Vec3::new(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]));
+            self.min = self.min.min(p);
+            self.max = self.max.max(p);
+            let normal = match &nrm {
+                Some(a) => normal_mat
+                    .transform_vector3(Vec3::new(a[v * 3], a[v * 3 + 1], a[v * 3 + 2]))
+                    .normalize_or_zero(),
+                None => Vec3::Y,
+            };
+            let uvv = uv
+                .as_ref()
+                .map(|a| [a[v * 2], a[v * 2 + 1]])
+                .unwrap_or([0.0, 0.0]);
+            let color = if full_bright {
+                [1.0, 1.0, 1.0]
+            } else {
+                col.as_ref()
+                    .map(|a| [a[v * 3], a[v * 3 + 1], a[v * 3 + 2]])
+                    .unwrap_or([1.0, 1.0, 1.0])
+            };
+            verts.push(Vertex {
+                pos: p.into(),
+                normal: normal.into(),
+                uv: uvv,
+                color,
+            });
+        }
+        Ok(Some(Prim {
+            vertices: verts,
+            indices: idx,
+            texture,
+            blend,
+            additive,
+            door: flags.door,
+            leaf: 0,
+            visible: flags.visible,
+            collide: flags.collide,
+            env_ref: flags.env_ref,
+            glass: flags.glass,
+            one_sided,
+        }))
+    }
 }
 
 fn f(a: &[Value], i: usize) -> f32 {

@@ -15,7 +15,7 @@ use jello::{JelloCache, TriQuads};
 use models::{upload_prim, SkyFace};
 use pipelines::{Layouts, Pipelines};
 use texanim::TexAnim;
-use textures::{level_sampler, load_texture, make_texture_bg, nearest_sampler, Movie};
+use textures::{level_sampler, load_texture, make_texture_bg, nearest_sampler, Animated, Movie};
 
 pub use draw::*;
 pub(crate) use textures::load_png;
@@ -238,7 +238,7 @@ pub struct Renderer {
     /// The animated textures (by file stem) and, for each loaded one, its
     /// frames' texture indices (`texanim`).
     tex_anims: HashMap<String, TexAnim>,
-    animated: HashMap<usize, (TexAnim, Vec<usize>)>,
+    animated: HashMap<usize, Animated>,
     particles: Vec<ParticleGroup>,
     depth: Option<DepthTarget>,
     /// The characters' depth alone, for the lens flares when characters hide

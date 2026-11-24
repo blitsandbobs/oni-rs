@@ -107,9 +107,15 @@ pub struct CharDraw<'a> {
     pub shade: Option<[f32; 3]>,
 }
 
-/// A one-model draw the app lists before the frame: model, bones, drawn
-/// see-through, alpha, flat shade.
-pub type ModelDraw = (usize, Vec<Mat4>, bool, f32, Option<[f32; 3]>);
+/// A one-model draw the app lists before the frame: a [`CharDraw`] that
+/// owns its bones.
+pub struct ModelDraw {
+    pub model: usize,
+    pub bones: Vec<Mat4>,
+    pub see_through: bool,
+    pub alpha: f32,
+    pub shade: Option<[f32; 3]>,
+}
 
 /// Which magic effect (`M3cTextureFlags_MagicShield_*`): its colours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
