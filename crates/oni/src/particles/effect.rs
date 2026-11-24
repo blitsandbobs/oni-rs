@@ -494,23 +494,24 @@ impl System {
         false
     }
 
-    /// The collision-effect action's particle (`P3.c`'s CollisionEffect):
-    /// `class` at the collision (or where the parent is), off the wall by
-    /// `offset`, turned by `orient` (an enum parameter; else along the
-    /// normal); a decal class always lays a dynamic, randomly turned decal.
-    #[allow(clippy::too_many_arguments)]
+    /// The collision-effect action's particle (`P3.c`'s CollisionEffect) at
+    /// the collision `hit` (or where the parent is); a decal class always
+    /// lays a dynamic, randomly turned decal.
     pub(super) fn collision_effect(
         &mut self,
         parent: &Particle,
-        class: ClassId,
-        offset: f32,
-        orient: Option<u32>,
-        attach: bool,
+        e: CollisionEffect,
         hit: Option<super::Collision>,
-        quad: Option<u32>,
         t: f64,
         host: &mut dyn Host,
     ) {
+        let CollisionEffect {
+            class,
+            offset,
+            orient,
+            attach,
+            quad,
+        } = e;
         let parent_class = &self.classes.list[parent.class];
         let has_v = parent_class.has(cflag::VELOCITY);
         let has_o = parent_class.has(cflag::ORIENTATION);
@@ -571,6 +572,19 @@ impl System {
             host,
         );
     }
+}
+
+/// What a collision-effect action asks for: a particle of `class`, off
+/// the wall by `offset`, turned by `orient` (an enum parameter; else along
+/// the normal), riding what it struck (`attach`); `quad`: the level quad
+/// struck, when known.
+#[derive(Clone, Copy)]
+pub(super) struct CollisionEffect {
+    pub(super) class: ClassId,
+    pub(super) offset: f32,
+    pub(super) orient: Option<u32>,
+    pub(super) attach: bool,
+    pub(super) quad: Option<u32>,
 }
 
 /// An effect particle's orientation (`P3rCreateEffect`): reflected and

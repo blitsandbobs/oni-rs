@@ -5,7 +5,9 @@ use glam::Vec3;
 
 use super::{Act, Done, GO_ON};
 use crate::particles::class::{cflag, Value};
-use crate::particles::{glass, pflag, Host, Outcome, Particle, System, OBJECT_HIT};
+use crate::particles::{
+    glass, pflag, Damage, DirectHit, Explosion, Host, Outcome, Particle, System, OBJECT_HIT,
+};
 
 /// A damage type parameter (0–6; anything else: 0).
 fn damage_kind(v: &Value) -> u32 {
@@ -35,20 +37,21 @@ impl System {
             Value::Enum(e) => *e != 0,
             _ => true,
         };
-        let who = self.owner_word(p, x.c);
-        let stamp = (!many).then(|| x.h.id());
-        if host.hit_char(
-            k.id as usize,
-            k.point,
-            k.dir,
-            kind,
-            damage,
-            stun,
-            knockback,
-            who,
-            stamp,
-            self_immune,
-        ) {
+        let hit = DirectHit {
+            who: k.id as usize,
+            point: k.point,
+            dir: k.dir,
+            damage: Damage {
+                kind,
+                amount: damage,
+                stun,
+                knockback,
+                owner: self.owner_word(p, x.c),
+                self_immune,
+            },
+            stamp: (!many).then(|| x.h.id()),
+        };
+        if host.hit_char(hit) {
             return Some(Outcome::STOP);
         }
         GO_ON
@@ -81,19 +84,20 @@ impl System {
             host.damage_surfaces_near(centre, radius, damage, Some(blast));
         }
         if p.flags & pflag::CUTSCENE_KILLED == 0 {
-            let who = self.owner_word(p, x.c);
-            host.blast(
+            host.blast(Explosion {
                 centre,
-                kind,
-                damage,
-                stun,
-                knockback,
                 radius,
                 falloff,
-                who,
-                x.h.id(),
-                self_immune,
-            );
+                damage: Damage {
+                    kind,
+                    amount: damage,
+                    stun,
+                    knockback,
+                    owner: self.owner_word(p, x.c),
+                    self_immune,
+                },
+                stamp: x.h.id(),
+            });
         }
         GO_ON
     }

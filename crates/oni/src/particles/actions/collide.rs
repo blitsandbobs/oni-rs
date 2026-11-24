@@ -4,6 +4,7 @@ use glam::Vec3;
 
 use super::{Act, Done, GO_ON};
 use crate::particles::class::Value;
+use crate::particles::effect::CollisionEffect;
 use crate::particles::{pflag, Host, Particle, System};
 
 /// Stuck where it hit, stopped.
@@ -37,7 +38,14 @@ impl System {
             .hit
             .filter(|k| k.env)
             .and_then(|k| host.struck_quad(k.point, k.normal));
-        self.collision_effect(p, class, offset, orient, attach, x.hit, quad, x.t, host);
+        let e = CollisionEffect {
+            class,
+            offset,
+            orient,
+            attach,
+            quad,
+        };
+        self.collision_effect(p, e, x.hit, x.t, host);
         GO_ON
     }
 

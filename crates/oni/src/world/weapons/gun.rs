@@ -988,36 +988,12 @@ mod tests {
                 part: 0,
             })
         }
-        fn hit_char(
-            &mut self,
-            _w: usize,
-            _p: Vec3,
-            _d: Vec3,
-            _k: u32,
-            _dm: f32,
-            _s: f32,
-            _kb: f32,
-            _o: u32,
-            _st: Option<u64>,
-            _si: bool,
-        ) -> bool {
+        fn hit_char(&mut self, _hit: particles::DirectHit) -> bool {
             self.hits += 1;
             false
         }
-        fn blast(
-            &mut self,
-            c: Vec3,
-            _k: u32,
-            _d: f32,
-            _s: f32,
-            _kb: f32,
-            r: f32,
-            _f: u32,
-            _o: u32,
-            _st: u64,
-            _si: bool,
-        ) {
-            if c.distance(self.at) <= r + 6.0 {
+        fn blast(&mut self, b: particles::Explosion) {
+            if b.centre.distance(self.at) <= b.radius + 6.0 {
                 self.blasts += 1;
             }
         }

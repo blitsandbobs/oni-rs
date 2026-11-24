@@ -26,7 +26,7 @@ use crate::app::game::Persist;
 use crate::audio::anim_sounds::AnimSounds;
 use crate::audio::Audio;
 use crate::particles;
-use crate::particles::{CharHit, EnvHit, Host, Target};
+use crate::particles::{CharHit, Damage, DirectHit, EnvHit, Explosion, Host, Target};
 use crate::quirks::Quirks;
 use crate::render::texanim;
 use crate::render::texanim::TexAnim;
@@ -658,19 +658,22 @@ impl Host for ShotHost<'_> {
         best
     }
 
-    fn hit_char(
-        &mut self,
-        who: usize,
-        point: Vec3,
-        dir: Vec3,
-        kind: u32,
-        damage: f32,
-        stun: f32,
-        knockback: f32,
-        owner: u32,
-        stamp: Option<u64>,
-        self_immune: bool,
-    ) -> bool {
+    fn hit_char(&mut self, hit: DirectHit) -> bool {
+        let DirectHit {
+            who,
+            point,
+            dir,
+            damage:
+                Damage {
+                    kind,
+                    amount: damage,
+                    stun,
+                    knockback,
+                    owner,
+                    self_immune,
+                },
+            stamp,
+        } = hit;
         let owner = if owner == 0 {
             particles::owner::ENVIRONMENTAL
         } else {
@@ -701,19 +704,22 @@ impl Host for ShotHost<'_> {
         )
     }
 
-    fn blast(
-        &mut self,
-        centre: Vec3,
-        kind: u32,
-        damage: f32,
-        stun: f32,
-        knockback: f32,
-        radius: f32,
-        falloff: u32,
-        owner: u32,
-        stamp: u64,
-        self_immune: bool,
-    ) {
+    fn blast(&mut self, blast: Explosion) {
+        let Explosion {
+            centre,
+            radius,
+            falloff,
+            damage:
+                Damage {
+                    kind,
+                    amount: damage,
+                    stun,
+                    knockback,
+                    owner,
+                    self_immune,
+                },
+            stamp,
+        } = blast;
         let owner = if owner == 0 {
             particles::owner::ENVIRONMENTAL
         } else {

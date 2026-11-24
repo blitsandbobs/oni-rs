@@ -266,37 +266,11 @@ pub trait Host {
     fn ray_objects(&mut self, _from: Vec3, _ray: Vec3, _radius: f32) -> Option<(f32, Vec3, u32)> {
         None
     }
-    /// A direct hit (`WPrHitChar`); true when `stamp` is the victim's last
-    /// particle (a duplicate, rejected).
-    #[allow(clippy::too_many_arguments)]
-    fn hit_char(
-        &mut self,
-        who: usize,
-        point: Vec3,
-        dir: Vec3,
-        kind: u32,
-        damage: f32,
-        stun: f32,
-        knockback: f32,
-        owner: u32,
-        stamp: Option<u64>,
-        self_immune: bool,
-    ) -> bool;
+    /// A direct hit (`WPrHitChar`); true when its stamp is the victim's
+    /// last particle (a duplicate, rejected).
+    fn hit_char(&mut self, hit: DirectHit) -> bool;
     /// A blast (`WPrBlast`).
-    #[allow(clippy::too_many_arguments)]
-    fn blast(
-        &mut self,
-        centre: Vec3,
-        kind: u32,
-        damage: f32,
-        stun: f32,
-        knockback: f32,
-        radius: f32,
-        falloff: u32,
-        owner: u32,
-        stamp: u64,
-        self_immune: bool,
-    );
+    fn blast(&mut self, blast: Explosion);
     /// Damages a level surface (breaks glass, `damage` hard); true if it
     /// broke.
     fn damage_surface(&mut self, _surface: u32, _damage: f32) -> bool {
@@ -393,6 +367,42 @@ pub struct System {
 struct StepMemory {
     last_hit: Option<(bool, u32, f64)>,
     last_emitter: Option<usize>,
+}
+
+/// The damage a particle deals (`WPrHitChar`, `WPrBlast`): its type
+/// (0–6), amount, stun and knockback, its owner (0: none), and whether the
+/// owner is spared.
+#[derive(Clone, Copy, Debug)]
+pub struct Damage {
+    pub kind: u32,
+    pub amount: f32,
+    pub stun: f32,
+    pub knockback: f32,
+    pub owner: u32,
+    pub self_immune: bool,
+}
+
+/// A direct hit on character `who` at `point`, travelling `dir`. `stamp`:
+/// the particle's, to hit once only (none: any number of times).
+#[derive(Clone, Copy, Debug)]
+pub struct DirectHit {
+    pub who: usize,
+    pub point: Vec3,
+    pub dir: Vec3,
+    pub damage: Damage,
+    pub stamp: Option<u64>,
+}
+
+/// A blast: its centre and radius, how its damage falls off with distance
+/// (0: none, 1: linearly, 2: by the inverse square), its damage, the
+/// particle's stamp.
+#[derive(Clone, Copy, Debug)]
+pub struct Explosion {
+    pub centre: Vec3,
+    pub radius: f32,
+    pub falloff: u32,
+    pub damage: Damage,
+    pub stamp: u64,
 }
 
 /// The outcome of running an action list.

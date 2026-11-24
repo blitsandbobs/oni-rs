@@ -72,36 +72,13 @@ impl Host for Fake {
         let (c, r) = self.object?;
         ray_sphere_entry(from, ray, c, r + radius).map(|(t, n)| (t, n, 0))
     }
-    fn hit_char(
-        &mut self,
-        who: usize,
-        _p: Vec3,
-        _d: Vec3,
-        kind: u32,
-        damage: f32,
-        _s: f32,
-        _k: f32,
-        _o: u32,
-        stamp: Option<u64>,
-        _si: bool,
-    ) -> bool {
-        self.hits.push((who, damage, kind, stamp));
+    fn hit_char(&mut self, h: DirectHit) -> bool {
+        self.hits
+            .push((h.who, h.damage.amount, h.damage.kind, h.stamp));
         false
     }
-    fn blast(
-        &mut self,
-        centre: Vec3,
-        _k: u32,
-        damage: f32,
-        _s: f32,
-        _kb: f32,
-        radius: f32,
-        _f: u32,
-        _o: u32,
-        _st: u64,
-        _si: bool,
-    ) {
-        self.blasts.push((centre, damage, radius));
+    fn blast(&mut self, b: Explosion) {
+        self.blasts.push((b.centre, b.damage.amount, b.radius));
     }
     fn targets(&self) -> Vec<Target> {
         vec![Target {

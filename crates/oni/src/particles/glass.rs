@@ -31,6 +31,17 @@ pub struct Blast {
     pub radius: f32,
 }
 
+/// How a broken pane's shards are thrown: how hard it was hit, the blast
+/// that blew it out (none: a shot), the pane's normal (facing the blast),
+/// and the way through it they fly.
+#[derive(Clone, Copy)]
+struct Shards {
+    damage: f32,
+    blast: Option<Blast>,
+    normal: Vec3,
+    dir: Vec3,
+}
+
 /// A pane to break: its corners (as the level stores them; a triangle's
 /// fourth repeats one) and plane (normal, d).
 #[derive(Clone, Copy, Debug)]
@@ -69,38 +80,29 @@ impl System {
                 dir = b.dir;
             }
         }
-        self.emit_glass(
-            class,
-            pane,
-            damage,
-            blast.map(|b| (b.centre, b.radius)),
+        // (Not thrown absurdly fast; no direction: straight through.)
+        let shards = Shards {
+            damage: if blast.is_some() {
+                damage.max(25.0)
+            } else {
+                damage
+            },
+            blast,
             normal,
-            dir,
-            quality.min(2),
-            host,
-        );
+            dir: dir.unwrap_or(-normal),
+        };
+        self.emit_glass(class, pane, &shards, quality.min(2), host);
     }
 
     /// `ONrParticle3_EmitGlassPieces`.
-    #[allow(clippy::too_many_arguments)]
     fn emit_glass(
         &mut self,
         class: ClassId,
         pane: &Pane,
-        damage: f32,
-        blast: Option<(Vec3, f32)>,
-        normal: Vec3,
-        dir: Option<Vec3>,
+        shards: &Shards,
         quality: usize,
         host: &mut dyn Host,
     ) {
-        // (Not thrown absurdly fast; no direction: straight through.)
-        let damage = if blast.is_some() {
-            damage.max(25.0)
-        } else {
-            damage
-        };
-        let dir = dir.unwrap_or(-normal);
         let p = pane.corners;
         let side_x0 = p[1] - p[0];
         let side_x1 = p[2] - p[3];
@@ -156,7 +158,7 @@ impl System {
                         + step_z * pos_z
                         + step_x0 * (pos_x * (1.0 - exact))
                         + step_x1 * (pos_x * exact);
-                    self.glass_piece(&spec, orientation, at, damage, blast, normal, dir, host);
+                    self.glass_piece(&spec, orientation, at, shards, host);
                 }
             }
         }
@@ -165,23 +167,25 @@ impl System {
     /// `ONiParticle3_EmitGlassPiece`: one shard at `at`, a little random
     /// speed, and blown out by a blast — near its centre along the blast,
     /// toward its edge out along the pane's normal.
-    #[allow(clippy::too_many_arguments)]
     fn glass_piece(
         &mut self,
         spec: &Spec,
         orientation: Mat3,
         at: Vec3,
-        damage: f32,
-        blast: Option<(Vec3, f32)>,
-        normal: Vec3,
-        dir: Vec3,
+        shards: &Shards,
         host: &mut dyn Host,
     ) {
+        let Shards {
+            damage,
+            blast,
+            normal,
+            dir,
+        } = *shards;
         let mut data = Data::new(self.tick, at);
         data.parent_orientation = Some(orientation);
         let speed = RANDOM_VELOCITY * self.random();
         data.velocity = self.random_unit() * speed;
-        if let Some((centre, radius)) = blast {
+        if let Some(Blast { centre, radius, .. }) = blast {
             let away = at - centre;
             let distance = away.length();
             let direction = (away + dir * (BLAST_OFFSET * radius)).normalize_or_zero();
