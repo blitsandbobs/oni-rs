@@ -20,6 +20,7 @@ use crate::world::quads::Quads;
 use billboard::Particle;
 use gamma::GammaPass;
 use gltf::{Prim, Scene, Vertex};
+use pipelines::{Layouts, Pipelines};
 use texanim::TexAnim;
 
 pub use draw::*;
@@ -30,6 +31,8 @@ pub mod draw;
 pub mod frame;
 pub mod gamma;
 pub mod gltf;
+mod pipelines;
+mod shaders;
 pub mod texanim;
 
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -191,22 +194,9 @@ fn shade_extra(shade: Option<[f32; 3]>) -> [f32; 4] {
 }
 
 pub struct Renderer {
+    pipes: Pipelines,
     /// The world as this frame shows it (`render/frame.rs` fills it).
     pub scene: draw::Scene,
-    opaque_pipeline: wgpu::RenderPipeline,
-    blend_pipeline: wgpu::RenderPipeline,
-    jello_pipeline: wgpu::RenderPipeline,
-    /// The objects in the camera's way (31 of 255).
-    object_jello_pipeline: wgpu::RenderPipeline,
-    /// A body fading (invisibility), and magic effects over bodies.
-    faded_pipeline: wgpu::RenderPipeline,
-    magic_pipeline: wgpu::RenderPipeline,
-    /// The one-sided level quads' pipelines (backs culled).
-    opaque_cull_pipeline: wgpu::RenderPipeline,
-    blend_cull_pipeline: wgpu::RenderPipeline,
-    additive_cull_pipeline: wgpu::RenderPipeline,
-    overlay_pipeline: wgpu::RenderPipeline,
-    overlay_additive_pipeline: wgpu::RenderPipeline,
     /// The HUD's textures (unfiltered, as the original draws it), by file.
     overlay_textures: HashMap<PathBuf, usize>,
     /// The movie playing's picture (`app/movie.rs`): its texture (rewritten each
@@ -228,11 +218,6 @@ pub struct Renderer {
     /// Index buffers for the jello last built: for it, per prim, the solid
     /// rest and the see-through part.
     jello_cache: (Vec<u32>, HashMap<usize, JelloSplit>),
-    additive_pipeline: wgpu::RenderPipeline,
-    flare_pipeline: wgpu::RenderPipeline,
-    particle_pipeline: wgpu::RenderPipeline,
-    decal_pipeline: wgpu::RenderPipeline,
-    decal_additive_pipeline: wgpu::RenderPipeline,
     uniform_buf: wgpu::Buffer,
     uniform_bg: wgpu::BindGroup,
     tex_bgl: wgpu::BindGroupLayout,
@@ -261,13 +246,10 @@ pub struct Renderer {
     /// a body covers the glow behind it. The level still hides them only by
     /// the visibility ray.
     pub flares_behind_characters: bool,
-    char_depth_pipeline: wgpu::RenderPipeline,
-    flare_depth_pipeline: wgpu::RenderPipeline,
     /// The level's sky: its box's faces, each a quad round
     /// the eye with its texture (in `tex_bgs`), drawn first — no depth, no
     /// fog — and its pipeline.
     sky: Vec<(GpuPrim, usize)>,
-    sky_pipeline: wgpu::RenderPipeline,
 }
 
 impl Renderer {
@@ -278,425 +260,12 @@ impl Renderer {
         format: wgpu::TextureFormat,
     ) -> Renderer {
         let device = &gpu.device;
-
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("level"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-        });
-        let particle_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("particle"),
-            source: wgpu::ShaderSource::Wgsl(PARTICLE_SHADER.into()),
-        });
-
-        let uniform_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("uniform"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-        let tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("texture"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("level"),
-            bind_group_layouts: &[&uniform_bgl, &tex_bgl],
-            push_constant_ranges: &[wgpu::PushConstantRange {
-                stages: wgpu::ShaderStages::VERTEX,
-                range: 0..PUSH_SIZE,
-            }],
-        });
-
-        let vbl = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Vertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![
-                0 => Float32x3, // pos
-                1 => Float32x3, // normal
-                2 => Float32x2, // uv
-                3 => Float32x3, // color
-            ],
-        };
-
-        let make_pipeline_cull = |label: &str,
-                                  blend: Option<wgpu::BlendState>,
-                                  depth_write: bool,
-                                  fragment: &str,
-                                  depth_compare: wgpu::CompareFunction,
-                                  cull: Option<wgpu::Face>| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_main"),
-                    buffers: std::slice::from_ref(&vbl),
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fragment),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    // (Two-sided, but for the level's one-sided quads:
-                    // their backs culled, as the original culls them.)
-                    cull_mode: cull,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: depth_write,
-                    depth_compare,
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                multiview: None,
-                cache: None,
-            })
-        };
-        // Additive: src*alpha + dst (glowing, no depth write).
-        let additive = wgpu::BlendState {
-            color: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::SrcAlpha,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Add,
-            },
-            alpha: wgpu::BlendComponent::OVER,
-        };
-        let make_pipeline_full =
-            |label: &str,
-             blend: Option<wgpu::BlendState>,
-             depth_write: bool,
-             fragment: &str,
-             depth_compare: wgpu::CompareFunction| {
-                make_pipeline_cull(label, blend, depth_write, fragment, depth_compare, None)
-            };
-        let make_pipeline_with =
-            |label: &str, blend: Option<wgpu::BlendState>, depth_write: bool, fragment: &str| {
-                make_pipeline_full(
-                    label,
-                    blend,
-                    depth_write,
-                    fragment,
-                    wgpu::CompareFunction::Less,
-                )
-            };
-        // The one-sided level quads' twins: backs culled.
-        let culled =
-            |label: &str, blend: Option<wgpu::BlendState>, depth_write: bool, fragment: &str| {
-                make_pipeline_cull(
-                    label,
-                    blend,
-                    depth_write,
-                    fragment,
-                    wgpu::CompareFunction::Less,
-                    Some(wgpu::Face::Back),
-                )
-            };
-        let make_pipeline = |label: &str, blend: Option<wgpu::BlendState>, depth_write: bool| {
-            make_pipeline_with(label, blend, depth_write, "fs_main")
-        };
-        let opaque_pipeline = make_pipeline("opaque", None, true);
-        // See-through walls (the camera's jello): faint, see-through.
-        let jello_pipeline = make_pipeline_with(
-            "jello",
-            Some(wgpu::BlendState::ALPHA_BLENDING),
-            false,
-            "fs_jello",
-        );
-        let object_jello_pipeline = make_pipeline_with(
-            "object jello",
-            Some(wgpu::BlendState::ALPHA_BLENDING),
-            false,
-            "fs_jello_object",
-        );
-        let blend_pipeline = make_pipeline("alpha", Some(wgpu::BlendState::ALPHA_BLENDING), false);
-        // (Additive textures draw with the fog forced off, as the original's
-        // GL engine does — `gl_utility.c`, "force fog off!")
-        let additive_pipeline = make_pipeline_with("additive", Some(additive), false, "fs_nofog");
-        let opaque_cull_pipeline = culled("opaque culled", None, true, "fs_main");
-        let blend_cull_pipeline = culled(
-            "alpha culled",
-            Some(wgpu::BlendState::ALPHA_BLENDING),
-            false,
-            "fs_main",
-        );
-        let additive_cull_pipeline = culled("additive culled", Some(additive), false, "fs_nofog");
-        let flare_pipeline = make_pipeline_full(
-            "flare",
-            Some(additive),
-            false,
-            "fs_nofog",
-            wgpu::CompareFunction::Always,
-        );
-        // (The option: the characters' depth laid down with the colour left
-        // as it is, then the flares tested against it.)
-        let keep_colour = wgpu::BlendState {
-            color: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::Zero,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Add,
-            },
-            alpha: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::Zero,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Add,
-            },
-        };
-        let char_depth_pipeline = make_pipeline_full(
-            "character depth",
-            Some(keep_colour),
-            true,
-            "fs_main",
-            wgpu::CompareFunction::Less,
-        );
-        // The sky: under everything, unfogged (`ONiGameState_Display_NonReflectable`:
-        // fog, depth writes and the depth test off).
-        let sky_pipeline = make_pipeline_full(
-            "sky",
-            None,
-            false,
-            "fs_nofog",
-            wgpu::CompareFunction::Always,
-        );
-        let flare_depth_pipeline = make_pipeline_full(
-            "flare behind characters",
-            Some(additive),
-            false,
-            "fs_nofog",
-            wgpu::CompareFunction::LessEqual,
-        );
-        // A faded body (blended at its alpha, no depth written) and magic
-        // effects (added on, no depth written): their own vertex stages.
-        let effect_pipeline =
-            |label: &str, blend: wgpu::BlendState, vertex: &str, fragment: &str| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(label),
-                    layout: Some(&pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &shader,
-                        entry_point: Some(vertex),
-                        buffers: std::slice::from_ref(&vbl),
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(fragment),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format,
-                            blend: Some(blend),
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                        compilation_options: Default::default(),
-                    }),
-                    primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleList,
-                        ..Default::default()
-                    },
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: DEPTH_FORMAT,
-                        depth_write_enabled: false,
-                        depth_compare: wgpu::CompareFunction::Less,
-                        stencil: Default::default(),
-                        bias: Default::default(),
-                    }),
-                    multisample: Default::default(),
-                    multiview: None,
-                    cache: None,
-                })
-            };
-        let faded_pipeline = effect_pipeline(
-            "faded",
-            wgpu::BlendState::ALPHA_BLENDING,
-            "vs_faded",
-            "fs_faded",
-        );
-        let magic_pipeline = effect_pipeline("magic", additive, "vs_magic", "fs_magic");
-
-        // Billboard particle pipeline: camera-facing quads, additive glow,
-        // depth-tested against the scene but with no depth write.
-        let particle_vbl = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<ParticleVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![
-                0 => Float32x3, // center
-                1 => Float32,   // size
-                2 => Float32x2, // corner
-                3 => Float32x2, // uv
-            ],
-        };
-        let particle_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("particle"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &particle_shader,
-                entry_point: Some("vs_main"),
-                buffers: std::slice::from_ref(&particle_vbl),
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &particle_shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(additive),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
-        });
-
-        // Decals: lit, see-through, depth-tested without writing depth
-        // (they sit a little off their surface).
-        let decal_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("decal"),
-            source: wgpu::ShaderSource::Wgsl(DECAL_SHADER.into()),
-        });
-        let decal_vbl = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<DecalVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![
-                0 => Float32x3, // pos
-                1 => Float32x2, // uv
-                2 => Float32x4, // color
-            ],
-        };
-        let make_decal_pipeline = |label: &str, blend: wgpu::BlendState| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &decal_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: std::slice::from_ref(&decal_vbl),
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &decal_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(blend),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: false,
-                    depth_compare: wgpu::CompareFunction::Less,
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                multiview: None,
-                cache: None,
-            })
-        };
-        // The overlay: screen-space, see-through, no depth.
-        let overlay_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("overlay"),
-            source: wgpu::ShaderSource::Wgsl(OVERLAY_SHADER.into()),
-        });
-        let overlay_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("overlay"),
-            bind_group_layouts: &[&tex_bgl],
-            push_constant_ranges: &[],
-        });
-        let overlay_vbl = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<OverlayVertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4],
-        };
-        let make_overlay = |blend: wgpu::BlendState| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("overlay"),
-                layout: Some(&overlay_layout),
-                vertex: wgpu::VertexState {
-                    module: &overlay_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: std::slice::from_ref(&overlay_vbl),
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &overlay_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(blend),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview: None,
-                cache: None,
-            })
-        };
-        let overlay_pipeline = make_overlay(wgpu::BlendState::ALPHA_BLENDING);
-        let overlay_additive_pipeline = make_overlay(additive);
-        let decal_pipeline = make_decal_pipeline("decal", wgpu::BlendState::ALPHA_BLENDING);
-        let decal_additive_pipeline = make_decal_pipeline("decal additive", additive);
-
+        let layouts = Layouts::new(device);
+        let pipes = Pipelines::new(device, format, &layouts);
+        let Layouts {
+            uniform: uniform_bgl,
+            texture: tex_bgl,
+        } = layouts;
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("uniforms"),
             size: std::mem::size_of::<Uniforms>() as u64,
@@ -711,57 +280,73 @@ impl Renderer {
                 resource: uniform_buf.as_entire_binding(),
             }],
         });
-
-        // (Anisotropic, #97: floors and walls at a slant stay sharp at
-        // today's resolutions.)
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
-            anisotropy_clamp: 16,
-            ..Default::default()
-        });
-
+        let sampler = level_sampler(device);
+        let nearest = nearest_sampler(device);
         // Textures (missing/unreadable → magenta placeholder). Scene textures
         // keep their indices; character textures are appended and mapped.
         let mut tex_bgs = Vec::with_capacity(scene.textures.len());
         let mut tex_paths = HashMap::new();
         for path in &scene.textures {
-            let (w, h, rgba) = load_png(path).unwrap_or_else(|_| (1, 1, vec![255, 0, 255, 255]));
             tex_paths.insert(tex_bgs.len(), path.clone());
-            tex_bgs.push(make_texture_bg(gpu, &tex_bgl, &sampler, w, h, &rgba));
+            tex_bgs.push(load_texture(gpu, &tex_bgl, &sampler, path));
         }
         let default_tex = make_texture_bg(gpu, &tex_bgl, &sampler, 1, 1, &[200, 200, 200, 255]);
-        let nearest = device.create_sampler(&wgpu::SamplerDescriptor {
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::FilterMode::Nearest,
-            ..Default::default()
-        });
         let overlay_white = make_texture_bg(gpu, &tex_bgl, &nearest, 1, 1, &[255, 255, 255, 255]);
-
         let prims: Vec<GpuPrim> = scene
             .prims
             .iter()
             .filter(|p| p.visible)
             .map(|p| upload_prim(device, p))
             .collect();
+        let mut r = Renderer {
+            pipes,
+            overlay_textures: Default::default(),
+            movie: None,
+            overlay_white,
+            nearest,
+            scene: draw::Scene::default(),
+            overlay: Vec::new(),
+            overlay_size: [640.0, 480.0],
+            gamma: 0.5,
+            gamma_pass: GammaPass::new(device, format),
+            tri_quads: Vec::new(),
+            jello_cache: Default::default(),
+            char_depth: None,
+            flares_behind_characters: false,
+            sky: Vec::new(),
+            uniform_buf,
+            uniform_bg,
+            tex_bgl,
+            sampler,
+            tex_bgs,
+            default_tex,
+            prims,
+            char_models: Vec::new(),
+            models_by_path: Default::default(),
+            textures_by_path: Default::default(),
+            tex_paths,
+            tex_anims: Default::default(),
+            animated: Default::default(),
+            particles: Vec::new(),
+            depth: None,
+        };
+        r.particles = r.upload_particles(gpu, particles);
+        r
+    }
 
-        // Billboard particles, batched by texture. Each particle contributes a
-        // quad (4 verts / 6 indices); the quad is oriented in the vertex shader.
+    /// Billboard particles, batched by texture (each texture appended to
+    /// the table). Each particle contributes a quad (4 verts / 6 indices);
+    /// the quad is oriented in the vertex shader.
+    fn upload_particles(&mut self, gpu: &Gpu, particles: &[Particle]) -> Vec<ParticleGroup> {
+        let device = &gpu.device;
         let mut particle_tex: BTreeMap<PathBuf, usize> = BTreeMap::new();
         let mut batches: BTreeMap<usize, (Vec<ParticleVertex>, Vec<u32>)> = BTreeMap::new();
         for p in particles {
             let Some(path) = &p.texture else { continue };
             let tex = *particle_tex.entry(path.clone()).or_insert_with(|| {
-                let (w, h, rgba) =
-                    load_png(path).unwrap_or_else(|_| (1, 1, vec![255, 0, 255, 255]));
-                tex_bgs.push(make_texture_bg(gpu, &tex_bgl, &sampler, w, h, &rgba));
-                tex_bgs.len() - 1
+                self.tex_bgs
+                    .push(load_texture(gpu, &self.tex_bgl, &self.sampler, path));
+                self.tex_bgs.len() - 1
             });
             let (verts, indices) = batches.entry(tex).or_default();
             let base = verts.len() as u32;
@@ -782,7 +367,7 @@ impl Renderer {
             }
             indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         }
-        let particle_groups: Vec<ParticleGroup> = batches
+        batches
             .into_iter()
             .map(|(texture, (verts, indices))| {
                 let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -802,58 +387,7 @@ impl Renderer {
                     texture,
                 }
             })
-            .collect();
-
-        Renderer {
-            opaque_pipeline,
-            blend_pipeline,
-            jello_pipeline,
-            object_jello_pipeline,
-            faded_pipeline,
-            magic_pipeline,
-            opaque_cull_pipeline,
-            blend_cull_pipeline,
-            additive_cull_pipeline,
-            overlay_pipeline,
-            overlay_additive_pipeline,
-            overlay_textures: Default::default(),
-            movie: None,
-            overlay_white,
-            nearest,
-            scene: draw::Scene::default(),
-            overlay: Vec::new(),
-            overlay_size: [640.0, 480.0],
-            gamma: 0.5,
-            gamma_pass: GammaPass::new(device, format),
-            tri_quads: Vec::new(),
-            jello_cache: Default::default(),
-            additive_pipeline,
-            flare_pipeline,
-            char_depth: None,
-            flares_behind_characters: false,
-            char_depth_pipeline,
-            flare_depth_pipeline,
-            sky: Vec::new(),
-            sky_pipeline,
-            particle_pipeline,
-            decal_pipeline,
-            decal_additive_pipeline,
-            uniform_buf,
-            uniform_bg,
-            tex_bgl,
-            sampler,
-            tex_bgs,
-            default_tex,
-            prims,
-            char_models: Vec::new(),
-            models_by_path: Default::default(),
-            textures_by_path: Default::default(),
-            tex_paths,
-            tex_anims: Default::default(),
-            animated: Default::default(),
-            particles: particle_groups,
-            depth: None,
-        }
+            .collect()
     }
 
     /// A rigid model (a gun's `.glb`) as a character model whose every part
@@ -1049,16 +583,8 @@ impl Renderer {
         for part in &ch.parts {
             let texture = part.texture.as_ref().map(|path| {
                 *char_tex.entry(path.clone()).or_insert_with(|| {
-                    let (w, h, rgba) =
-                        load_png(path).unwrap_or_else(|_| (1, 1, vec![255, 0, 255, 255]));
-                    self.tex_bgs.push(make_texture_bg(
-                        gpu,
-                        &self.tex_bgl,
-                        &self.sampler,
-                        w,
-                        h,
-                        &rgba,
-                    ));
+                    self.tex_bgs
+                        .push(load_texture(gpu, &self.tex_bgl, &self.sampler, path));
                     let i = self.tex_bgs.len() - 1;
                     self.tex_paths.insert(i, path.clone());
                     i
@@ -1271,7 +797,7 @@ impl Renderer {
             };
             // The sky first, round the eye (`ONrSky_Draw`).
             if !self.sky.is_empty() {
-                pass.set_pipeline(&self.sky_pipeline);
+                pass.set_pipeline(&self.pipes.sky);
                 let model = Mat4::from_translation(self.scene.eye);
                 for (p, t) in &self.sky {
                     pass.set_push_constants(
@@ -1286,22 +812,14 @@ impl Renderer {
                 }
             }
             for (bucket, pipeline, cull_pipeline) in [
-                (
-                    Bucket::Opaque,
-                    &self.opaque_pipeline,
-                    &self.opaque_cull_pipeline,
-                ),
-                (
-                    Bucket::Alpha,
-                    &self.blend_pipeline,
-                    &self.blend_cull_pipeline,
-                ),
+                (Bucket::Opaque, &self.pipes.opaque, &self.pipes.opaque_cull),
+                (Bucket::Alpha, &self.pipes.blend, &self.pipes.blend_cull),
                 (
                     Bucket::Additive,
-                    &self.additive_pipeline,
-                    &self.additive_cull_pipeline,
+                    &self.pipes.additive,
+                    &self.pipes.additive_cull,
                 ),
-                (Bucket::Flare, &self.flare_pipeline, &self.flare_pipeline),
+                (Bucket::Flare, &self.pipes.flare, &self.pipes.flare),
             ] {
                 // (The option: the flares in a pass of their own, below.)
                 if bucket == Bucket::Flare && self.flares_behind_characters {
@@ -1373,7 +891,7 @@ impl Renderer {
                         // (Both sides: the original counts a jello quad two-sided,
                         // `AKcGQ_Flag_2Sided`, so from behind it is still faintly
                         // there.)
-                        pass.set_pipeline(&self.jello_pipeline);
+                        pass.set_pipeline(&self.pipes.jello);
                         // (A door's leaf where it stands: a closed door's
                         // quads go see-through as any wall's.)
                         let model = p
@@ -1403,7 +921,7 @@ impl Renderer {
                 // alpha, 31 of 255): all their parts, with what is seen
                 // through.
                 if bucket == Bucket::Alpha && !self.scene.jello_doors.is_empty() {
-                    pass.set_pipeline(&self.object_jello_pipeline);
+                    pass.set_pipeline(&self.pipes.object_jello);
                     for p in self
                         .prims
                         .iter()
@@ -1419,7 +937,7 @@ impl Renderer {
                     pass.set_pipeline(pipeline);
                 }
                 if bucket == Bucket::Alpha && characters.iter().any(|d| d.see_through) {
-                    pass.set_pipeline(&self.object_jello_pipeline);
+                    pass.set_pipeline(&self.pipes.object_jello);
                     for d in characters.iter().filter(|d| d.see_through) {
                         let Some(cm) = self.char_models.get(d.model) else {
                             continue;
@@ -1480,7 +998,7 @@ impl Renderer {
                 if bucket == Bucket::Alpha
                     && characters.iter().any(|d| d.alpha < 1.0 && d.alpha > 0.0)
                 {
-                    pass.set_pipeline(&self.faded_pipeline);
+                    pass.set_pipeline(&self.pipes.faded);
                     for d in characters
                         .iter()
                         .filter(|d| !d.see_through && d.alpha < 1.0 && d.alpha > 0.0)
@@ -1506,7 +1024,7 @@ impl Renderer {
                 }
                 // The magic effects over them, added on (`TRrBody_DrawMagic`).
                 if bucket == Bucket::Additive && !magic.is_empty() {
-                    pass.set_pipeline(&self.magic_pipeline);
+                    pass.set_pipeline(&self.pipes.magic);
                     for (m, texture) in &magic {
                         let Some(cm) = self.char_models.get(m.model) else {
                             continue;
@@ -1540,9 +1058,9 @@ impl Renderer {
                 if bucket == Bucket::Opaque {
                     for (vbuf, ibuf, count, texture, additive) in &decals {
                         pass.set_pipeline(if *additive {
-                            &self.decal_additive_pipeline
+                            &self.pipes.decal_additive
                         } else {
-                            &self.decal_pipeline
+                            &self.pipes.decal
                         });
                         let bg = self.tex_bgs.get(*texture).unwrap_or(&self.default_tex);
                         pass.set_bind_group(1, bg, &[]);
@@ -1556,7 +1074,7 @@ impl Renderer {
             // Billboard particles last: additive glow on top of everything,
             // oriented to the camera via the push-constant right/up basis.
             if !self.particles.is_empty() {
-                pass.set_pipeline(&self.particle_pipeline);
+                pass.set_pipeline(&self.pipes.particle);
                 let push = BillboardPush {
                     right: cam_right.to_array(),
                     _pad0: 0.0,
@@ -1768,7 +1286,7 @@ impl Renderer {
             pass.set_index_buffer(p.ibuf.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..p.count, 0, 0..1);
         };
-        pass.set_pipeline(&self.char_depth_pipeline);
+        pass.set_pipeline(&self.pipes.char_depth);
         for d in characters
             .iter()
             .filter(|d| !d.see_through && d.alpha >= 1.0)
@@ -1784,7 +1302,7 @@ impl Renderer {
                 draw(&mut pass, p, model);
             }
         }
-        pass.set_pipeline(&self.flare_depth_pipeline);
+        pass.set_pipeline(&self.pipes.flare_depth);
         for p in flares {
             draw(&mut pass, p, Mat4::IDENTITY);
         }
@@ -1814,15 +1332,8 @@ impl Renderer {
                 if let Some(&i) = self.overlay_textures.get(p) {
                     return i;
                 }
-                let (tw, th, rgba) = load_png(p).unwrap_or_else(|_| (1, 1, vec![255, 0, 255, 255]));
-                self.tex_bgs.push(make_texture_bg(
-                    gpu,
-                    &self.tex_bgl,
-                    &self.nearest,
-                    tw,
-                    th,
-                    &rgba,
-                ));
+                self.tex_bgs
+                    .push(load_texture(gpu, &self.tex_bgl, &self.nearest, p));
                 let i = self.tex_bgs.len() - 1;
                 self.overlay_textures.insert(p.clone(), i);
                 i
@@ -1869,9 +1380,9 @@ impl Renderer {
         pass.set_vertex_buffer(0, vbuf.slice(..));
         for (tex, additive, range) in batches {
             pass.set_pipeline(if additive {
-                &self.overlay_additive_pipeline
+                &self.pipes.overlay_additive
             } else {
-                &self.overlay_pipeline
+                &self.pipes.overlay
             });
             let bg = tex
                 .and_then(|t| self.tex_bgs.get(t))
@@ -2215,6 +1726,44 @@ fn upload_prim(device: &wgpu::Device, p: &Prim) -> GpuPrim {
     }
 }
 
+/// The world's sampler: repeating, smoothed and mipmapped. (Anisotropic,
+/// #97: floors and walls at a slant stay sharp at today's resolutions.)
+fn level_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::FilterMode::Linear,
+        anisotropy_clamp: 16,
+        ..Default::default()
+    })
+}
+
+/// The overlay's sampler: unfiltered, clamped (as the original draws the
+/// HUD).
+fn nearest_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Nearest,
+        min_filter: wgpu::FilterMode::Nearest,
+        mipmap_filter: wgpu::FilterMode::Nearest,
+        ..Default::default()
+    })
+}
+
+/// A texture file's bind group (missing or unreadable: magenta).
+fn load_texture(
+    gpu: &Gpu,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    path: &Path,
+) -> wgpu::BindGroup {
+    let (w, h, rgba) = load_png(path).unwrap_or_else(|_| (1, 1, vec![255, 0, 255, 255]));
+    make_texture_bg(gpu, layout, sampler, w, h, &rgba)
+}
+
 fn make_texture_bg(
     gpu: &Gpu,
     layout: &wgpu::BindGroupLayout,
@@ -2355,288 +1904,3 @@ pub(crate) fn load_png(path: &Path) -> io::Result<(u32, u32, Vec<u8>)> {
     };
     Ok((info.width, info.height, rgba))
 }
-
-/// The world shaders' shared head: the uniforms and the fog (linear in
-/// screen depth: −1 near, 1 far; `gl_fog_*`).
-macro_rules! world_wgsl {
-    () => {
-        r#"
-struct Uniforms { view_proj: mat4x4<f32>, fog_color: vec4<f32>, fog: vec4<f32> };
-@group(0) @binding(0) var<uniform> u: Uniforms;
-// The fog (linear in screen depth: −1 near, 1 far; `gl_fog_*`).
-fn fogged(rgb: vec3<f32>, depth: f32) -> vec3<f32> {
-    let z = depth * 2.0 - 1.0;
-    let span = u.fog.y - u.fog.x;
-    var f = 1.0;
-    if (span > 0.0) {
-        f = clamp((u.fog.y - z) / span, 0.0, 1.0);
-    } else if (z >= u.fog.y) {
-        f = 0.0;
-    }
-    return mix(u.fog_color.rgb, rgb, f);
-}
-
-"#
-    };
-}
-
-const SHADER: &str = concat!(
-    world_wgsl!(),
-    r#"
-@group(1) @binding(0) var tex: texture_2d<f32>;
-@group(1) @binding(1) var samp: sampler;
-
-// The model matrix; for the faded and magic draws, (alpha, time, kind, _).
-struct Push { model: mat4x4<f32>, extra: vec4<f32> };
-var<push_constant> pc: Push;
-
-struct VSOut {
-    @builtin(position) clip: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-    @location(1) color: vec3<f32>,
-    @location(2) alpha: f32,
-};
-
-fn placed(pos: vec3<f32>, uv: vec2<f32>, color: vec3<f32>) -> VSOut {
-    var out: VSOut;
-    out.clip = u.view_proj * pc.model * vec4<f32>(pos, 1.0);
-    out.uv = uv;
-    out.color = color;
-    out.alpha = 1.0;
-    return out;
-}
-
-@vertex
-fn vs_main(
-    @location(0) pos: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) color: vec3<f32>,
-) -> VSOut {
-    // (Shaded flat: the draw's colour instead of its own.)
-    if (pc.extra.w > 0.5) {
-        return placed(pos, uv, pc.extra.rgb);
-    }
-    return placed(pos, uv, color);
-}
-
-// A body fading out (invisibility): blended at the draw's alpha.
-@vertex
-fn vs_faded(
-    @location(0) pos: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) color: vec3<f32>,
-) -> VSOut {
-    var out = placed(pos, uv, color);
-    out.alpha = pc.extra.x;
-    return out;
-}
-
-@fragment
-fn fs_faded(in: VSOut) -> @location(0) vec4<f32> {
-    let c = lit(in);
-    return vec4<f32>(fogged(c.rgb, in.clip.z), c.a * in.alpha);
-}
-
-// The magic effects' shimmer (`MSrShade_Vertices_GouraudActive`): each
-// vertex's colour swings through a sine table, at its own speed (by its
-// index in its part, the table's 64 speeds) and phase, at game time t.
-fn vary(t: f32) -> f32 {
-    let k = u32(floor(t * 256.0 + 0.5)) % 256u;
-    return floor(255.0 * 0.5 * (1.0 + sin(f32(k) * 6.2831853 / 256.0)) + 0.5);
-}
-fn swing(most: f32, t: f32) -> f32 {
-    return floor(most * vary(t) / 256.0);
-}
-
-@vertex
-fn vs_magic(
-    @builtin(vertex_index) i: u32,
-    @location(0) pos: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) color: vec3<f32>,
-) -> VSOut {
-    var out: VSOut;
-    out.clip = u.view_proj * pc.model * vec4<f32>(pos, 1.0);
-    out.uv = uv;
-    out.alpha = pc.extra.x;
-    let time = pc.extra.y;
-    let speed = 0.01 + 0.005 * sin(f32(i % 64u));
-    let phase = 0.15 * f32(i);
-    var rgb: vec3<f32>;
-    if (pc.extra.z > 1.5) {
-        // Invisibility: red and green together, blue a little apart.
-        let r = swing(24.0, 1.0 * speed * time + phase);
-        var b = swing(64.0, 0.3 * speed * time + phase);
-        if (b > 48.0) {
-            b = r + (b - 48.0);
-        } else {
-            b = r;
-        }
-        rgb = vec3<f32>(r, r, b);
-    } else if (pc.extra.z > 0.5) {
-        // A super shield's, red.
-        rgb = vec3<f32>(swing(255.0, 1.1 * speed * time + phase), swing(32.0, 1.0 * speed * time + phase), swing(80.0, 0.9 * speed * time + phase));
-    } else {
-        // A shield's, blue.
-        rgb = vec3<f32>(swing(15.0, 0.9 * speed * time + phase), swing(127.0, 1.0 * speed * time + phase), swing(255.0, 1.1 * speed * time + phase));
-    }
-    out.color = rgb / 255.0;
-    return out;
-}
-
-// The sRGB transfer, each way (the frame is sRGB; the original worked in
-// display values).
-fn to_display(c: vec3<f32>) -> vec3<f32> {
-    return select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
-}
-fn to_linear(c: vec3<f32>) -> vec3<f32> {
-    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
-}
-
-// What the original adds in display values — the texture times the
-// shimmer times the alpha — brought into the frame's light (so one layer
-// adds exactly what the original's did). Unfogged: an additive texture's
-// fog is forced off.
-@fragment
-fn fs_magic(in: VSOut) -> @location(0) vec4<f32> {
-    let texel = textureSample(tex, samp, in.uv);
-    let added = to_display(texel.rgb) * in.color * texel.a * in.alpha;
-    return vec4<f32>(to_linear(added), 1.0);
-}
-
-fn lit(in: VSOut) -> vec4<f32> {
-    let texel = textureSample(tex, samp, in.uv);
-    // Baked vertex lighting modulates the texture; small ambient floor.
-    let shade = max(in.color, vec3<f32>(0.12));
-    return vec4<f32>(texel.rgb * shade * 1.25, texel.a);
-}
-
-@fragment
-fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
-    let c = lit(in);
-    return vec4<f32>(fogged(c.rgb, in.clip.z), c.a);
-}
-
-// Unfogged (lens flares: drawn with the fog off).
-@fragment
-fn fs_nofog(in: VSOut) -> @location(0) vec4<f32> {
-    return lit(in);
-}
-
-// A see-through wall: its opacity cut to the camera's jello amount
-// (`CAgJelloAmt`, 20 of 255).
-@fragment
-fn fs_jello(in: VSOut) -> @location(0) vec4<f32> {
-    let c = lit(in);
-    return vec4<f32>(fogged(c.rgb, in.clip.z), c.a * (20.0 / 255.0));
-}
-
-// An object in the camera's way: drawn at 31 of 255 (`OBrDraw`).
-@fragment
-fn fs_jello_object(in: VSOut) -> @location(0) vec4<f32> {
-    let c = lit(in);
-    return vec4<f32>(fogged(c.rgb, in.clip.z), c.a * (31.0 / 255.0));
-}
-"#
-);
-
-/// The overlay: the texture times the colour.
-const OVERLAY_SHADER: &str = r#"
-@group(0) @binding(0) var tex: texture_2d<f32>;
-@group(0) @binding(1) var samp: sampler;
-
-struct VSOut {
-    @builtin(position) pos: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-    @location(1) color: vec4<f32>,
-};
-
-@vertex
-fn vs_main(@location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>) -> VSOut {
-    var out: VSOut;
-    out.pos = vec4<f32>(pos, 0.0, 1.0);
-    out.uv = uv;
-    out.color = color;
-    return out;
-}
-
-@fragment
-fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
-    return textureSample(tex, samp, in.uv) * in.color;
-}
-"#;
-
-/// Decals: the texture times the corners' light, its alpha times the
-/// decal's opacity.
-const DECAL_SHADER: &str = concat!(
-    world_wgsl!(),
-    r#"
-@group(1) @binding(0) var tex: texture_2d<f32>;
-@group(1) @binding(1) var samp: sampler;
-
-struct VSOut {
-    @builtin(position) clip: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-    @location(1) color: vec4<f32>,
-};
-
-@vertex
-fn vs_main(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>) -> VSOut {
-    var out: VSOut;
-    out.clip = u.view_proj * vec4<f32>(pos, 1.0);
-    out.uv = uv;
-    out.color = color;
-    return out;
-}
-
-@fragment
-fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
-    let texel = textureSample(tex, samp, in.uv);
-    return vec4<f32>(fogged(texel.rgb * in.color.rgb, in.clip.z), texel.a * in.color.a);
-}
-"#
-);
-
-/// Camera-facing billboard shader for additive particle sprites. The quad is
-/// built from each vertex's `center`/`size`/`corner` using the camera's
-/// world-space right/up basis (pushed per draw).
-const PARTICLE_SHADER: &str = concat!(
-    world_wgsl!(),
-    r#"
-@group(1) @binding(0) var tex: texture_2d<f32>;
-@group(1) @binding(1) var samp: sampler;
-
-struct Push { right: vec3<f32>, up: vec3<f32> };
-var<push_constant> pc: Push;
-
-struct VSOut {
-    @builtin(position) clip: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-};
-
-@vertex
-fn vs_main(
-    @location(0) center: vec3<f32>,
-    @location(1) size: f32,
-    @location(2) corner: vec2<f32>,
-    @location(3) uv: vec2<f32>,
-) -> VSOut {
-    let world = center + (pc.right * corner.x + pc.up * corner.y) * size;
-    var out: VSOut;
-    out.clip = u.view_proj * vec4<f32>(world, 1.0);
-    out.uv = uv;
-    return out;
-}
-
-@fragment
-fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
-    // Additive sprite: the glow texture is added (SrcAlpha, One). The dark
-    // surround of these textures contributes ~0, leaving a clean glow.
-    let c = textureSample(tex, samp, in.uv);
-    return vec4<f32>(fogged(c.rgb, in.clip.z), c.a);
-}
-"#
-);
