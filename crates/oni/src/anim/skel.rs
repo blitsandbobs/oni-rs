@@ -454,90 +454,123 @@ pub fn load_character(path: &Path) -> io::Result<Character> {
     let mut bones = Vec::with_capacity(nodes.len());
     let mut parts = Vec::new();
     for (i, n) in nodes.iter().enumerate() {
-        let t = n["translation"]
-            .as_array()
-            .map(|a| Vec3::new(f(a, 0), f(a, 1), f(a, 2)))
-            .unwrap_or(Vec3::ZERO);
-        let r = n["rotation"]
-            .as_array()
-            .map(|a| Quat::from_xyzw(f(a, 0), f(a, 1), f(a, 2), f(a, 3)))
-            .unwrap_or(Quat::IDENTITY);
-        bones.push(Bone {
-            name: n["name"].as_str().unwrap_or("").to_string(),
-            translation: t,
-            rotation: r,
-            parent: parent[i],
-        });
-
+        bones.push(bone_of(n, parent[i]));
         let bound_sphere = n["extras"]["boundSphere"].as_array().and_then(|a| {
             let r = a.get(3)?.as_f64()? as f32;
             Some((Vec3::new(f(a, 0), f(a, 1), f(a, 2)), r))
         });
-        if let Some(mesh) = n["mesh"].as_u64() {
-            let prims = json["meshes"][mesh as usize]["primitives"].as_array();
-            for prim in prims.into_iter().flatten() {
-                let at = &prim["attributes"];
-                let Some(pos_acc) = at["POSITION"].as_u64() else {
-                    continue;
-                };
-                let floats = |a: u64| gltf::read_floats(&json, bin, a as usize);
-                let pos = floats(pos_acc)?;
-                let nrm = at["NORMAL"].as_u64().map(floats).transpose()?;
-                let uv = at["TEXCOORD_0"].as_u64().map(floats).transpose()?;
-                let idx = gltf::read_indices(
-                    &json,
-                    bin,
-                    gltf::index(&prim["indices"], "primitive's indices")?,
-                )?;
-                let (texture, blend, additive) = match prim["material"].as_u64() {
-                    Some(m) => {
-                        let m = gltf::material(&json, m as usize)?;
-                        (m.uri.map(|u| gltf::normalize(dir, &u)), m.blend, m.additive)
-                    }
-                    None => (None, false, false),
-                };
-
-                let vcount = pos.len() / 3;
-                gltf::check_primitive(vcount, &[(nrm.as_ref(), 3), (uv.as_ref(), 2)], &idx)?;
-                let mut verts = Vec::with_capacity(vcount);
-                for v in 0..vcount {
-                    let normal = nrm
-                        .as_ref()
-                        .map(|a| [a[v * 3], a[v * 3 + 1], a[v * 3 + 2]])
-                        .unwrap_or([0.0, 1.0, 0.0]);
-                    let uvv = uv
-                        .as_ref()
-                        .map(|a| [a[v * 2], a[v * 2 + 1]])
-                        .unwrap_or([0.0, 0.0]);
-                    verts.push(Vertex {
-                        pos: [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]],
-                        normal,
-                        uv: uvv,
-                        color: [1.0, 1.0, 1.0],
-                    });
-                }
-                let (min, max) = verts.iter().fold(
-                    (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
-                    |(lo, hi), v| {
-                        let p = Vec3::from(v.pos);
-                        (lo.min(p), hi.max(p))
-                    },
-                );
-                let bound_box = Bounds { min, max };
-                parts.push(Part {
-                    bone: i,
-                    bound_box,
-                    vertices: verts,
-                    indices: idx,
-                    texture,
-                    blend,
-                    additive,
-                    bound_sphere,
-                });
+        let Some(mesh) = n["mesh"].as_u64() else {
+            continue;
+        };
+        let prims = json["meshes"][mesh as usize]["primitives"].as_array();
+        for prim in prims.into_iter().flatten() {
+            let src = PartSource {
+                json: &json,
+                bin,
+                dir,
+            };
+            if let Some(mut part) = src.part(prim, i)? {
+                part.bound_sphere = bound_sphere;
+                parts.push(part);
             }
         }
     }
     Ok(Character { bones, parts })
+}
+
+/// Node `n`'s bone: its name, rest transform and parent.
+fn bone_of(n: &serde_json::Value, parent: Option<usize>) -> Bone {
+    let translation = n["translation"]
+        .as_array()
+        .map(|a| Vec3::new(f(a, 0), f(a, 1), f(a, 2)))
+        .unwrap_or(Vec3::ZERO);
+    let rotation = n["rotation"]
+        .as_array()
+        .map(|a| Quat::from_xyzw(f(a, 0), f(a, 1), f(a, 2), f(a, 3)))
+        .unwrap_or(Quat::IDENTITY);
+    Bone {
+        name: n["name"].as_str().unwrap_or("").to_string(),
+        translation,
+        rotation,
+        parent,
+    }
+}
+
+/// Where a model's parts are read from: its glTF document, binary chunk,
+/// and folder (for texture paths).
+struct PartSource<'a> {
+    json: &'a serde_json::Value,
+    bin: &'a [u8],
+    dir: &'a Path,
+}
+
+impl PartSource<'_> {
+    /// Mesh primitive `prim` as a part of bone `bone` (None without
+    /// positions; its bounding sphere left for the caller).
+    fn part(&self, prim: &serde_json::Value, bone: usize) -> io::Result<Option<Part>> {
+        let (json, bin) = (self.json, self.bin);
+        let at = &prim["attributes"];
+        let Some(pos_acc) = at["POSITION"].as_u64() else {
+            return Ok(None);
+        };
+        let floats = |a: u64| gltf::read_floats(json, bin, a as usize);
+        let pos = floats(pos_acc)?;
+        let nrm = at["NORMAL"].as_u64().map(floats).transpose()?;
+        let uv = at["TEXCOORD_0"].as_u64().map(floats).transpose()?;
+        let idx = gltf::read_indices(
+            json,
+            bin,
+            gltf::index(&prim["indices"], "primitive's indices")?,
+        )?;
+        let (texture, blend, additive) = match prim["material"].as_u64() {
+            Some(m) => {
+                let m = gltf::material(json, m as usize)?;
+                (
+                    m.uri.map(|u| gltf::normalize(self.dir, &u)),
+                    m.blend,
+                    m.additive,
+                )
+            }
+            None => (None, false, false),
+        };
+
+        let vcount = pos.len() / 3;
+        gltf::check_primitive(vcount, &[(nrm.as_ref(), 3), (uv.as_ref(), 2)], &idx)?;
+        let mut verts = Vec::with_capacity(vcount);
+        for v in 0..vcount {
+            let normal = nrm
+                .as_ref()
+                .map(|a| [a[v * 3], a[v * 3 + 1], a[v * 3 + 2]])
+                .unwrap_or([0.0, 1.0, 0.0]);
+            let uvv = uv
+                .as_ref()
+                .map(|a| [a[v * 2], a[v * 2 + 1]])
+                .unwrap_or([0.0, 0.0]);
+            verts.push(Vertex {
+                pos: [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]],
+                normal,
+                uv: uvv,
+                color: [1.0, 1.0, 1.0],
+            });
+        }
+        let (min, max) = verts.iter().fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(lo, hi), v| {
+                let p = Vec3::from(v.pos);
+                (lo.min(p), hi.max(p))
+            },
+        );
+        Ok(Some(Part {
+            bone,
+            bound_box: Bounds { min, max },
+            vertices: verts,
+            indices: idx,
+            texture,
+            blend,
+            additive,
+            bound_sphere: None,
+        }))
+    }
 }
 
 /// Loads an animation `.glb` clip (rotation tracks, bound by bone name).
