@@ -264,138 +264,42 @@ impl LevelAi {
     /// Loads a level's AI data (`level_dir`) and the common combat profiles
     /// (`common_dir`). Missing files leave their part empty.
     pub fn load(level_dir: &Path, common_dir: &Path) -> LevelAi {
-        let mut out = LevelAi::default();
         let characters: files::CharactersFile = read_file(level_dir.join("characters.json"));
-        for c in &characters.characters {
-            let carried = |kind: &str| c.inventory.get(kind);
-            const KINDS: [&str; 5] = [
-                "ammoBallistic",
-                "ammoEnergy",
-                "hypo",
-                "shieldBelt",
-                "invisibility",
-            ];
-            let (a, p) = (&c.alert, &c.pursue);
-            out.characters.push(Placed {
-                name: c.name.clone(),
-                class: c.class.clone(),
-                flags: c.flags.clone(),
-                at: Vec3::from(c.position),
-                facing: c.facing,
-                team: Team::from_name(&c.team),
-                job: c.job.clone(),
-                job_id: c.job_id,
-                combat_id: c.combat_profile_id,
-                melee_id: c.melee_profile_id,
-                neutral_id: c.neutral_id,
-                hp_offset: c.hit_point_offset.unwrap_or(0),
-                weapon: c.weapon.clone().filter(|w| !w.is_empty() && w != "none"),
-                ammo_percent: Some(c.ammo_percent),
-                carries: KINDS.map(|k| carried(k).map_or(0, |x| x.uses)),
-                drops: KINDS.map(|k| carried(k).map_or(0, |x| x.drop)),
-                alarm_groups: c
-                    .alarm_groups
-                    .iter()
-                    .filter(|&&b| b < 32)
-                    .fold(0, |m, b| m | 1 << b),
-                alert: [
-                    alert_named(&a.initial),
-                    alert_named(&a.minimum),
-                    alert_named(&a.job),
-                    alert_named(&a.investigate),
-                ],
-                pursue: Pursue {
-                    strong_unseen: p.strong_unseen.clone(),
-                    weak_unseen: p.weak_unseen.clone(),
-                    strong_seen: p.strong_seen.clone(),
-                    weak_seen: p.weak_seen.clone(),
-                    lost: p.lost.clone(),
-                },
-                scripts: c.scripts.clone().into_iter().collect(),
-            });
-        }
         let flags: files::FlagsFile = read_file(level_dir.join("flags.json"));
-        for f in &flags.flags {
-            out.flags.insert(
-                f.id as i16,
-                Flag {
-                    at: Vec3::from(f.position),
-                    facing: f.facing,
-                },
-            );
-        }
         let setups: files::SetupsFile = read_file(level_dir.join("setups.json"));
-        for c in &setups.setups {
-            let setup = Setup {
-                script_id: c.script_id,
-                name: c.name.clone(),
-                flag: c.flag,
-                class: c.class.clone(),
-                team: Team::from_name(&c.team),
-                weapon: c.weapon.clone(),
-                ammo: c.ammo.unwrap_or(0),
-                scripts: c.scripts.clone().into_iter().collect(),
-            };
-            out.setups.insert(setup.script_id, setup);
-        }
         let patrols: files::PatrolsFile = read_file(level_dir.join("patrols.json"));
-        for p in &patrols.patrols {
-            let path = PatrolPath {
-                id: p.id,
-                name: p.name.clone(),
-                return_to_nearest: p.return_to_nearest,
-                waypoints: p.waypoints.iter().filter_map(waypoint).collect(),
-            };
-            out.patrols.insert(path.id, Rc::new(path));
-        }
         let films: files::FilmsFile = read_file(level_dir.join("films.json"));
-        for f in &films.films {
-            let film = Film {
-                start: Vec3::from(f.initial_location),
-                facing: f.initial_facing,
-                desired_facing: f.initial_desired_facing,
-                aim: (f.aiming[0], f.aiming[1]),
-                length: f.length,
-                keys: f
-                    .keys
-                    .iter()
-                    .map(|k| (k.time, k.buttons, k.turn_lr, k.turn_ud))
-                    .collect(),
-            };
-            out.films
-                .insert(f.name.clone().unwrap_or_default(), Rc::new(film));
-        }
         let profiles: files::CombatProfilesFile =
             read_file(common_dir.join("combat_profiles.json"));
-        for c in &profiles.profiles {
-            let (b, a) = (&c.behavior, &c.alarm);
-            let profile = CombatProfile {
-                name: c.name.clone(),
-                behavior: [
-                    b.long.clone(),
-                    b.medium.clone(),
-                    b.short.clone(),
-                    b.medium_retreat.clone(),
-                    b.long_retreat.clone(),
-                ],
-                short_range: c.short_range,
-                medium_range: c.medium_range,
-                melee_when: c.melee_when.clone(),
-                no_gun: c.no_gun.clone(),
-                pursuit_distance: c.pursuit_distance,
-                panic: [c.panic.melee, c.panic.gunfire, c.panic.sight, c.panic.hurt],
-                alarm: AlarmSettings {
-                    find_distance: a.find_distance,
-                    ignore_distance: a.ignore_enemy_distance,
-                    chase_distance: a.chase_enemy_distance,
-                    damage_threshold: a.damage_threshold as i32,
-                    fight_ticks: a.fight_ticks,
-                    attack_if_knocked_down: a.attack_if_knocked_down,
-                },
-            };
-            out.combat.insert(c.id, Rc::new(profile));
+        LevelAi {
+            characters: characters.characters.iter().map(Placed::from).collect(),
+            flags: flags
+                .flags
+                .iter()
+                .map(|f| (f.id as i16, Flag::from(f)))
+                .collect(),
+            setups: setups
+                .setups
+                .iter()
+                .map(|c| (c.script_id, Setup::from(c)))
+                .collect(),
+            patrols: patrols
+                .patrols
+                .iter()
+                .map(PatrolPath::from)
+                .map(|path| (path.id, Rc::new(path)))
+                .collect(),
+            films: films
+                .films
+                .iter()
+                .map(|f| (f.name.clone().unwrap_or_default(), Rc::new(Film::from(f))))
+                .collect(),
+            combat: profiles
+                .profiles
+                .iter()
+                .map(|c| (c.id, Rc::new(CombatProfile::from(c))))
+                .collect(),
         }
-        out
     }
 
     /// Where a waypoint target is (a flag's position, or the point).
@@ -403,6 +307,139 @@ impl LevelAi {
         match t {
             Target::Flag(id) => self.flags.get(&id).map(|f| f.at),
             Target::Point(p) => Some(p),
+        }
+    }
+}
+
+impl From<&files::PlacedCharacter> for Placed {
+    fn from(c: &files::PlacedCharacter) -> Placed {
+        let carried = |kind: &str| c.inventory.get(kind);
+        const KINDS: [&str; 5] = [
+            "ammoBallistic",
+            "ammoEnergy",
+            "hypo",
+            "shieldBelt",
+            "invisibility",
+        ];
+        let (a, p) = (&c.alert, &c.pursue);
+        Placed {
+            name: c.name.clone(),
+            class: c.class.clone(),
+            flags: c.flags.clone(),
+            at: Vec3::from(c.position),
+            facing: c.facing,
+            team: Team::from_name(&c.team),
+            job: c.job.clone(),
+            job_id: c.job_id,
+            combat_id: c.combat_profile_id,
+            melee_id: c.melee_profile_id,
+            neutral_id: c.neutral_id,
+            hp_offset: c.hit_point_offset.unwrap_or(0),
+            weapon: c.weapon.clone().filter(|w| !w.is_empty() && w != "none"),
+            ammo_percent: Some(c.ammo_percent),
+            carries: KINDS.map(|k| carried(k).map_or(0, |x| x.uses)),
+            drops: KINDS.map(|k| carried(k).map_or(0, |x| x.drop)),
+            alarm_groups: c
+                .alarm_groups
+                .iter()
+                .filter(|&&b| b < 32)
+                .fold(0, |m, b| m | 1 << b),
+            alert: [
+                alert_named(&a.initial),
+                alert_named(&a.minimum),
+                alert_named(&a.job),
+                alert_named(&a.investigate),
+            ],
+            pursue: Pursue {
+                strong_unseen: p.strong_unseen.clone(),
+                weak_unseen: p.weak_unseen.clone(),
+                strong_seen: p.strong_seen.clone(),
+                weak_seen: p.weak_seen.clone(),
+                lost: p.lost.clone(),
+            },
+            scripts: c.scripts.clone().into_iter().collect(),
+        }
+    }
+}
+
+impl From<&files::Flag> for Flag {
+    fn from(f: &files::Flag) -> Flag {
+        Flag {
+            at: Vec3::from(f.position),
+            facing: f.facing,
+        }
+    }
+}
+
+impl From<&files::CharacterSetup> for Setup {
+    fn from(c: &files::CharacterSetup) -> Setup {
+        Setup {
+            script_id: c.script_id,
+            name: c.name.clone(),
+            flag: c.flag,
+            class: c.class.clone(),
+            team: Team::from_name(&c.team),
+            weapon: c.weapon.clone(),
+            ammo: c.ammo.unwrap_or(0),
+            scripts: c.scripts.clone().into_iter().collect(),
+        }
+    }
+}
+
+impl From<&files::Patrol> for PatrolPath {
+    fn from(p: &files::Patrol) -> PatrolPath {
+        PatrolPath {
+            id: p.id,
+            name: p.name.clone(),
+            return_to_nearest: p.return_to_nearest,
+            waypoints: p.waypoints.iter().filter_map(waypoint).collect(),
+        }
+    }
+}
+
+impl From<&files::Film> for Film {
+    fn from(f: &files::Film) -> Film {
+        Film {
+            start: Vec3::from(f.initial_location),
+            facing: f.initial_facing,
+            desired_facing: f.initial_desired_facing,
+            aim: (f.aiming[0], f.aiming[1]),
+            length: f.length,
+            keys: f
+                .keys
+                .iter()
+                .map(|k| (k.time, k.buttons, k.turn_lr, k.turn_ud))
+                .collect(),
+        }
+    }
+}
+
+impl From<&files::CombatProfile> for CombatProfile {
+    fn from(c: &files::CombatProfile) -> CombatProfile {
+        let (b, a) = (&c.behavior, &c.alarm);
+        CombatProfile {
+            name: c.name.clone(),
+            behavior: [
+                b.long.clone(),
+                b.medium.clone(),
+                b.short.clone(),
+                b.medium_retreat.clone(),
+                b.long_retreat.clone(),
+            ],
+            short_range: c.short_range,
+            medium_range: c.medium_range,
+            melee_when: c.melee_when.clone(),
+            no_gun: c.no_gun.clone(),
+            pursuit_distance: c.pursuit_distance,
+            panic: [c.panic.melee, c.panic.gunfire, c.panic.sight, c.panic.hurt],
+            alarm: AlarmSettings {
+                find_distance: a.find_distance,
+                ignore_distance: a.ignore_enemy_distance,
+                chase_distance: a.chase_enemy_distance,
+                damage_threshold: a.damage_threshold as i32,
+                fight_ticks: a.fight_ticks,
+                attack_if_knocked_down: a.attack_if_knocked_down,
+            },
         }
     }
 }

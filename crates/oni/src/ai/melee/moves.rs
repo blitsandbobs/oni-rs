@@ -9,7 +9,7 @@ use glam::Vec3;
 
 use super::brain::{bearing, distance, relative_turned, Melee, Output, View};
 use super::geometry::{self, Attacker, Miss, Target};
-use super::profile::Move;
+use super::profile::{Move, RunIn};
 use super::tables::{
     self, Dir, MeleeState, ATTACKS, EVADES, MANEUVERS, POSITIONS, THROWS, TRANSITIONS,
 };
@@ -308,7 +308,7 @@ fn position(
     target: &View,
     out: &mut Output,
     index: usize,
-    run_in: Option<super::profile::RunIn>,
+    run_in: Option<RunIn>,
 ) -> Step {
     let p = &POSITIONS[index];
     let cur = body_state(me);
@@ -322,19 +322,7 @@ fn position(
     // keys held.)
     let jumping = cur.is_jumping() || me.airborne || me.motion.kind == ty::JUMP;
     if p.jump != tables::JumpKind::None && goal.is_jumping() && jumping {
-        if me.airborne && air_strike_ready(m, me, target, p) {
-            m.mv.state_index = p.states.len();
-            m.positioned = true;
-            return Step::Done;
-        }
-        if !me.airborne && cur == goal {
-            m.mv.delay_ticks += 1;
-            if m.mv.delay_ticks > MAX_RUN_IN_TICKS {
-                return Step::Abort;
-            }
-        }
-        out.held = m.mv.last_keys;
-        return Step::Going;
+        return keep_flying(m, me, target, p, cur == goal, out);
     }
     if cur == goal {
         // Running in: until the strike would connect from here.
@@ -345,48 +333,7 @@ fn position(
                 return Step::Abort;
             }
             if !in_reach_after_run_in(m, me, target) {
-                // Facing the target but not in reach: maybe this strike won't
-                // connect from any run-in (`AI2iMelee_Position_Update`).
-                if let (Some(r), Some(delay)) = (run_in, delay_distance(m, me, target)) {
-                    let touching = me.touching_character
-                        && distance(me, target) <= me.planning.0 + target.planning.0 + 1.0;
-                    if facing_delta(me, target, p.dir) < START_ANGLE
-                        && (delay < 0.0
-                            || delay > r.max + r.tolerance + ADDITIONAL_DELAY_TOLERANCE
-                            || touching)
-                    {
-                        return Step::Abort;
-                    }
-                }
-                // Running in along a clear way only.
-                let want = bearing(me, target) + p.dir.offset().unwrap_or(0.0);
-                let fearless = m.technique.is_some_and(|t| {
-                    m.quirks.fearless(
-                        m.profile.techniques[t].fearless,
-                        m.info[t].start.map_or(0, |s| s as u8),
-                    )
-                });
-                if !fearless
-                    && super::brain::steer(me, want) != Some(0.0)
-                    && super::brain::floor_probe(
-                        me,
-                        Vec3::new(want.sin(), 0.0, want.cos()),
-                        distance(me, target),
-                        super::brain::fall_danger(me),
-                    )
-                    .ledge
-                    .is_some()
-                {
-                    return Step::Abort;
-                }
-                let keys = cur.maintain_keys() | p.dir.keys();
-                m.mv.last_keys = keys;
-                out.held = if facing_delta(me, target, p.dir) > STANDING_TURN {
-                    0
-                } else {
-                    keys
-                };
-                return Step::Going;
+                return run_in_step(m, me, target, p, cur, run_in, out);
             }
         } else if p.can_wait_for_facing
             && m.mv.state_index + 1 == p.states.len()
@@ -417,6 +364,86 @@ fn position(
     // choice: the original waits there for good).
     let lying = cur == MeleeState::Prone;
     out.held = if facing_delta(me, target, p.dir) > STANDING_TURN && !lying {
+        0
+    } else {
+        keys
+    };
+    Step::Going
+}
+
+/// In the air on a jump-in: keep flying (holding jump for lift) until the
+/// strike would land soon enough, then strike; landed in the jump's stance
+/// (`settled`), not for ever.
+fn keep_flying(
+    m: &mut Melee,
+    me: &View,
+    target: &View,
+    p: &tables::PositionMove,
+    settled: bool,
+    out: &mut Output,
+) -> Step {
+    if me.airborne && air_strike_ready(m, me, target, p) {
+        m.mv.state_index = p.states.len();
+        m.positioned = true;
+        return Step::Done;
+    }
+    if !me.airborne && settled {
+        m.mv.delay_ticks += 1;
+        if m.mv.delay_ticks > MAX_RUN_IN_TICKS {
+            return Step::Abort;
+        }
+    }
+    out.held = m.mv.last_keys;
+    Step::Going
+}
+
+/// Running in, facing the target but not yet in reach: on along a clear
+/// way — unless this strike won't connect from any run-in
+/// (`AI2iMelee_Position_Update`).
+fn run_in_step(
+    m: &mut Melee,
+    me: &View,
+    target: &View,
+    p: &tables::PositionMove,
+    cur: MeleeState,
+    run_in: Option<RunIn>,
+    out: &mut Output,
+) -> Step {
+    // Facing the target but not in reach: maybe this strike won't
+    // connect from any run-in (`AI2iMelee_Position_Update`).
+    if let (Some(r), Some(delay)) = (run_in, delay_distance(m, me, target)) {
+        let touching = me.touching_character
+            && distance(me, target) <= me.planning.0 + target.planning.0 + 1.0;
+        if facing_delta(me, target, p.dir) < START_ANGLE
+            && (delay < 0.0 || delay > r.max + r.tolerance + ADDITIONAL_DELAY_TOLERANCE || touching)
+        {
+            return Step::Abort;
+        }
+    }
+    // Running in along a clear way only.
+    let want = bearing(me, target) + p.dir.offset().unwrap_or(0.0);
+    let fearless = m.technique.is_some_and(|t| {
+        m.quirks.fearless(
+            m.profile.techniques[t].fearless,
+            m.info[t].start.map_or(0, |s| s as u8),
+        )
+    });
+    if !fearless
+        && super::brain::steer(me, want) != Some(0.0)
+        && super::brain::floor_probe(
+            me,
+            Vec3::new(want.sin(), 0.0, want.cos()),
+            distance(me, target),
+            super::brain::fall_danger(me),
+        )
+        .ledge
+        .is_some()
+    {
+        return Step::Abort;
+    }
+    let keys = cur.maintain_keys() | p.dir.keys();
+    m.mv.last_keys = keys;
+    out.held = if facing_delta(me, target, p.dir) > STANDING_TURN {
         0
     } else {
         keys
