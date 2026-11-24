@@ -8,11 +8,12 @@ use glam::Vec3;
 
 use super::dodge::Dodge;
 use super::maneuver::{fan_with, AdvanceWay};
-use super::{Agent, Ctx, Flat, Goal, Look, MoveMode, COMBAT_PERIOD};
+use super::{Agent, Ctx, Flat, FreeGun, Goal, Look, MoveMode, COMBAT_PERIOD};
 use crate::ai::level::CombatProfile;
 use crate::ai::melee::brain::Melee;
 use crate::ai::perception::{Priority, Stimulus, Strength};
 use crate::ai::ranged::Targeting;
+use crate::ai::Pace;
 use crate::angle;
 use crate::anim::input::key;
 use crate::world::vocal;
@@ -421,88 +422,22 @@ impl Agent {
         }
     }
 
+    /// A tick of combat: keep track of the target, choose a primary movement
+    /// every 5 ticks, carry it out, dodge, and shoot.
     pub(super) fn combat_update(&mut self, cx: &mut Ctx) {
-        // The target.
-        let target = self.combat().target;
-        let alive = cx.others.get(target).is_some_and(|o| o.alive);
-        if !self.combat().target_dead && !alive {
-            self.target_died(cx);
-            if !matches!(self.goal, Goal::Combat(_)) {
-                return;
-            }
-        }
-        let target = self.combat().target;
-        // (Its body gone — deleted, or a corpse now: nothing to look at.)
-        if self.combat().target_dead && cx.others.get(target).is_none_or(|o| o.gone) {
-            self.return_to_job(true, true, cx);
+        let Some((target, target_feet)) = self.check_target(cx) else {
+            return;
+        };
+        if !self.boss_tick(cx) {
             return;
         }
-        let target_feet = cx.others.get(target).map_or(cx.feet, |o| o.feet);
-        // A super ninja: his clips' news; a fall takes his update over.
-        if self.ninja_mode().is_some() {
-            self.ninja_tick(cx);
-            if self.ninja_fell(cx) {
-                return;
-            }
-        }
-        if self.is_muro() {
-            self.muro_tick(cx);
-            let charging = self.muro_shield_charging();
-            if let Some(m) = self.combat().melee.as_mut() {
-                m.shield_charging = charging;
-            }
-        }
-        if self.combat().target_dead {
-            let (half, chance) = (self.class.investigate_body / 2, self.class.taunt_percent);
-            let roll = self.rng.next() % 100;
-            let standing = cx.standing;
-            let k = self.combat();
-            let mut taunt = false;
-            if k.primary != Primary::Advance && k.investigate > 0 {
-                k.investigate -= 1;
-                if k.taunt_enable && !k.done_taunt && standing && k.investigate < half {
-                    k.done_taunt = true;
-                    k.taunt_enable = false;
-                    taunt = roll < chance;
-                    // In any case, its check-body line.
-                    cx.perception.vocals.push(vocal::CHECK_BODY);
-                }
-            }
-            if taunt {
-                eprintln!("ai: {}: taunts", self.name);
-                self.press |= key::ACTION;
-            }
-            if self.combat().investigate == 0 {
-                self.return_to_job(true, true, cx);
-                return;
-            }
+        let fighting = if self.combat().target_dead {
+            self.investigate_body(cx)
         } else {
-            // In combat it knows where its target is.
-            let contact = self.combat().contact;
-            cx.perception.set_location(contact, target_feet);
-            // SHIPPED BALANCE (Q11, kept in both modes): losing sight of its
-            // target arms the class's lost-contact delay, but a debug `if (1)`
-            // in `AI2iCombat_CheckTarget` pursues on the very next tick
-            // anyway. The game's fights — and the level 1 training's combat
-            // demo, which stalls without it (#62) — rely on that.
-            if self.combat().lost_contact.is_some() {
-                self.exit(cx);
-                self.enter_pursuit(contact, cx);
-                return;
-            }
-        }
-
-        // Going for an alarm meanwhile: a target close enough keeps it
-        // fighting; one far enough off sends it back to the alarm.
-        if self.alarm_console.is_some() && !self.combat().target_dead {
-            let d = (target_feet - cx.feet).length();
-            let a = self.profile.alarm;
-            if d < a.chase_distance {
-                self.fight_timer = a.fight_ticks;
-            } else if d > a.ignore_distance {
-                self.alarm_setup(None, cx);
-                return;
-            }
+            self.keep_track(target_feet, cx)
+        };
+        if !fighting || !self.alarm_or_fight(target_feet, cx) {
+            return;
         }
 
         // Every 5 ticks: choose a primary movement.
@@ -516,18 +451,7 @@ impl Agent {
         if primary != Primary::Melee {
             cx.fights.leave(cx.me);
         }
-        let dist = (target_feet - cx.feet).with_y_zero().length();
-        // It looks at its target's middle (`AI2rMovement_LookAtCharacter`),
-        // but not while it lies dazed (`AI2cCombatMessage_Fallen`: it stops
-        // aiming) — else, eyes on the floor, it looks away from its target.
-        let k = self.combat();
-        let dazed = cx.fallen
-            && (k.daze.is_some_and(|n| n > 0) || k.melee.as_ref().is_some_and(|m| m.daze > 0));
-        self.look = match cx.others.get(target) {
-            _ if dazed => Look::None,
-            Some(o) => Look::At(o.pelvis),
-            None => Look::At(target_feet),
-        };
+        self.look_at_target(target, target_feet, cx);
         // (Secondary movement: the modifiers are made again each tick.)
         self.modifiers.clear();
         self.modifier_avoid = None;
@@ -543,22 +467,7 @@ impl Agent {
                     }
                 }
             }
-            Primary::Advance => {
-                let (min, _) = self.combat().advance;
-                match self.combat().advance_way {
-                    // (Toward where the target is now, along the way the
-                    // check found clear.)
-                    // (Not on into the target before the next check.)
-                    Some(AdvanceWay::Steer(_)) if dist <= AI2_ADVANCE_STOP => self.halt(),
-                    Some(AdvanceWay::Steer(heading)) => {
-                        self.nav = None;
-                        self.dest = None;
-                        let weight = self.combat().advance_weight;
-                        self.modifier(heading, weight, pace);
-                    }
-                    _ => self.advance_move(target_feet, min.max(AI2_ADVANCE_STOP), cx),
-                }
-            }
+            Primary::Advance => self.advance(target_feet, pace, cx),
             Primary::Retreat => {
                 // Away along the clear way the check found (path halted).
                 self.halt();
@@ -572,78 +481,219 @@ impl Agent {
                 self.halt();
                 self.press |= key::FORWARD;
             }
-            Primary::Gun => {
-                let k = self.combat();
-                let gun = k
-                    .gun_target
-                    .and_then(|g| cx.guns.iter().find(|f| f.index == g))
-                    .copied();
-                // Rolling or sliding for it: no new clip, just aim at it
-                // (and take it when it is near).
-                if self.combat().gun_running && cx.body.can_pickup {
-                    self.halt();
-                    if let Some(f) = gun {
-                        if f.at.with_y_zero().distance(cx.feet.with_y_zero()) < 16.0 {
-                            self.want_pickup = Some(f.index);
-                        }
-                    }
-                } else {
-                    match gun {
-                        Some(f)
-                            if f.at.with_y_zero().distance(cx.feet.with_y_zero()) <= GUN_REACH =>
-                        {
-                            self.halt();
-                            self.want_pickup = Some(f.index);
-                        }
-                        Some(f) => {
-                            if self.path_failed() {
-                                // Out of reach: remember it, find another.
-                                let k = self.combat();
-                                k.unreachable.push(f.index);
-                                k.gun_target = None;
-                            } else if self.nav.is_none() || self.arrived(cx) {
-                                self.go_to(f.at, 8.0, true, None, cx);
-                            }
-                        }
-                        None => self.halt(),
-                    }
-                }
-            }
+            Primary::Gun => self.go_for_gun(cx),
         }
-        // Dodging (`AI2rManeuver_ApplyDodge`): a clear way near the dodge's,
-        // 20 out, ±8.75° at a time, at three times its weight; and the way
-        // not to go while it weighs over half. (Not in melee: the melee AI
-        // moves itself.)
-        let dodge = self
-            .combat()
-            .dodge
-            .filter(|_| primary != Primary::Melee && primary != Primary::GetUp && !cx.fallen);
-        if let Some((heading, weight)) = dodge {
-            let from = cx.feet + Vec3::Y * 2.0;
-            let way = angle::yaw_of(heading);
-            if let Some((h, _)) = fan_with(way, from, 20.0, (35.0 * PI / 180.0) / 4.0, 4, cx) {
-                self.modifier(h, 3.0 * weight, pace);
-            }
-            if weight > 0.5 {
-                self.modifier_avoid = self.combat().dodge_avoid.map(|(_, a)| a);
-            }
+        if primary != Primary::Melee && primary != Primary::GetUp && !cx.fallen {
+            self.apply_dodge(pace, cx);
         }
         // Knocked down, a boss reacts (`AI2cCombatMessage_Fallen`).
         if cx.fallen && self.boss_mode().is_some() {
             self.barabbas_fallen(cx);
         }
-        // Lying down outside melee: dazed a while, then get up.
         if primary != Primary::Melee {
-            let (lo, hi) = cx.daze;
-            let roll = lo + self.rng.next() % hi.saturating_sub(lo).max(1);
-            let fallen = cx.fallen;
-            let k = self.combat();
-            k.daze = match (fallen, k.daze) {
-                (false, _) => None,
-                (true, None) => Some(roll),
-                (true, Some(n)) => Some(n.saturating_sub(1)),
-            };
+            self.count_daze(cx);
         }
         self.shoot(target, cx);
+    }
+
+    /// The target and where it stands — none if it left combat: its target
+    /// died and it has nothing more to fight, or the body is gone (deleted,
+    /// or a corpse now: nothing to look at).
+    fn check_target(&mut self, cx: &mut Ctx) -> Option<(usize, Vec3)> {
+        let target = self.combat().target;
+        let alive = cx.others.get(target).is_some_and(|o| o.alive);
+        if !self.combat().target_dead && !alive {
+            self.target_died(cx);
+            if !matches!(self.goal, Goal::Combat(_)) {
+                return None;
+            }
+        }
+        let target = self.combat().target;
+        if self.combat().target_dead && cx.others.get(target).is_none_or(|o| o.gone) {
+            self.return_to_job(true, true, cx);
+            return None;
+        }
+        Some((target, cx.others.get(target).map_or(cx.feet, |o| o.feet)))
+    }
+
+    /// A boss's own tick: a super ninja's clips' news (false if a fall takes
+    /// his update over), Mutant Muro's shield.
+    fn boss_tick(&mut self, cx: &mut Ctx) -> bool {
+        if self.ninja_mode().is_some() {
+            self.ninja_tick(cx);
+            if self.ninja_fell(cx) {
+                return false;
+            }
+        }
+        if self.is_muro() {
+            self.muro_tick(cx);
+            let charging = self.muro_shield_charging();
+            if let Some(m) = self.combat().melee.as_mut() {
+                m.shield_charging = charging;
+            }
+        }
+        true
+    }
+
+    /// Its target dead: it looks at the body a while — maybe taunting over
+    /// it — then goes back to its job (false then).
+    fn investigate_body(&mut self, cx: &mut Ctx) -> bool {
+        let (half, chance) = (self.class.investigate_body / 2, self.class.taunt_percent);
+        let roll = self.rng.next() % 100;
+        let standing = cx.standing;
+        let k = self.combat();
+        let mut taunt = false;
+        if k.primary != Primary::Advance && k.investigate > 0 {
+            k.investigate -= 1;
+            if k.taunt_enable && !k.done_taunt && standing && k.investigate < half {
+                k.done_taunt = true;
+                k.taunt_enable = false;
+                taunt = roll < chance;
+                // In any case, its check-body line.
+                cx.perception.vocals.push(vocal::CHECK_BODY);
+            }
+        }
+        if taunt {
+            eprintln!("ai: {}: taunts", self.name);
+            self.press |= key::ACTION;
+        }
+        if self.combat().investigate == 0 {
+            self.return_to_job(true, true, cx);
+            return false;
+        }
+        true
+    }
+
+    /// In combat it knows where its target is; having lost it, it pursues
+    /// (false then).
+    fn keep_track(&mut self, target_feet: Vec3, cx: &mut Ctx) -> bool {
+        let contact = self.combat().contact;
+        cx.perception.set_location(contact, target_feet);
+        // SHIPPED BALANCE (Q11, kept in both modes): losing sight of its
+        // target arms the class's lost-contact delay, but a debug `if (1)`
+        // in `AI2iCombat_CheckTarget` pursues on the very next tick
+        // anyway. The game's fights — and the level 1 training's combat
+        // demo, which stalls without it (#62) — rely on that.
+        if self.combat().lost_contact.is_some() {
+            self.exit(cx);
+            self.enter_pursuit(contact, cx);
+            return false;
+        }
+        true
+    }
+
+    /// Going for an alarm meanwhile: a target close enough keeps it
+    /// fighting; one far enough off sends it back to the alarm (false then).
+    fn alarm_or_fight(&mut self, target_feet: Vec3, cx: &mut Ctx) -> bool {
+        if self.alarm_console.is_none() || self.combat().target_dead {
+            return true;
+        }
+        let d = (target_feet - cx.feet).length();
+        let a = self.profile.alarm;
+        if d < a.chase_distance {
+            self.fight_timer = a.fight_ticks;
+        } else if d > a.ignore_distance {
+            self.alarm_setup(None, cx);
+            return false;
+        }
+        true
+    }
+
+    /// It looks at its target's middle (`AI2rMovement_LookAtCharacter`),
+    /// but not while it lies dazed (`AI2cCombatMessage_Fallen`: it stops
+    /// aiming) — else, eyes on the floor, it looks away from its target.
+    fn look_at_target(&mut self, target: usize, target_feet: Vec3, cx: &Ctx) {
+        let k = self.combat();
+        let dazed = cx.fallen
+            && (k.daze.is_some_and(|n| n > 0) || k.melee.as_ref().is_some_and(|m| m.daze > 0));
+        self.look = match cx.others.get(target) {
+            _ if dazed => Look::None,
+            Some(o) => Look::At(o.pelvis),
+            None => Look::At(target_feet),
+        };
+    }
+
+    /// Advancing: along the way the check found clear, toward where the
+    /// target is now — but not on into it before the next check — or by a
+    /// route.
+    fn advance(&mut self, target_feet: Vec3, pace: Pace, cx: &Ctx) {
+        let dist = (target_feet - cx.feet).with_y_zero().length();
+        let (min, _) = self.combat().advance;
+        match self.combat().advance_way {
+            Some(AdvanceWay::Steer(_)) if dist <= AI2_ADVANCE_STOP => self.halt(),
+            Some(AdvanceWay::Steer(heading)) => {
+                self.nav = None;
+                self.dest = None;
+                let weight = self.combat().advance_weight;
+                self.modifier(heading, weight, pace);
+            }
+            _ => self.advance_move(target_feet, min.max(AI2_ADVANCE_STOP), cx),
+        }
+    }
+
+    /// Going for a gun: rolling or sliding for it (no new clip, just aim at
+    /// it, and take it when it is near), or walking to it and bending for
+    /// it — one it can't reach it remembers, to find another.
+    fn go_for_gun(&mut self, cx: &Ctx) {
+        let k = self.combat();
+        let gun = k
+            .gun_target
+            .and_then(|g| cx.guns.iter().find(|f| f.index == g))
+            .copied();
+        let flat_dist = |f: &FreeGun| f.at.with_y_zero().distance(cx.feet.with_y_zero());
+        if k.gun_running && cx.body.can_pickup {
+            self.halt();
+            if let Some(f) = gun.filter(|f| flat_dist(f) < 16.0) {
+                self.want_pickup = Some(f.index);
+            }
+            return;
+        }
+        match gun {
+            Some(f) if flat_dist(&f) <= GUN_REACH => {
+                self.halt();
+                self.want_pickup = Some(f.index);
+            }
+            Some(f) => {
+                if self.path_failed() {
+                    let k = self.combat();
+                    k.unreachable.push(f.index);
+                    k.gun_target = None;
+                } else if self.nav.is_none() || self.arrived(cx) {
+                    self.go_to(f.at, 8.0, true, None, cx);
+                }
+            }
+            None => self.halt(),
+        }
+    }
+
+    /// Dodging (`AI2rManeuver_ApplyDodge`): a clear way near the dodge's,
+    /// 20 out, ±8.75° at a time, at three times its weight; and the way not
+    /// to go while it weighs over half. (Not in melee: the melee AI moves
+    /// itself.)
+    fn apply_dodge(&mut self, pace: Pace, cx: &Ctx) {
+        let Some((heading, weight)) = self.combat().dodge else {
+            return;
+        };
+        let from = cx.feet + Vec3::Y * 2.0;
+        let way = angle::yaw_of(heading);
+        if let Some((h, _)) = fan_with(way, from, 20.0, (35.0 * PI / 180.0) / 4.0, 4, cx) {
+            self.modifier(h, 3.0 * weight, pace);
+        }
+        if weight > 0.5 {
+            self.modifier_avoid = self.combat().dodge_avoid.map(|(_, a)| a);
+        }
+    }
+
+    /// Lying down outside melee: dazed a while, then get up.
+    fn count_daze(&mut self, cx: &Ctx) {
+        let (lo, hi) = cx.daze;
+        let roll = lo + self.rng.next() % hi.saturating_sub(lo).max(1);
+        let fallen = cx.fallen;
+        let k = self.combat();
+        k.daze = match (fallen, k.daze) {
+            (false, _) => None,
+            (true, None) => Some(roll),
+            (true, Some(n)) => Some(n.saturating_sub(1)),
+        };
     }
 }
