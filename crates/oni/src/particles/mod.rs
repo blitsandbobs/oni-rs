@@ -386,6 +386,15 @@ pub struct System {
     scratch_vars: Vec<Val>,
 }
 
+/// What an update's steps remember from one to the next: the last
+/// collision (not to hit the same thing again at once), and the emitter
+/// that fired last (two firing at the same moment step on a tick).
+#[derive(Default)]
+struct StepMemory {
+    last_hit: Option<(bool, u32, f64)>,
+    last_emitter: Option<usize>,
+}
+
 /// The outcome of running an action list.
 #[derive(Default, Clone, Copy)]
 struct Outcome {
@@ -838,9 +847,37 @@ impl System {
         }
         let classes = self.classes.clone();
         let c = &classes.list[p.class];
-        // Lock to the linked particle: a broken link sends BrokenLink.
+        let t = p.time;
+        if self.follow_links(&mut p, h, c, host) {
+            self.die(p, h, t, host);
+            return;
+        }
+        let mut memory = StepMemory::default();
+        while p.time < final_t - 0.001 {
+            if let Some(t) = self.step(&mut p, h, c, final_t, &mut memory, host) {
+                self.die(p, h, t, host);
+                return;
+            }
+        }
+        p.time = final_t;
+        p.tick = tick;
+        self.put(h, p);
+    }
+
+    /// Its links checked: locked to the linked particle (where it is now),
+    /// or a contrail's link gone (`P3rDisplayClass_Contrail`, as it draws:
+    /// here, each tick). A broken link sends BrokenLink; true if that
+    /// killed it.
+    fn follow_links(
+        &mut self,
+        p: &mut Particle,
+        h: Handle,
+        c: &Class,
+        host: &mut dyn Host,
+    ) -> bool {
+        let mut broken = false;
         if c.has(cflag::LOCK_TO_LINKED) && p.link.is_some() {
-            match self.linked_position(&p) {
+            match self.linked_position(p) {
                 Some(at) => {
                     p.position = at;
                     p.offset = Vec3::ZERO;
@@ -848,164 +885,196 @@ impl System {
                 }
                 None => {
                     p.link = None;
-                    let t = p.time;
                     if self
-                        .run(&mut p, h, Event::at(event::BROKEN_LINK, t), host)
+                        .run(p, h, Event::at(event::BROKEN_LINK, p.time), host)
                         .dead
                     {
-                        self.die(p, h, t, host);
-                        return;
+                        return true;
                     }
                 }
             }
         }
-        // A contrail's link gone (`P3rDisplayClass_Contrail`, as it draws:
-        // here, each tick): broken, and BrokenLink sent.
         if c.sprite_type.is_contrail() && !c.contrail_emitter {
             if let Some(l) = p.link {
-                let gone = self
+                broken = self
                     .get(l)
                     .is_none_or(|q| q.flags & pflag::BREAK_LINKS_TO_ME != 0);
-                if gone {
-                    p.link = None;
-                    let t = p.time;
-                    if self
-                        .run(&mut p, h, Event::at(event::BROKEN_LINK, t), host)
-                        .dead
-                    {
-                        self.die(p, h, t, host);
-                        return;
-                    }
+            }
+        }
+        if broken {
+            p.link = None;
+            return self
+                .run(p, h, Event::at(event::BROKEN_LINK, p.time), host)
+                .dead;
+        }
+        false
+    }
+
+    /// One step of an update: to the next emission, collision or the end
+    /// of the update, whichever comes first — the update list run over it,
+    /// the lifetime counted, the orientation turned to the velocity, the
+    /// emitter fired or the collision's event sent. The time it died, if
+    /// it did.
+    fn step(
+        &mut self,
+        p: &mut Particle,
+        h: Handle,
+        c: &Class,
+        final_t: f64,
+        memory: &mut StepMemory,
+        host: &mut dyn Host,
+    ) -> Option<f64> {
+        let cur = p.time;
+        let (mut run_t, mut emit) = self.next_emission(p, c, cur, final_t);
+        // Collision along the step; a hit ends the step there and cancels
+        // its emission.
+        let mut hit = None;
+        if (c.has(cflag::COLLIDE_ENV) || c.has(cflag::COLLIDE_CHAR))
+            && p.flags & (pflag::STOPPED | pflag::CHOP) == 0
+        {
+            hit = self.check_collision(p, c, cur, run_t, &mut memory.last_hit, host);
+            if let Some(k) = &hit {
+                run_t = k.t;
+                emit = None;
+            }
+        }
+        let dt = (run_t - cur) as f32;
+        // The update list.
+        let update = Event {
+            ev: event::UPDATE,
+            t: cur,
+            dt,
+            hit,
+            expect_collision: hit.is_some(),
+        };
+        if self.run(p, h, update, host).dead {
+            return Some(run_t);
+        }
+        if self.count_lifetime(p, h, c, dt, run_t, host) {
+            return Some(run_t);
+        }
+        // Orient to velocity.
+        if c.has(cflag::ORIENTATION)
+            && c.has(cflag::VELOCITY)
+            && p.flags & pflag::ORIENT_TO_VELOCITY != 0
+            && p.flags & pflag::VELOCITY_CHANGED != 0
+            && p.velocity.length_squared() > 1e-12
+        {
+            p.orientation = emit::basis(p.velocity, p.orientation.z_axis);
+        }
+        if let Some(e) = emit {
+            self.emit_due(p, h, c, e, run_t, host);
+        }
+        if let Some(k) = hit {
+            if self.collision_event(p, h, k, run_t, host) {
+                return Some(run_t);
+            }
+        }
+        // (A bounce may have set the time back to the hit.)
+        let mut next = run_t.max(p.time.min(run_t));
+        if next - cur < 1e-4 && emit.is_some() && memory.last_emitter == emit {
+            next += 1.0 / HZ;
+        }
+        memory.last_emitter = emit;
+        p.time = next;
+        None
+    }
+
+    /// Which emitter fires next before `end`, and when (none: the step runs
+    /// to `end`).
+    fn next_emission(
+        &mut self,
+        p: &Particle,
+        c: &Class,
+        cur: f64,
+        end: f64,
+    ) -> (f64, Option<usize>) {
+        let (mut run_t, mut emit) = (end, None);
+        for (e, def) in c.emitters.iter().enumerate() {
+            if let Some(t) = self.check_emitter(p, e, def, cur, run_t) {
+                if t < run_t {
+                    run_t = t;
+                    emit = Some(e);
                 }
             }
         }
-        let mut last_hit: Option<(bool, u32, f64)> = None;
-        let mut last_emitter = None;
-        while p.time < final_t - 0.001 {
-            let cur = p.time;
-            let mut run_t = final_t;
-            // Which emitter fires next, if any before the step's end.
-            let mut emit = None;
-            for (e, def) in c.emitters.iter().enumerate() {
-                if let Some(t) = self.check_emitter(&p, e, def, cur, run_t) {
-                    if t < run_t {
-                        run_t = t;
-                        emit = Some(e);
-                    }
-                }
-            }
-            // Collision along the step; a hit ends the step there and
-            // cancels its emission.
-            let mut hit = None;
-            if (c.has(cflag::COLLIDE_ENV) || c.has(cflag::COLLIDE_CHAR))
-                && p.flags & (pflag::STOPPED | pflag::CHOP) == 0
-            {
-                hit = self.check_collision(&p, c, cur, run_t, &mut last_hit, host);
-                if let Some(k) = &hit {
-                    run_t = k.t;
-                    emit = None;
-                }
-            }
-            let dt = (run_t - cur) as f32;
-            // The update list.
-            let out = self.run(
-                &mut p,
-                h,
-                Event {
-                    ev: event::UPDATE,
-                    t: cur,
-                    dt,
-                    hit,
-                    expect_collision: hit.is_some(),
-                },
-                host,
-            );
-            if out.dead {
-                self.die(p, h, run_t, host);
-                return;
-            }
-            // Lifetime.
-            if p.lifetime != 0.0 {
-                p.lifetime -= dt;
-                if p.lifetime < 1.0 / HZ as f32 {
-                    p.lifetime = 0.0;
-                    if p.flags & (pflag::FADE_OUT | pflag::CHOP) != 0
-                        || c.events[event::LIFETIME].is_empty()
-                    {
-                        self.die(p, h, run_t, host);
-                        return;
-                    }
-                    if self
-                        .run(&mut p, h, Event::at(event::LIFETIME, run_t), host)
-                        .dead
-                    {
-                        self.die(p, h, run_t, host);
-                        return;
-                    }
-                }
-            }
-            // Orient to velocity.
-            if c.has(cflag::ORIENTATION)
-                && c.has(cflag::VELOCITY)
-                && p.flags & pflag::ORIENT_TO_VELOCITY != 0
-                && p.flags & pflag::VELOCITY_CHANGED != 0
-                && p.velocity.length_squared() > 1e-12
-            {
-                p.orientation = emit::basis(p.velocity, p.orientation.z_axis);
-            }
-            // Emission.
-            if let Some(e) = emit {
-                p.time = run_t;
-                self.emit(&mut p, h, e, run_t, 1, host);
-                let def = &c.emitters[e];
-                let st = &mut p.emitters[e];
-                if st.count != DISABLED && def.flags & class::eflag::INCREASE_COUNT != 0 {
-                    st.count += 1;
-                    if st.count >= def.limit && def.flags & class::eflag::DEACTIVATE_AT_LIMIT != 0 {
-                        st.count = DISABLED;
-                    } else if st.count == DISABLED {
-                        st.count = 0;
-                    }
-                }
-                st.last_time = run_t;
-            }
-            // The collision's own event.
-            if let Some(k) = hit {
-                let ev = if p.flags & pflag::EXPLODE_ON_CONTACT != 0 {
-                    event::EXPLODE
-                } else if k.env {
-                    event::COLLIDE_ENV
-                } else {
-                    event::COLLIDE_CHAR
-                };
-                if self
-                    .run(
-                        &mut p,
-                        h,
-                        Event {
-                            hit: Some(k),
-                            expect_collision: true,
-                            ..Event::at(ev, run_t)
-                        },
-                        host,
-                    )
-                    .dead
-                {
-                    self.die(p, h, run_t, host);
-                    return;
-                }
-            }
-            // (A bounce may have set the time back to the hit.)
-            let mut next = run_t.max(p.time.min(run_t));
-            if next - cur < 1e-4 && emit.is_some() && last_emitter == emit {
-                next += 1.0 / HZ;
-            }
-            last_emitter = emit;
-            p.time = next;
+        (run_t, emit)
+    }
+
+    /// Its lifetime counted down by `dt`; run out, it dies (fading or
+    /// chopped, or with no lifetime list) or runs its lifetime list. True
+    /// if it died.
+    fn count_lifetime(
+        &mut self,
+        p: &mut Particle,
+        h: Handle,
+        c: &Class,
+        dt: f32,
+        run_t: f64,
+        host: &mut dyn Host,
+    ) -> bool {
+        if p.lifetime == 0.0 {
+            return false;
         }
-        p.time = final_t;
-        p.tick = tick;
-        self.put(h, p);
+        p.lifetime -= dt;
+        if p.lifetime >= 1.0 / HZ as f32 {
+            return false;
+        }
+        p.lifetime = 0.0;
+        if p.flags & (pflag::FADE_OUT | pflag::CHOP) != 0 || c.events[event::LIFETIME].is_empty() {
+            return true;
+        }
+        self.run(p, h, Event::at(event::LIFETIME, run_t), host).dead
+    }
+
+    /// Emitter `e` fires once at `run_t`, and counts it.
+    fn emit_due(
+        &mut self,
+        p: &mut Particle,
+        h: Handle,
+        c: &Class,
+        e: usize,
+        run_t: f64,
+        host: &mut dyn Host,
+    ) {
+        p.time = run_t;
+        self.emit(p, h, e, run_t, 1, host);
+        let def = &c.emitters[e];
+        let st = &mut p.emitters[e];
+        if st.count != DISABLED && def.flags & class::eflag::INCREASE_COUNT != 0 {
+            st.count += 1;
+            if st.count >= def.limit && def.flags & class::eflag::DEACTIVATE_AT_LIMIT != 0 {
+                st.count = DISABLED;
+            } else if st.count == DISABLED {
+                st.count = 0;
+            }
+        }
+        st.last_time = run_t;
+    }
+
+    /// The collision's own event: explode (set to on contact), or collided
+    /// with the level or a character. True if that killed it.
+    fn collision_event(
+        &mut self,
+        p: &mut Particle,
+        h: Handle,
+        k: Collision,
+        run_t: f64,
+        host: &mut dyn Host,
+    ) -> bool {
+        let ev = if p.flags & pflag::EXPLODE_ON_CONTACT != 0 {
+            event::EXPLODE
+        } else if k.env {
+            event::COLLIDE_ENV
+        } else {
+            event::COLLIDE_CHAR
+        };
+        let e = Event {
+            hit: Some(k),
+            expect_collision: true,
+            ..Event::at(ev, run_t)
+        };
+        self.run(p, h, e, host).dead
     }
 
     /// When emitter `e` next fires, if it is on.
