@@ -176,7 +176,14 @@ pub struct Decals {
     /// The ring's blocks, oldest first (a freed one keeps its place), and
     /// the newest's place and size (none after wrapping).
     ring: VecDeque<Block>,
-    newest: Option<(u32, u32)>,
+    newest: Option<Allocation>,
+}
+
+/// A block of the ring's memory: where it starts, how big it is.
+#[derive(Clone, Copy, Debug)]
+struct Allocation {
+    address: u32,
+    size: u32,
 }
 
 impl Decals {
@@ -208,7 +215,7 @@ impl Decals {
         let size = (size + 3) & !3;
         let mut purged = Vec::new();
         loop {
-            let address = self.newest.map_or(0, |(a, s)| a + s);
+            let address = self.newest.map_or(0, |n| n.address + n.size);
             while let Some(b) = self.ring.front() {
                 if !(self.ring.len() >= BLOCKS
                     || (address <= b.address && address + size > b.address))
@@ -226,7 +233,7 @@ impl Decals {
                 address,
                 owner: None,
             });
-            self.newest = Some((address, size));
+            self.newest = Some(Allocation { address, size });
             return (address, purged);
         }
     }

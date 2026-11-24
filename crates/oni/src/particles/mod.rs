@@ -312,7 +312,7 @@ pub trait Host {
         _surface: bool,
         _radius: f32,
         _r: [f32; 3],
-    ) -> Option<(Rc<Cell<Mat4>>, Vec3, Option<Mat3>)> {
+    ) -> Option<BodyPoint> {
         None
     }
     /// Character `who`'s body part `part`, as a matrix that follows it (for
@@ -360,13 +360,29 @@ pub struct System {
     scratch_vars: Vec<Val>,
 }
 
+/// The last collision: with the level (or a character), which, when.
+#[derive(Clone, Copy)]
+struct LastHit {
+    env: bool,
+    id: u32,
+    t: f64,
+}
+
 /// What an update's steps remember from one to the next: the last
 /// collision (not to hit the same thing again at once), and the emitter
 /// that fired last (two firing at the same moment step on a tick).
 #[derive(Default)]
 struct StepMemory {
-    last_hit: Option<(bool, u32, f64)>,
+    last_hit: Option<LastHit>,
     last_emitter: Option<usize>,
+}
+
+/// A point on a body to emit from: the part's following matrix, the point
+/// in its space, and (on the surface) the way out there.
+pub struct BodyPoint {
+    pub matrix: Rc<Cell<Mat4>>,
+    pub at: Vec3,
+    pub out: Option<Mat3>,
 }
 
 /// The damage a particle deals (`WPrHitChar`, `WPrBlast`): its type
@@ -1155,7 +1171,7 @@ impl System {
         c: &Class,
         cur: f64,
         run_t: f64,
-        last_hit: &mut Option<(bool, u32, f64)>,
+        last_hit: &mut Option<LastHit>,
         host: &mut dyn Host,
     ) -> Option<Collision> {
         let dt = run_t - cur;
@@ -1220,7 +1236,7 @@ impl System {
         }
         let mut k = best?;
         // One hit on the same thing per tick.
-        if let Some((env, id, t)) = *last_hit {
+        if let Some(LastHit { env, id, t }) = *last_hit {
             if env == k.env && id == k.id && k.t < t + 1.0 / HZ {
                 k.t = t + 1.0 / HZ;
                 if k.t > run_t {
@@ -1228,7 +1244,11 @@ impl System {
                 }
             }
         }
-        *last_hit = Some((k.env, k.id, k.t));
+        *last_hit = Some(LastHit {
+            env: k.env,
+            id: k.id,
+            t: k.t,
+        });
         k.normal = if k.normal.length_squared() > 1e-12 {
             k.normal.normalize()
         } else {

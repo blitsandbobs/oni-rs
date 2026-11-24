@@ -8,7 +8,7 @@ use std::rc::Rc;
 use glam::{Mat3, Mat4, Vec3};
 
 use super::class::{self, cflag, eflag, Direction, Link, Orient, Position};
-use super::{Handle, Host, Particle, System, HZ};
+use super::{BodyPoint, Handle, Host, Particle, System, HZ};
 
 /// An orthonormal frame with `dir` as forward (Y) and `up` as the up hint
 /// (Z); falls back to world up, then world Z, when they are parallel.
@@ -463,7 +463,10 @@ impl System {
         let rot = b.parent_orient.unwrap_or(Mat3::IDENTITY);
         let mut m3 = b.applied.map(Mat3::from_mat4);
         let mut off = rot * s.offset;
-        if let Some((cell, at, _)) = &s.body {
+        if let Some(BodyPoint {
+            matrix: cell, at, ..
+        }) = &s.body
+        {
             if cc.has(cflag::DYNAMIC_MATRIX) {
                 child.matrix = Some(cell.clone());
                 m3 = None;
@@ -506,7 +509,7 @@ impl System {
         // Orientation: on the body's surface, the way out there (through the
         // part's matrix unless riding it); else built from the kinds.
         if cc.has(cflag::ORIENTATION) {
-            child.orientation = match s.body.as_ref().and_then(|b| b.2) {
+            child.orientation = match s.body.as_ref().and_then(|b| b.out) {
                 Some(o) => m3.map_or(o, |m| m * o),
                 None => {
                     let po = b.parent_orient.map(|o| m3.map_or(o, |m| m * o));
@@ -529,9 +532,6 @@ impl System {
         child
     }
 }
-
-/// A point on a body to emit from (see [`Host::body_point`]).
-type BodyPoint = (Rc<Cell<Mat4>>, Vec3, Option<Mat3>);
 
 /// One burst being emitted: from emitter `e` (its definition), the parent's
 /// class and the child's, how many, the attractors it emits toward (and

@@ -26,7 +26,7 @@ use crate::app::game::Persist;
 use crate::audio::anim_sounds::AnimSounds;
 use crate::audio::Audio;
 use crate::particles;
-use crate::particles::{CharHit, Damage, DirectHit, EnvHit, Explosion, Host, Target};
+use crate::particles::{BodyPoint, CharHit, Damage, DirectHit, EnvHit, Explosion, Host, Target};
 use crate::quirks::Quirks;
 use crate::render::texanim;
 use crate::render::texanim::TexAnim;
@@ -525,10 +525,14 @@ impl Host for ShotHost<'_> {
         surface: bool,
         radius: f32,
         r: [f32; 3],
-    ) -> Option<(Rc<Cell<Mat4>>, Vec3, Option<Mat3>)> {
+    ) -> Option<BodyPoint> {
         let f = self.fighters.get_mut(who).filter(|f| !f.gone)?;
-        let (part, point, out) = f.body_point(surface, radius, r)?;
-        Some((f.part_matrix(part)?, point, out))
+        let (part, at, out) = f.body_point(surface, radius, r)?;
+        Some(BodyPoint {
+            matrix: f.part_matrix(part)?,
+            at,
+            out,
+        })
     }
 
     fn struck_quad(&mut self, point: Vec3, normal: Vec3) -> Option<u32> {
