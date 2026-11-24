@@ -117,6 +117,16 @@ impl Default for Difficulty {
     }
 }
 
+/// The fight around the melee AI this tick: the time, every fighter's feet
+/// by index (for spacing around other attackers), the difficulty and quirks.
+#[derive(Clone, Copy)]
+pub struct Arena<'a> {
+    pub now: i64,
+    pub positions: &'a [Vec3],
+    pub difficulty: Difficulty,
+    pub quirks: Quirks,
+}
+
 /// What the AI does this tick.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Output {
@@ -295,84 +305,21 @@ impl Melee {
     }
 
     /// One tick of melee for `me` against `target`.
-    /// `positions`: every fighter's feet, by index (for spacing around
-    /// other attackers).
-    #[allow(clippy::too_many_arguments)]
-    pub fn think(
-        &mut self,
-        me: &View,
-        target: &View,
-        fights: &mut Fights,
-        now: i64,
-        positions: &[Vec3],
-        difficulty: Difficulty,
-        quirks: Quirks,
-    ) -> Output {
-        self.now = now;
-        self.difficulty = difficulty;
-        self.quirks = quirks;
-        if self.info.is_empty() {
-            // Planned with the profile's class (`AI2rMelee_PrepareForUse`),
-            // else the fighter's own.
-            let plan = self.profile.plan.get().cloned().unwrap_or_else(|| {
-                Rc::new(super::profile::Planning {
-                    coll: me.motion.coll.clone(),
-                    tuning: me.motion.tuning,
-                })
-            });
-            self.info = self
-                .profile
-                .techniques
-                .iter()
-                .map(|t| tech_info(t, &plan.coll))
-                .collect();
-            self.jumps = Jumps::of(&plan.coll, plan.tuning);
-            self.planned = Some(plan);
-        }
-        if !me.alive || me.motion.dying || reaction::is_victim(me.motion.kind) {
-            // Hit (or dead): the plan is off.
-            self.drop_technique();
-            self.blocking = None;
-            fights.release(me.index);
+    pub fn think(&mut self, me: &View, target: &View, fights: &mut Fights, arena: Arena) -> Output {
+        self.now = arena.now;
+        self.difficulty = arena.difficulty;
+        self.quirks = arena.quirks;
+        self.prepare(me);
+        if !self.engaged(me, target, fights) || self.lies_dazed(me, fights) {
             return Output::default();
         }
-        if !target.alive {
-            fights.leave(me.index);
-            self.drop_technique();
-            return Output::default();
-        }
-        fights.join(me.index, target.index);
-
-        // Knocked down: lie dazed a while (only counting while down).
-        if me.fallen() {
-            if !self.dazed_this_time {
-                self.dazed_this_time = true;
-                let (lo, hi) = self.daze_range;
-                self.daze = lo + self.random() % (hi - lo).max(1);
-                fights.release(me.index);
-            }
-            if self.daze > 0 {
-                self.daze -= 1;
-                return Output::default();
-            }
-        } else {
-            self.dazed_this_time = false;
-        }
-
         self.ahead = None;
         let mut out = Output {
             face: Some(bearing(me, target)),
             ..Output::default()
         };
-
-        // Holding a block until the attack's strikes are over.
-        if let Some(b) = self.blocking {
-            let still = attack_id(target) == Some(b.attack) && target.motion.frame <= b.last_strike;
-            if still {
-                out.held = b.keys;
-                return out;
-            }
-            self.blocking = None;
+        if self.holds_block(target, &mut out) {
+            return out;
         }
 
         // Step the current move.
@@ -386,30 +333,124 @@ impl Melee {
         if busy {
             return out; // let the attack / throw / jump play out: no new decisions
         }
-        if self.technique.is_some() && !mid_move && !busy {
+        if self.technique.is_some() && !mid_move {
             self.finish_technique();
         }
 
         // Notice the target's attack.
         let can_react = !mid_move || super::moves::can_evade(self, me);
-        let mut try_react = false;
-        if can_react {
-            try_react = self.judge_attack(me, target);
-        }
+        let try_react = can_react && self.judge_attack(me, target);
         if mid_move && !try_react {
             return out;
         }
+        if self.choose_technique(me, target, fights, arena.positions, try_react) {
+            self.react_now(me, target);
+            if let Some(b) = self.blocking {
+                out.held = b.keys;
+                return out;
+            }
+        }
+        if self.technique.is_none() {
+            self.nothing_to_do(me, target, fights, &mut out);
+            return out;
+        }
+        self.no_technique = 0;
+        super::moves::start_if_needed(self, me, target, &mut out);
+        out
+    }
 
-        // Choose what to do.
-        let slot = fights.slot(me.index, now);
-        if self.technique.is_none() || !self.committed {
-            let pick = self.choose(me, target, slot, fights, positions);
-            if let Some(t) = pick {
+    /// Plans the techniques, once: with the profile's class
+    /// (`AI2rMelee_PrepareForUse`), else the fighter's own.
+    fn prepare(&mut self, me: &View) {
+        if !self.info.is_empty() {
+            return;
+        }
+        let plan = self.profile.plan.get().cloned().unwrap_or_else(|| {
+            Rc::new(super::profile::Planning {
+                coll: me.motion.coll.clone(),
+                tuning: me.motion.tuning,
+            })
+        });
+        self.info = self
+            .profile
+            .techniques
+            .iter()
+            .map(|t| tech_info(t, &plan.coll))
+            .collect();
+        self.jumps = Jumps::of(&plan.coll, plan.tuning);
+        self.planned = Some(plan);
+    }
+
+    /// Whether it fights on: not while hit (or dead) — the plan is off —
+    /// nor once the target is dead.
+    fn engaged(&mut self, me: &View, target: &View, fights: &mut Fights) -> bool {
+        if !me.alive || me.motion.dying || reaction::is_victim(me.motion.kind) {
+            self.drop_technique();
+            self.blocking = None;
+            fights.release(me.index);
+            return false;
+        }
+        if !target.alive {
+            fights.leave(me.index);
+            self.drop_technique();
+            return false;
+        }
+        fights.join(me.index, target.index);
+        true
+    }
+
+    /// Knocked down: it lies dazed a while (only counting while down).
+    fn lies_dazed(&mut self, me: &View, fights: &mut Fights) -> bool {
+        if !me.fallen() {
+            self.dazed_this_time = false;
+            return false;
+        }
+        if !self.dazed_this_time {
+            self.dazed_this_time = true;
+            let (lo, hi) = self.daze_range;
+            self.daze = lo + self.random() % (hi - lo).max(1);
+            fights.release(me.index);
+        }
+        if self.daze > 0 {
+            self.daze -= 1;
+            return true;
+        }
+        false
+    }
+
+    /// Holding a block until the attack's strikes are over.
+    fn holds_block(&mut self, target: &View, out: &mut Output) -> bool {
+        let Some(b) = self.blocking else {
+            return false;
+        };
+        if attack_id(target) == Some(b.attack) && target.motion.frame <= b.last_strike {
+            out.held = b.keys;
+            return true;
+        }
+        self.blocking = None;
+        false
+    }
+
+    /// Chooses what to do (unless committed to a technique). Whether it
+    /// should still react to the incoming attack — not if it strikes first
+    /// with a technique that lands before the hit.
+    fn choose_technique(
+        &mut self,
+        me: &View,
+        target: &View,
+        fights: &mut Fights,
+        positions: &[Vec3],
+        mut try_react: bool,
+    ) -> bool {
+        let slot = fights.slot(me.index, self.now);
+        if self.technique.is_some() && self.committed {
+            return try_react;
+        }
+        match self.choose(me, target, slot, fights, positions) {
+            Some(t) => {
                 if self.technique != Some(t) {
                     self.start_technique(t, me, target, slot, fights);
                 }
-                // Striking first beats reacting — only if it lands before the
-                // incoming hit.
                 let first = self.info[t].first_strike;
                 if try_react
                     && self.info[t].damaging
@@ -417,38 +458,28 @@ impl Melee {
                 {
                     try_react = false;
                 }
-            } else if !try_react {
-                self.drop_technique();
             }
+            None if !try_react => self.drop_technique(),
+            None => {}
         }
-        if try_react {
-            self.react_now(me, target);
-            if let Some(b) = self.blocking {
-                out.held = b.keys;
-                return out;
-            }
-        }
+        try_react
+    }
 
-        if self.technique.is_none() {
-            if me.fallen() {
-                out.held = key::FORWARD; // get up
-                return out;
-            }
-            fights.release(me.index);
-            self.no_technique += 1;
-            // Nothing to do: walk at the target, if there's a clear way (else
-            // wait — finding a way round is the pathfinder's job, #2).
-            if distance(me, target) > 8.0 {
-                if let Some(dev) = steer(me, bearing(me, target)) {
-                    out.face = Some(bearing(me, target) + dev);
-                    out.held = key::FORWARD;
-                }
-            }
-            return out;
+    /// No technique: get up if down; else walk at the target, if there's a
+    /// clear way (else wait — finding a way round is the pathfinder's job).
+    fn nothing_to_do(&mut self, me: &View, target: &View, fights: &mut Fights, out: &mut Output) {
+        if me.fallen() {
+            out.held = key::FORWARD; // get up
+            return;
         }
-        self.no_technique = 0;
-        super::moves::start_if_needed(self, me, target, &mut out);
-        out
+        fights.release(me.index);
+        self.no_technique += 1;
+        if distance(me, target) > 8.0 {
+            if let Some(dev) = steer(me, bearing(me, target)) {
+                out.face = Some(bearing(me, target) + dev);
+                out.held = key::FORWARD;
+            }
+        }
     }
 
     /// Ticks in a row it has found no technique to use.
@@ -1635,6 +1666,44 @@ fn crowd(
     (1.0 + sum).max(0.0)
 }
 
+impl TechInfo {
+    /// The first attack's clip: its move index, animation type and clip,
+    /// how it strikes (high, low, unblockable, stunning or staggering a
+    /// block), and its reach.
+    fn first_attack(&mut self, mi: usize, anim: u16, clip: usize, coll: &AnimCollection) {
+        let c = &coll.entries[clip].clip;
+        self.attack = Some((mi, anim, clip));
+        let flags = c.attacks.iter().fold(0, |f, a| f | a.flags);
+        self.high = flags & strike::HIGH != 0;
+        self.low = flags & strike::LOW != 0;
+        self.unblockable = flags & strike::UNBLOCKABLE != 0;
+        self.disables_shield = c.has_flag(flag::DISABLE_SHIELD);
+        self.block_stun = c
+            .attacks
+            .iter()
+            .any(|a| a.block_stun > BLOCK_STUN_THRESHOLD);
+        self.stagger = c.attacks.iter().any(|a| a.stagger > 0);
+        if let Some(r) = &c.reach {
+            self.ideal_range = r.max_distance - 0.5 * r.farthest.distance;
+            self.first_strike = r.first.tick;
+        }
+    }
+
+    /// A Barabbas wave maneuver: it strikes like an attack.
+    fn wave(&mut self, man: &tables::Maneuver, coll: &AnimCollection) {
+        let anim = tables::ty(man.anim);
+        match coll.lookup(anim, man.from.anim_state(), var::FIGHT) {
+            Some(clip) => {
+                self.wave = Some((anim, clip));
+                self.damaging = true;
+                self.needs_slot = true;
+                self.disables_shield |= coll.entries[clip].clip.has_flag(flag::DISABLE_SHIELD);
+            }
+            None => self.broken = true,
+        }
+    }
+}
+
 /// What's fixed about a technique for `motion`'s animation set.
 fn tech_info(t: &Technique, coll: &AnimCollection) -> TechInfo {
     let mut info = TechInfo::default();
@@ -1656,26 +1725,8 @@ fn tech_info(t: &Technique, coll: &AnimCollection) -> TechInfo {
                     info.broken = true; // no way to ask for it (as in the original)
                 }
                 if info.attack.is_none() {
-                    let found = coll.lookup(anim, am.from.anim_state(), var::FIGHT);
-                    match found {
-                        Some(clip) => {
-                            let c = &coll.entries[clip].clip;
-                            info.attack = Some((mi, anim, clip));
-                            let flags = c.attacks.iter().fold(0, |f, a| f | a.flags);
-                            info.high = flags & strike::HIGH != 0;
-                            info.low = flags & strike::LOW != 0;
-                            info.unblockable = flags & strike::UNBLOCKABLE != 0;
-                            info.disables_shield = c.has_flag(flag::DISABLE_SHIELD);
-                            info.block_stun = c
-                                .attacks
-                                .iter()
-                                .any(|a| a.block_stun > BLOCK_STUN_THRESHOLD);
-                            info.stagger = c.attacks.iter().any(|a| a.stagger > 0);
-                            if let Some(r) = &c.reach {
-                                info.ideal_range = r.max_distance - 0.5 * r.farthest.distance;
-                                info.first_strike = r.first.tick;
-                            }
-                        }
+                    match coll.lookup(anim, am.from.anim_state(), var::FIGHT) {
+                        Some(clip) => info.first_attack(mi, anim, clip, coll),
                         None => info.broken = true,
                     }
                 }
@@ -1697,18 +1748,7 @@ fn tech_info(t: &Technique, coll: &AnimCollection) -> TechInfo {
                 // (The wave needs no attack or throw to be a technique:
                 // `AI2cTechniqueComputedFlag_SpecialCaseMove`.)
                 if index == tables::maneuver::BARABBAS_WAVE && info.wave.is_none() {
-                    let man = &MANEUVERS[index];
-                    let anim = tables::ty(man.anim);
-                    match coll.lookup(anim, man.from.anim_state(), var::FIGHT) {
-                        Some(clip) => {
-                            info.wave = Some((anim, clip));
-                            info.damaging = true;
-                            info.needs_slot = true;
-                            info.disables_shield |=
-                                coll.entries[clip].clip.has_flag(flag::DISABLE_SHIELD);
-                        }
-                        None => info.broken = true,
-                    }
+                    info.wave(&MANEUVERS[index], coll);
                 }
             }
             Move::Evade(e) => {

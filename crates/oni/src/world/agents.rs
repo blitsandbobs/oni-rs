@@ -7,7 +7,7 @@ use glam::{Quat, Vec2, Vec3};
 
 use crate::ai::goals::{Agent, Body, Ctx, Goal, Job, Other, Patrol, Projectile, Spread};
 use crate::ai::melee::brain;
-use crate::ai::melee::brain::view;
+use crate::ai::melee::brain::{view, Arena};
 use crate::ai::melee::profile::Profile;
 use crate::ai::perception::{Relation, Team};
 use crate::ai::{level, Brain};
@@ -455,15 +455,13 @@ impl World {
             me.obstructed = local.as_ref().map(|f| f as Obstructed);
             let them = view(&self.fighters, nav, &env, target, i);
             if let Some(m) = brain.melee_mut() {
-                *out = Some(m.think(
-                    &me,
-                    &them,
-                    &mut self.ai.fights,
-                    self.now,
-                    &positions,
-                    self.ai.difficulty,
-                    self.quirks,
-                ));
+                let arena = Arena {
+                    now: self.now,
+                    positions: &positions,
+                    difficulty: self.ai.difficulty,
+                    quirks: self.quirks,
+                };
+                *out = Some(m.think(&me, &them, &mut self.ai.fights, arena));
             }
             self.fighters[i].ai.brain = Some(brain);
         }
