@@ -200,7 +200,8 @@ impl World {
             // Back to a size from its class's range.
             Cheat::Behemoth if self.cheats.behemoth => {
                 self.cheats.behemoth = false;
-                let (lo, hi) = self.fighters[PLAYER].motion.tuning.scale;
+                let t = &self.fighters[PLAYER].motion.tuning;
+                let (lo, hi) = (t.scale_low, t.scale_high);
                 let r = self.roll();
                 self.fighters[PLAYER].set_scale(lo + (hi - lo) * r);
                 return false;

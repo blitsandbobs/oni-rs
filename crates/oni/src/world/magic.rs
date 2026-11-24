@@ -287,7 +287,7 @@ impl World {
                         .parts
                         .iter()
                         .find(|p| p.bone == *part)
-                        .map(|p| (p.bound_box.0 + p.bound_box.1) / 2.0)
+                        .map(|p| p.bound_box.centre())
                 })
                 .collect();
             let mut handles = Vec::new();

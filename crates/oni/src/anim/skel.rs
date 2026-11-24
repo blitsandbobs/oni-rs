@@ -38,8 +38,21 @@ pub struct Part {
     /// The body part's stored bounding sphere (centre in the bone's space,
     /// radius) — what Oni tests to decide whether bodies and blows connect.
     pub bound_sphere: Option<(Vec3, f32)>,
-    /// Its geometry's box in the bone's space (min, max) — what shots test.
-    pub bound_box: (Vec3, Vec3),
+    /// Its geometry's box in the bone's space — what shots test.
+    pub bound_box: Bounds,
+}
+
+/// A box: its lowest and highest corners.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Bounds {
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+impl Bounds {
+    pub fn centre(&self) -> Vec3 {
+        (self.min + self.max) / 2.0
+    }
 }
 
 /// A loaded character: skeleton + drawable parts.
@@ -503,13 +516,14 @@ pub fn load_character(path: &Path) -> io::Result<Character> {
                         color: [1.0, 1.0, 1.0],
                     });
                 }
-                let bound_box = verts.iter().fold(
+                let (min, max) = verts.iter().fold(
                     (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
                     |(lo, hi), v| {
                         let p = Vec3::from(v.pos);
                         (lo.min(p), hi.max(p))
                     },
                 );
+                let bound_box = Bounds { min, max };
                 parts.push(Part {
                     bone: i,
                     bound_box,

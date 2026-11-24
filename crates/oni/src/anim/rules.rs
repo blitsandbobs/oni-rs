@@ -158,23 +158,41 @@ const COMBO_CHAINS: &[(u16, u32, u16)] = &[
     (PPKKK, k::KICK, PPKKKK),
 ];
 
-/// The gait clips for one direction: (start clip, loop clip).
+/// The gait clips for one direction.
 struct Gait {
-    run: (u16, u16),
-    walk: (u16, u16),
+    run: GaitClips,
+    walk: GaitClips,
     crouch_run: u16,
     crouch_walk: u16,
 }
 
+/// A gait's start clip, and the clip it cycles in.
+struct GaitClips {
+    start: u16,
+    cycle: u16,
+}
+
 const AHEAD: Gait = Gait {
-    run: (RUN_START, RUN),
-    walk: (WALK_START, WALK),
+    run: GaitClips {
+        start: RUN_START,
+        cycle: RUN,
+    },
+    walk: GaitClips {
+        start: WALK_START,
+        cycle: WALK,
+    },
     crouch_run: CROUCH_RUN,
     crouch_walk: CROUCH_WALK,
 };
 const BACK: Gait = Gait {
-    run: (RUN_BACKWARDS_START, RUN_BACKWARDS),
-    walk: (WALK_BACKWARDS_START, WALK_BACKWARDS),
+    run: GaitClips {
+        start: RUN_BACKWARDS_START,
+        cycle: RUN_BACKWARDS,
+    },
+    walk: GaitClips {
+        start: WALK_BACKWARDS_START,
+        cycle: WALK_BACKWARDS,
+    },
     crouch_run: CROUCH_RUN_BACKWARDS,
     crouch_walk: CROUCH_WALK_BACKWARDS,
 };
@@ -184,11 +202,11 @@ const BACK: Gait = Gait {
 pub fn move_upright() -> Vec<Rule> {
     let mut r = Vec::new();
     for (dir, g) in [(k::FORWARD, &AHEAD), (k::BACKWARD, &BACK)] {
-        r.push(rule(g.walk.0).hold(dir | k::WALK));
-        r.push(rule(g.walk.1).hold(dir | k::WALK));
+        r.push(rule(g.walk.start).hold(dir | k::WALK));
+        r.push(rule(g.walk.cycle).hold(dir | k::WALK));
     }
     for (dir, g) in [(k::FORWARD, &AHEAD), (k::BACKWARD, &BACK)] {
-        for a in [g.run.0, g.run.1, g.walk.0, g.walk.1] {
+        for a in [g.run.start, g.run.cycle, g.walk.start, g.walk.cycle] {
             r.push(rule(a).hold(dir));
         }
     }
@@ -199,7 +217,7 @@ pub fn move_upright() -> Vec<Rule> {
 pub fn move_restricted() -> Vec<Rule> {
     [(k::FORWARD, &AHEAD), (k::BACKWARD, &BACK)]
         .iter()
-        .flat_map(|(dir, g)| [rule(g.walk.0).hold(*dir), rule(g.walk.1).hold(*dir)])
+        .flat_map(|(dir, g)| [rule(g.walk.start).hold(*dir), rule(g.walk.cycle).hold(*dir)])
         .collect()
 }
 

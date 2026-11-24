@@ -405,7 +405,7 @@ impl World {
         // Its size, drawn from its class's range (`ONrGameState_NewCharacter`;
         // a port choice: a class of one size draws no roll, where the
         // original's `UUmRandomRangeFloat` always takes one).
-        let (lo, hi) = class.tuning.scale;
+        let (lo, hi) = (class.tuning.scale_low, class.tuning.scale_high);
         if lo != hi {
             let r = self.roll();
             f.set_scale(lo + (hi - lo) * r);

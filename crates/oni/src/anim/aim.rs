@@ -15,9 +15,16 @@ use crate::anim::skel::{Character, Clip, Layer, FPS};
 /// One screen: its pose grid and how it is laid out.
 pub struct Screen {
     pub clip: Rc<Clip>,
-    /// Radians between frames, and frames, to each side: `[negative, positive]`.
-    pub yaw: ([f32; 2], [u16; 2]),
-    pub pitch: ([f32; 2], [u16; 2]),
+    pub yaw: AimAxis,
+    pub pitch: AimAxis,
+}
+
+/// One axis of a screen's grid, to each side: `[negative, positive]`.
+pub struct AimAxis {
+    /// Radians between frames.
+    pub step: [f32; 2],
+    /// Frames.
+    pub frames: [u16; 2],
 }
 
 impl Screen {
@@ -32,14 +39,12 @@ impl Screen {
 
 /// Loads a class's screens (`classes.json` `aiming`) from `anim_dir`.
 pub fn load(list: &[AimingScreen], anim_dir: &Path) -> Vec<Screen> {
-    let side = |j: &AimSteps| {
-        (
-            [j.negative_delta, j.positive_delta],
-            [
-                j.negative_frames.max(0) as u16,
-                j.positive_frames.max(0) as u16,
-            ],
-        )
+    let side = |j: &AimSteps| AimAxis {
+        step: [j.negative_delta, j.positive_delta],
+        frames: [
+            j.negative_frames.max(0) as u16,
+            j.positive_frames.max(0) as u16,
+        ],
     };
     list.iter()
         .filter_map(|s| {
@@ -141,13 +146,13 @@ pub fn blend(a: Option<Layer>, b: Option<Layer>, t: f32) -> Option<Layer> {
 pub fn layer(ch: &Character, s: &Screen, yaw: f32, pitch: f32) -> Layer {
     // (The grid runs the other way from the aim — `TRrAimingScreen_Prepare`
     // negates both.)
-    let (yi, yf) = step(-yaw, s.yaw.0, s.yaw.1);
-    let (pi, pf) = step(-pitch, s.pitch.0, s.pitch.1);
-    let width = i32::from(s.yaw.1[0] + s.yaw.1[1]) + 1;
-    let height = i32::from(s.pitch.1[0] + s.pitch.1[1]) + 1;
+    let (yi, yf) = step(-yaw, s.yaw.step, s.yaw.frames);
+    let (pi, pf) = step(-pitch, s.pitch.step, s.pitch.frames);
+    let width = i32::from(s.yaw.frames[0] + s.yaw.frames[1]) + 1;
+    let height = i32::from(s.pitch.frames[0] + s.pitch.frames[1]) + 1;
     let frame = |y: i32, p: i32| -> Vec<Quat> {
-        let col = (i32::from(s.yaw.1[0]) + y).clamp(0, width - 1);
-        let row = (i32::from(s.pitch.1[0]) + p).clamp(0, height - 1);
+        let col = (i32::from(s.yaw.frames[0]) + y).clamp(0, width - 1);
+        let row = (i32::from(s.pitch.frames[0]) + p).clamp(0, height - 1);
         ch.local_rotations(Some(&s.clip), (row * width + col) as f32 / FPS)
     };
     let (a, b) = (frame(yi, pi), frame(yi + 1, pi));

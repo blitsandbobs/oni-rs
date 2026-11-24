@@ -7,7 +7,7 @@
 
 use glam::{Mat3, Vec3};
 
-use crate::anim::skel::Character;
+use crate::anim::skel::{Bounds, Character};
 
 /// How many body parts a character has.
 const PARTS: usize = 19;
@@ -66,14 +66,14 @@ struct PartBox {
 
 impl PartBox {
     fn of(character: &Character, bone: usize) -> PartBox {
-        let (lo, hi) = character
+        let b = character
             .parts
             .iter()
             .find(|p| p.bone == bone)
-            .map_or((Vec3::ZERO, Vec3::ZERO), |p| p.bound_box);
+            .map_or(Bounds::default(), |p| p.bound_box);
         PartBox {
-            lo,
-            hi,
+            lo: b.min,
+            hi: b.max,
             faces: FACES[bone],
         }
     }

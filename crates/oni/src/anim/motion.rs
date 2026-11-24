@@ -64,7 +64,8 @@ pub struct ClassTuning {
     pub knockdown_resistant: bool,
     /// The range a character of the class is scaled within (`scaleLow`,
     /// `scaleHigh`; drawn at its creation).
-    pub scale: (f32, f32),
+    pub scale_low: f32,
+    pub scale_high: f32,
     /// Holds its gun in the left hand.
     pub left_handed: bool,
     /// Airborne integration (see `oni_geom::charclass::AirConstants`).
@@ -102,7 +103,8 @@ impl Default for ClassTuning {
             idle_restart_delay: 600,
             max_hit_points: 100,
             knockdown_resistant: false,
-            scale: (1.0, 1.0),
+            scale_low: 1.0,
+            scale_high: 1.0,
             left_handed: false,
             jump_gravity: 0.06,
             fall_gravity: 0.55,

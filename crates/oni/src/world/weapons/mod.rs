@@ -19,6 +19,7 @@ use crate::ai::perception::{Relation, Stimulus, Strength, Team};
 use crate::ai::Brain;
 use crate::anim::input::key;
 use crate::anim::motion::Urge;
+use crate::anim::skel::Bounds;
 use crate::anim::types::{st, ty, var};
 use crate::anim::{reaction, types};
 use crate::app::game::Persist;
@@ -929,12 +930,13 @@ impl RayBody {
 /// the part by the transpose of its sized matrix and sizes the box once: the
 /// sizes cancel, so a big body's parts are hit only nearer their middle, a
 /// small one's past their edges).
-fn shot_box(f: &Fighter, bound: (Vec3, Vec3)) -> (Vec3, Vec3) {
+fn shot_box(f: &Fighter, bound: Bounds) -> (Vec3, Vec3) {
     shot_box_sized(f.scale, f.quirks, bound)
 }
 
 /// [`shot_box`] for a body sized `scale`.
-fn shot_box_sized(scale: f32, quirks: Quirks, (lo, hi): (Vec3, Vec3)) -> (Vec3, Vec3) {
+fn shot_box_sized(scale: f32, quirks: Quirks, bound: Bounds) -> (Vec3, Vec3) {
+    let (lo, hi) = (bound.min, bound.max);
     if quirks.shot_boxes_unsized() && scale > 0.0 {
         (lo / scale, hi / scale)
     } else {
@@ -2708,12 +2710,12 @@ impl World {
             return hand;
         };
         let rel = wrap(yaw - f.facing.facing).clamp(
-            -s.yaw.0[0] * f32::from(s.yaw.1[0]),
-            s.yaw.0[1] * f32::from(s.yaw.1[1]),
+            -s.yaw.step[0] * f32::from(s.yaw.frames[0]),
+            s.yaw.step[1] * f32::from(s.yaw.frames[1]),
         );
         let pitch = pitch.clamp(
-            -s.pitch.0[0] * f32::from(s.pitch.1[0]),
-            s.pitch.0[1] * f32::from(s.pitch.1[1]),
+            -s.pitch.step[0] * f32::from(s.pitch.frames[0]),
+            s.pitch.step[1] * f32::from(s.pitch.frames[1]),
         );
         let goal = aim_matrix(hand.w_axis.truncate(), f.facing.facing + rel, pitch);
         // (Eased from the hand into the aim over `EXACT_AIM_TICKS`.)
@@ -2894,11 +2896,15 @@ mod tests {
     #[test]
     fn a_sized_part_is_shot_as_drawn_or_as_shipped() {
         use crate::quirks::Quirks;
-        let b = (Vec3::splat(-2.0), Vec3::splat(2.0));
-        assert_eq!(shot_box_sized(1.75, Quirks::FIXED, b), b);
+        let b = Bounds {
+            min: Vec3::splat(-2.0),
+            max: Vec3::splat(2.0),
+        };
+        let drawn = (b.min, b.max);
+        assert_eq!(shot_box_sized(1.75, Quirks::FIXED, b), drawn);
         let (lo, hi) = shot_box_sized(2.0, Quirks::FAITHFUL, b);
         assert_eq!((lo, hi), (Vec3::splat(-1.0), Vec3::splat(1.0)));
-        assert_eq!(shot_box_sized(1.0, Quirks::FAITHFUL, b), b);
+        assert_eq!(shot_box_sized(1.0, Quirks::FAITHFUL, b), drawn);
     }
 
     #[test]
