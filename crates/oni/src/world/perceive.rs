@@ -10,6 +10,7 @@ use crate::ai::perception::{forward, Alert, Notice, Percept, Stimulus, Strength,
 use crate::ai::Brain;
 use crate::nav::{plan, Navigation};
 use crate::particles::effect;
+use crate::world::fighter::GlanceAt;
 
 use super::fighter::{part, Fighter, SightPoints};
 use super::{camera, Sound, World};
@@ -373,7 +374,10 @@ impl World {
             }
             Notice::Startle(at) => self.fighters[i].startle(at),
             Notice::Glance(at, ticks) => {
-                self.fighters[i].ai.glance = Some((at, now + u64::from(ticks)))
+                self.fighters[i].ai.glance = Some(GlanceAt {
+                    at,
+                    until: now + u64::from(ticks),
+                })
             }
             // Without goals, a threat it would pursue it glances at.
             Notice::Pursue(id) => {
@@ -381,7 +385,10 @@ impl World {
                 if let Some(c) = p.contact(id) {
                     if p.alert < Alert::Combat {
                         let (at, ticks) = (c.location, c.stimulus.glance());
-                        self.fighters[i].ai.glance = Some((at, now + u64::from(ticks)));
+                        self.fighters[i].ai.glance = Some(GlanceAt {
+                            at,
+                            until: now + u64::from(ticks),
+                        });
                     }
                 }
             }

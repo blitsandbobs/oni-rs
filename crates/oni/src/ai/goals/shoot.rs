@@ -102,7 +102,7 @@ impl Agent {
         // (`AI2iCombat_UpdateTargeting` → `AI2rTargeting_ChangeWeapon`).
         let alternate = boss.is_some_and(|b| b.alternate);
         let (ai, skill) = match g.alternate {
-            Some(alt) if alternate => alt,
+            Some(alt) if alternate => (alt.ai, alt.skill),
             _ => (g.ai, g.skill),
         };
         let targeting = k.targeting.get_or_insert_with(|| {

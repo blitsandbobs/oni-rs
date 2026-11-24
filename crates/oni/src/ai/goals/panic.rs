@@ -1,11 +1,11 @@
 //! A non-combatant's panic (`AI2_Panic`).
 
-use crate::ai::Span;
 use std::f32::consts::PI;
 
 use super::scan::Times;
 use super::{Agent, Ctx, Goal, Look, MoveMode};
 use crate::ai::perception::{Contact, Priority, Stimulus, Strength};
+use crate::ai::Span;
 use crate::ai::{relative, yaw_toward};
 use crate::anim::input::key;
 use crate::world::vocal;

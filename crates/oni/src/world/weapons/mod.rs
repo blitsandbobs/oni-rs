@@ -14,7 +14,7 @@ use glam::{Mat3, Mat4, Vec3};
 use oni_schema::files::{GameSettingsFile, ItemsFile, ObjectAnimationsFile, TextureFlagsFile};
 
 use super::{World, PLAYER};
-use crate::ai::goals::{FreeGun, GunView, Projectile, Spread};
+use crate::ai::goals::{AltFire, FreeGun, GunView, Projectile, Spread};
 use crate::ai::perception::{Attacker, Hurt, Relation, Stimulus, Team};
 use crate::ai::Brain;
 use crate::anim::input::key;
@@ -1668,15 +1668,14 @@ impl World {
                 .get(ai.skill_index)
                 .copied()
                 .unwrap_or_default(),
-            alternate: gun.class.ai_alternate.map(|a| {
-                (
-                    a,
-                    f.class
-                        .shooting
-                        .get(a.skill_index)
-                        .copied()
-                        .unwrap_or_default(),
-                )
+            alternate: gun.class.ai_alternate.map(|a| AltFire {
+                ai: a,
+                skill: f
+                    .class
+                    .shooting
+                    .get(a.skill_index)
+                    .copied()
+                    .unwrap_or_default(),
             }),
             params: f.class.targeting,
             usable: gun.ammo > 0 || self.has_reload(who, w) || f.reloading(),

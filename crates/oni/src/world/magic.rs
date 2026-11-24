@@ -7,6 +7,7 @@
 use glam::{Mat3, Mat4, Vec3};
 
 use super::World;
+use crate::ai::goals::Teleport;
 use crate::anim::types::ty;
 use crate::particles::effect::{Location, Orientation};
 use crate::particles::{effect, event, owner};
@@ -336,7 +337,7 @@ impl World {
         if f.motion.kind != ty::TELEPORT_OUT {
             return;
         }
-        let Some((at, facing)) = self.fighters[who].teleport_dest.take() else {
+        let Some(Teleport { to: at, facing }) = self.fighters[who].teleport_dest.take() else {
             return;
         };
         self.teleport(who, at, Some(facing));

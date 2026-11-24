@@ -1,15 +1,16 @@
 //! Combat movement (`AI2_Maneuver`): the primary movement and its advance.
 
-use crate::ai::Span;
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use glam::{Vec2, Vec3};
 
 use super::combat::{band_index, Band, Primary};
 use super::shoot::line_of_fire;
-use super::{Agent, Ctx, Flat, MoveMode, COMBAT_PERIOD, SHOOT};
+use super::AnimRequest;
+use super::{Agent, Ctx, Flat, MoveMode, Way, COMBAT_PERIOD, SHOOT};
 use crate::ai::bosses::pm::{ADVANCE, FIND_ALARM, GETUP, GUN, HOLD, MELEE, RETREAT};
 use crate::ai::bosses::Boss;
+use crate::ai::Span;
 use crate::ai::{relative, Pace};
 use crate::angle;
 use crate::nav::Square;
@@ -149,7 +150,11 @@ impl Agent {
         let heading = angle::yaw_of(to);
         // Dodging a hazard: no advancing toward it (within 45° of the way the
         // strongest dodge says not to go, at over half weight).
-        if let Some((w, avoid)) = self.combat().dodge_avoid {
+        if let Some(Way {
+            weight: w,
+            yaw: avoid,
+        }) = self.combat().dodge_avoid
+        {
             if w > DODGE_MIN_AVOID && relative(heading - avoid).abs() < ADVANCE_AVOID {
                 return (0.0, None);
             }
@@ -243,13 +248,13 @@ impl Agent {
     pub(super) fn modifier(&mut self, way: f32, weight: f32, pace: Pace) {
         const MAX_MODIFIERS: usize = 8; // AI2cMovement_MaxModifiers
         if self.modifiers.len() < MAX_MODIFIERS && weight > 1e-3 {
-            self.modifiers.push((way, weight));
+            self.modifiers.push(Way { yaw: way, weight });
             self.modifier_pace = pace;
         }
     }
 
     /// Its movement modifiers this tick, the way not to go, and the pace.
-    pub fn movement_modifiers(&self) -> (&[(f32, f32)], Option<f32>, Pace) {
+    pub fn movement_modifiers(&self) -> (&[Way], Option<f32>, Pace) {
         (&self.modifiers, self.modifier_avoid, self.modifier_pace)
     }
 
@@ -521,7 +526,7 @@ impl Agent {
                     1.0 - (to.dist - min) / (max - min)
                 };
                 let weight = weight * urgency * local_weight(worst);
-                self.combat().retreat_way = Some((h, weight));
+                self.combat().retreat_way = Some(Way { yaw: h, weight });
                 weight
             }
             _ => {
@@ -541,7 +546,10 @@ impl Agent {
             .and_then(|g| cx.guns.iter().find(|f| f.index == g))
             .filter(|f| f.usable);
         // (How far it looks: a boss's own radii, else these.)
-        let (near, far) = k.gun_search.take().unwrap_or((30.0, GUN_SEARCH));
+        let Span {
+            min: near,
+            max: far,
+        } = k.gun_search.take().unwrap_or(Span::new(30.0, GUN_SEARCH));
         let pick = still.or_else(|| {
             cx.guns
                 .iter()
@@ -678,7 +686,7 @@ impl Agent {
             return true;
         }
         eprintln!("ai: {}: running pickup", self.name);
-        self.anim_request = Some((kind, true));
+        self.anim_request = Some(AnimRequest { kind, force: true });
         // (Its own empty gun goes.)
         self.drop_gun = true;
         true

@@ -10,6 +10,7 @@ use std::f32::consts::{PI, TAU};
 
 use glam::Vec3;
 
+use crate::ai::goals::Way;
 use crate::angle;
 use crate::angle::wrap_2pi as wrap;
 
@@ -295,7 +296,7 @@ impl Avoid {
 /// held back by `avoid` drops the rest after it (`avoid_drops_rest`).
 pub fn modified_way(
     path: Option<f32>,
-    modifiers: &[(f32, f32)],
+    modifiers: &[Way],
     avoid: Option<f32>,
     serious: &[f32],
     avoid_drops_rest: bool,
@@ -310,7 +311,7 @@ pub fn modified_way(
     let off = |a: f32, b: f32| angle::wrap_pi(a - b).abs();
     let mut v = path.map_or(Vec3::ZERO, |p| Vec3::new(p.sin(), 0.0, p.cos()));
     let mut active = 0;
-    for &(way, weight) in modifiers {
+    for &Way { yaw: way, weight } in modifiers {
         let mut w = weight;
         for &s in serious {
             let d = off(way, s);
@@ -492,14 +493,41 @@ mod tests {
     fn modifiers_add_onto_the_path_and_give_way() {
         let deg = |d: f32| d * PI / 180.0;
         // Along +z (0) with a sideways modifier of weight 1 at 90°: 45°.
-        let (w, held) = modified_way(Some(0.0), &[(deg(90.0), 1.0)], None, &[], false);
+        let (w, held) = modified_way(
+            Some(0.0),
+            &[Way {
+                yaw: deg(90.0),
+                weight: 1.0,
+            }],
+            None,
+            &[],
+            false,
+        );
         assert!((w.unwrap() - deg(45.0)).abs() < 1e-4 && !held);
         // A serious obstacle straight that way: held back entirely.
-        let (w, held) = modified_way(Some(0.0), &[(deg(90.0), 1.0)], None, &[deg(80.0)], false);
+        let (w, held) = modified_way(
+            Some(0.0),
+            &[Way {
+                yaw: deg(90.0),
+                weight: 1.0,
+            }],
+            None,
+            &[deg(80.0)],
+            false,
+        );
         assert!(w.unwrap().abs() < 1e-4 && held, "the path's way alone");
         // The avoid way 30° off the first: it is held back; the second still
         // counts — unless, as shipped, the first drops the rest (Q31).
-        let mods = [(deg(90.0), 1.0), (deg(270.0), 1.0)];
+        let mods = [
+            Way {
+                yaw: deg(90.0),
+                weight: 1.0,
+            },
+            Way {
+                yaw: deg(270.0),
+                weight: 1.0,
+            },
+        ];
         let (w, _) = modified_way(None, &mods, Some(deg(120.0)), &[], false);
         assert!((w.unwrap() - deg(270.0)).abs() < 1e-3);
         let (w, held) = modified_way(None, &mods, Some(deg(120.0)), &[], true);

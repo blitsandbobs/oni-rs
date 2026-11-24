@@ -8,7 +8,6 @@
 //! capsule + state machine — cheap, so Lua can spawn a training dummy (or
 //! several) at runtime.
 
-use crate::ai::Span;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -24,6 +23,7 @@ use crate::ai::melee::brain::{Difficulty, Melee};
 use crate::ai::melee::fight::Fights;
 use crate::ai::melee::profile::Profile;
 use crate::ai::perception::{Perception, Relation, Stimulus, Team};
+use crate::ai::Span;
 use crate::ai::{perception, ranged, Brain};
 use crate::anim::aim;
 use crate::anim::collection::AnimCollection;

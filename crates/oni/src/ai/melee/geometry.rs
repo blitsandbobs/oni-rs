@@ -5,9 +5,9 @@
 //! attacker at the origin facing +Z, +X to its left, Y up (the clips' own
 //! character-local frame).
 
-use crate::ai::Span;
 use glam::{Vec2, Vec3};
 
+use crate::ai::Span;
 use crate::anim::skel::{Clip, Strike};
 use crate::quirks::Quirks;
 

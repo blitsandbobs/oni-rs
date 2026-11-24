@@ -3,9 +3,9 @@
 //! pointed well enough to pull the trigger. Pure: the world hands in the
 //! gun's pose each tick and acts on what comes out.
 
-use crate::ai::Span;
 use std::collections::VecDeque;
 
+use crate::ai::Span;
 use glam::{Mat3, Mat4, Vec3};
 use oni_schema::files;
 use oni_schema::files::ShootSkill;

@@ -92,9 +92,9 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             _ => (None, 0),
         };
         Ok((
-            d.map(|(v, _)| v.x),
-            d.map(|(v, _)| v.z),
-            d.map(|(_, w)| w),
+            d.map(|d| d.dir.x),
+            d.map(|d| d.dir.z),
+            d.map(|d| d.weight),
             projectiles,
         ))
     })?;

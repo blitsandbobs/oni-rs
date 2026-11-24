@@ -3,7 +3,6 @@
 //! (evading or blocking), and — when free to — weighs its profile's
 //! techniques and picks one. Moves are carried out in [`super::moves`].
 
-use crate::ai::Span;
 use std::f32::consts::PI;
 use std::rc::Rc;
 
@@ -13,6 +12,7 @@ use super::fight::Fights;
 use super::geometry::{self, Attacker, Target};
 use super::profile::{Kind, ManeuverMove, Move, Profile, RunIn, Technique};
 use super::tables::{self, Dir, MeleeState, ATTACKS, MANEUVERS, POSITIONS, THROWS};
+use crate::ai::Span;
 use crate::angle;
 use crate::angle::wrap_pi as wrap;
 use crate::anim::collection::AnimCollection;

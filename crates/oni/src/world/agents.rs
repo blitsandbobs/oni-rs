@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use glam::{Quat, Vec2, Vec3};
 
+use crate::ai::goals::AnimRequest;
 use crate::ai::goals::{Agent, Body, Ctx, Goal, Job, Other, Patrol, Projectile, Spread};
 use crate::ai::melee::brain;
 use crate::ai::melee::brain::{view, Arena};
@@ -605,7 +606,7 @@ fn escape_move(motion: &Motion, facing: f32, way: usize) -> Option<(u16, Vec3)> 
 /// What an agent's goals ask of its body this tick: an animation (kind,
 /// forced?), health, the fight stance.
 struct BodyAsk {
-    anim: Option<(u16, bool)>,
+    anim: Option<AnimRequest>,
     heal: i32,
     fight: bool,
 }
@@ -627,7 +628,7 @@ impl Fighter {
         if ask.fight {
             self.motion.fight_mode();
         }
-        if let Some((kind, force)) = ask.anim {
+        if let Some(AnimRequest { kind, force }) = ask.anim {
             let ch = self.class.character.clone();
             let urge = if force {
                 Urge::Force

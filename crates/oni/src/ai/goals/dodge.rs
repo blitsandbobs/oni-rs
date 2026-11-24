@@ -2,8 +2,9 @@
 
 use glam::Vec3;
 
+use super::combat::DodgeWay;
 use super::scan::Rng;
-use super::{Agent, Combat, Ctx, Flat, Goal, Projectile, Spread, COMBAT_PERIOD, SHOOT};
+use super::{Agent, Combat, Ctx, Flat, Goal, Projectile, Spread, Way, COMBAT_PERIOD, SHOOT};
 use crate::angle;
 use crate::world::quads::flag;
 
@@ -104,8 +105,11 @@ impl Combat {
                 avoid = Some(d.avoid);
             }
         }
-        self.dodge = (max > 0.0).then(|| (sum.normalize_or(Vec3::X), max));
-        self.dodge_avoid = avoid.map(|a| (max, a));
+        self.dodge = (max > 0.0).then(|| DodgeWay {
+            dir: sum.normalize_or(Vec3::X),
+            weight: max,
+        });
+        self.dodge_avoid = avoid.map(|yaw| Way { yaw, weight: max });
     }
 }
 
@@ -230,7 +234,7 @@ impl Agent {
     }
 
     /// The way it is dodging now and how strongly (none: not dodging).
-    pub fn dodging(&self) -> Option<(Vec3, f32)> {
+    pub fn dodging(&self) -> Option<DodgeWay> {
         match &self.goal {
             Goal::Combat(k) => k.dodge,
             _ => None,

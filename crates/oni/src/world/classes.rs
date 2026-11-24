@@ -9,7 +9,6 @@
 //! classes that use them; each loaded class becomes a [`CharClass`] once, with
 //! its model uploaded for rendering.
 
-use crate::ai::Span;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,6 +20,7 @@ use crate::ai::goals::ClassCombat;
 use crate::ai::melee::brain::Difficulty;
 use crate::ai::melee::profile;
 use crate::ai::melee::profile::{Planning, Profile};
+use crate::ai::Span;
 use crate::ai::{perception, ranged};
 use crate::anim::aim;
 use crate::anim::collection::AnimCollection;

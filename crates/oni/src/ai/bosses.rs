@@ -4,12 +4,14 @@
 //! weights, how it aims and fires, and reacting to being hurt or knocked
 //! down.
 
-use crate::ai::Span;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use glam::{Vec2, Vec3};
 
 use super::goals::{Agent, Body, Ctx};
+use crate::ai::goals::AnimRequest;
+use crate::ai::goals::Teleport;
+use crate::ai::Span;
 use crate::angle;
 use crate::anim::types::ty;
 use crate::nav::Square;
@@ -334,7 +336,10 @@ impl Agent {
         self.mode = super::goals::MoveMode::Run;
         if leaving_regen {
             // Out of the powerup.
-            self.anim_request = Some((ty::STAND, true));
+            self.anim_request = Some(AnimRequest {
+                kind: ty::STAND,
+                force: true,
+            });
         }
         self.barabbas_weights(mode, dist, w, cx);
     }
@@ -392,7 +397,7 @@ impl Agent {
             }
             BarabbasMode::GetGun => {
                 if dist > MELEE_INSTEAD_OF_GUN {
-                    k.gun_search = Some((GUN_MIN_DIST, GUN_MAX_DIST));
+                    k.gun_search = Some(Span::new(GUN_MIN_DIST, GUN_MAX_DIST));
                     w[GUN] = 1.0;
                 }
                 w[MELEE] = 0.8;
@@ -406,7 +411,10 @@ impl Agent {
                     self.regenerated += heal;
                 }
                 self.fight_mode = true;
-                self.anim_request = Some((cx.body.powerup_type, false));
+                self.anim_request = Some(AnimRequest {
+                    kind: cx.body.powerup_type,
+                    force: false,
+                });
             }
             BarabbasMode::Flee => {
                 w[HOLD] = 0.3;
@@ -711,7 +719,7 @@ impl Agent {
         .unwrap_or(
             edge + Vec3::new(facing.sin(), 0.0, facing.cos()) * (2.0 * SN_EDGE_MOVE_DISTANCE),
         );
-        self.teleport_now = Some((dest, facing));
+        self.teleport_now = Some(Teleport { to: dest, facing });
         self.ninja().fall_timer = 0;
         true
     }
@@ -831,7 +839,12 @@ impl Agent {
                     cx,
                 );
                 match flag {
-                    Some(dest) => self.teleport_to = Some((dest, toward(at, dest))),
+                    Some(dest) => {
+                        self.teleport_to = Some(Teleport {
+                            to: dest,
+                            facing: toward(at, dest),
+                        })
+                    }
                     None => self.ninja().mode = NinjaMode::Melee,
                 }
             }
@@ -846,7 +859,12 @@ impl Agent {
                     cx,
                 );
                 match behind {
-                    Some(dest) => self.teleport_to = Some((dest, toward(at, dest))),
+                    Some(dest) => {
+                        self.teleport_to = Some(Teleport {
+                            to: dest,
+                            facing: toward(at, dest),
+                        })
+                    }
                     None => self.ninja().mode = NinjaMode::Advance,
                 }
             }
@@ -877,7 +895,7 @@ impl Agent {
                 }
                 if b.standing_still {
                     self.fight_mode = true;
-                    self.anim_request = Some((kind, false));
+                    self.anim_request = Some(AnimRequest { kind, force: false });
                     let n = self.ninja();
                     match mode {
                         NinjaMode::Fireball => n.fireball_started = true,
@@ -1081,7 +1099,10 @@ impl Agent {
         }
         m.disable_shield(MM_SHIELD_ZEUS_DECAY, MM_SHIELD_ZEUS_DISABLE);
         self.fight_mode = true;
-        self.anim_request = Some((ty::MURO_THUNDERBOLT, false));
+        self.anim_request = Some(AnimRequest {
+            kind: ty::MURO_THUNDERBOLT,
+            force: false,
+        });
     }
 
     /// Melee — turtling when hurt close in without his shield.
@@ -1104,7 +1125,10 @@ impl Agent {
                     m.damage_decay = 0;
                     self.clear_stun = true;
                     self.fight_mode = true;
-                    self.anim_request = Some((ty::CROUCH_BACK, false));
+                    self.anim_request = Some(AnimRequest {
+                        kind: ty::CROUCH_BACK,
+                        force: false,
+                    });
                 }
             }
             return;

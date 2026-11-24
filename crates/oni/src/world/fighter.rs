@@ -17,6 +17,7 @@ use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 use oni_geom::objanim::ObjectAnimation;
 
 use crate::ai::avoid::Avoid;
+use crate::ai::goals::Teleport;
 use crate::ai::level::Film;
 use crate::ai::melee::brain;
 use crate::ai::melee::profile::Profile;
@@ -273,7 +274,7 @@ pub struct Fighter {
     pub final_flash: bool,
     /// Where its teleport-out puts it, facing which way
     /// (`teleportDestination`, `teleportDestFacing`).
-    pub teleport_dest: Option<(Vec3, f32)>,
+    pub teleport_dest: Option<Teleport>,
     /// Its super particles made, and whether they are running.
     pub super_handles: Option<Vec<Handle>>,
     pub super_running: bool,
@@ -425,6 +426,13 @@ pub struct TickEvents {
     pub hurts: Vec<(u32, u32, bool)>,
 }
 
+/// Glancing toward a point until a tick.
+#[derive(Clone, Copy, Debug)]
+pub struct GlanceAt {
+    pub at: Vec3,
+    pub until: u64,
+}
+
 /// A fighter's AI. The player has none — except a brain while the AI
 /// moves her (`ai2_takecontrol`).
 #[derive(Default)]
@@ -439,7 +447,7 @@ pub struct AiState {
     /// Its AI movement's collision records (`ai/avoid.rs`).
     pub avoid: Avoid,
     /// Glancing toward a point until a tick (no brain to steer it).
-    pub glance: Option<(Vec3, u64)>,
+    pub glance: Option<GlanceAt>,
     /// Startled: the facing it started from and the turn it makes over the
     /// startle clip (nothing else happens meanwhile).
     pub startling: Option<(f32, f32)>,
@@ -1597,7 +1605,7 @@ impl Fighter {
             Some(brain) => brain.think(&senses, &mut self.facing, &mut self.ai.avoid),
             None => {
                 // Glancing toward something it noticed: turn the body there.
-                if let Some((at, until)) = self.ai.glance {
+                if let Some(GlanceAt { at, until }) = self.ai.glance {
                     if self.motion.now >= until {
                         self.ai.glance = None;
                     } else {

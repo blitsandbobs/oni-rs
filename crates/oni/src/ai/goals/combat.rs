@@ -1,7 +1,6 @@
 //! Combat: fighting an enemy (`AI2_Combat`) — taking it on, keeping track
 //! of it, and the decision loop.
 
-use crate::ai::Span;
 use std::cmp::Ordering;
 use std::f32::consts::PI;
 
@@ -9,12 +8,14 @@ use glam::Vec3;
 
 use super::dodge::Dodge;
 use super::maneuver::{fan_with, AdvanceWay};
+use super::Way;
 use super::{Agent, Ctx, Flat, FreeGun, Goal, Look, MoveMode, COMBAT_PERIOD};
 use crate::ai::level::CombatProfile;
 use crate::ai::melee::brain::Melee;
 use crate::ai::perception::{Contact, Priority, Stimulus, Strength};
 use crate::ai::ranged::Targeting;
 use crate::ai::Pace;
+use crate::ai::Span;
 use crate::angle;
 use crate::anim::input::key;
 use crate::world::vocal;
@@ -118,7 +119,7 @@ pub struct Combat {
     /// The advance's and retreat's weights as last checked, and the clear
     /// way the retreat found (`primary_movement_modifier_weight`).
     pub(super) advance_weight: f32,
-    pub(super) retreat_way: Option<(f32, f32)>,
+    pub(super) retreat_way: Option<Way>,
     /// Shooting: its aim on the target, whether it has a line of fire, and
     /// whether this is the first sight of this enemy (startle shots).
     pub(super) targeting: Option<Box<Targeting>>,
@@ -142,12 +143,19 @@ pub struct Combat {
     pub(super) dodges: Vec<Dodge>,
     /// The strongest dodge's weight and the way it says not to go
     /// (`dodge_max_weight`, `dodge_avoid_angle`).
-    pub(super) dodge_avoid: Option<(f32, f32)>,
-    pub(super) dodge: Option<(Vec3, f32)>,
+    pub(super) dodge_avoid: Option<Way>,
+    pub(super) dodge: Option<DodgeWay>,
     /// A boss's own state.
     pub boss: crate::ai::bosses::Boss,
     /// How far it will look for a gun (a boss's; none: anywhere).
-    pub gun_search: Option<(f32, f32)>,
+    pub gun_search: Option<Span<f32>>,
+}
+
+/// The way to dodge (a flat direction), and how strongly.
+#[derive(Clone, Copy, Debug)]
+pub struct DodgeWay {
+    pub dir: Vec3,
+    pub weight: f32,
 }
 
 /// Points a combat at a new target (its contact).
@@ -487,7 +495,7 @@ impl Agent {
             Primary::Retreat => {
                 // Away along the clear way the check found (path halted).
                 self.halt();
-                if let Some((way, weight)) = self.combat().retreat_way {
+                if let Some(Way { yaw: way, weight }) = self.combat().retreat_way {
                     self.modifier(way, weight, pace);
                 }
             }
@@ -687,7 +695,11 @@ impl Agent {
     /// to go while it weighs over half. (Not in melee: the melee AI moves
     /// itself.)
     fn apply_dodge(&mut self, pace: Pace, cx: &Ctx) {
-        let Some((heading, weight)) = self.combat().dodge else {
+        let Some(DodgeWay {
+            dir: heading,
+            weight,
+        }) = self.combat().dodge
+        else {
             return;
         };
         let from = cx.feet + Vec3::Y * 2.0;
@@ -696,7 +708,7 @@ impl Agent {
             self.modifier(h, 3.0 * weight, pace);
         }
         if weight > 0.5 {
-            self.modifier_avoid = self.combat().dodge_avoid.map(|(_, a)| a);
+            self.modifier_avoid = self.combat().dodge_avoid.map(|a| a.yaw);
         }
     }
 

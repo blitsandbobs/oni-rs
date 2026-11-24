@@ -6,7 +6,6 @@
 //! a planned path, via the [`Navigator`]), where to look, and — in combat —
 //! the class's melee AI.
 
-use crate::ai::Span;
 use std::f32::consts::PI;
 use std::rc::Rc;
 
@@ -21,6 +20,7 @@ use super::navigate::{Navigator, State as NavState};
 use super::perception::{Alert, Notice, Perception};
 use super::{relative, yaw_toward, Direction, Orders, Pace, MAX_TURN};
 use crate::ai::ranged;
+use crate::ai::Span;
 use crate::nav::{LocalProbe, Square};
 use crate::quirks::Quirks;
 use crate::world::consoles::Console;
@@ -43,6 +43,44 @@ pub use self::panic::Panic;
 pub use self::patrol::Patrol;
 pub use self::pursuit::{Pursuit, PursuitMode};
 use self::scan::Rng;
+
+/// A way to go (or not to go), as a yaw, and how strongly: a movement
+/// modifier, a retreat's clear way, a dodge's way to avoid.
+#[derive(Clone, Copy, Debug)]
+pub struct Way {
+    pub yaw: f32,
+    pub weight: f32,
+}
+
+/// A glance aside: the way it looks (yaw) and the ticks left.
+#[derive(Clone, Copy, Debug)]
+struct Glance {
+    yaw: f32,
+    ticks: u32,
+}
+
+/// An animation it asks its body for: its type, and whether forced (else
+/// only as appropriate).
+#[derive(Clone, Copy, Debug)]
+pub struct AnimRequest {
+    pub kind: u16,
+    pub force: bool,
+}
+
+/// Where a teleport takes it, and facing which way.
+#[derive(Clone, Copy, Debug)]
+pub struct Teleport {
+    pub to: Vec3,
+    pub facing: f32,
+}
+
+/// A gun's alternate fire: its AI parameters and the shooting skill they
+/// name.
+#[derive(Clone, Copy, Debug)]
+pub struct AltFire {
+    pub ai: AiGun,
+    pub skill: ranged::Skill,
+}
 
 /// Seeing and shooting through the level (`AKcGQ_Flag_LOS_*_AI`).
 const SEE: u32 = flag::LOS_SEE_AI;
@@ -295,7 +333,7 @@ pub struct GunView {
     pub skill: ranged::Skill,
     /// Its alternate fire's, if it has one (`ai_parameters_alt`, with the
     /// shooting skill they name).
-    pub alternate: Option<(AiGun, ranged::Skill)>,
+    pub alternate: Option<AltFire>,
     pub params: ranged::Params,
     /// Loaded, or with something to reload it.
     pub usable: bool,
@@ -498,12 +536,12 @@ pub struct Agent {
     /// path's (or moving it with none) — the combat advance's or retreat's
     /// local move, a dodge — each with its weight; the way not to go
     /// (`modifierAvoidAngle`); and how fast they move it.
-    modifiers: Vec<(f32, f32)>,
+    modifiers: Vec<Way>,
     modifier_avoid: Option<f32>,
     modifier_pace: Pace,
     dest: Option<Dest>,
     look: Look,
-    glance: Option<(f32, u32)>,
+    glance: Option<Glance>,
     turning_to: Option<f32>,
     /// Buttons pressed this tick (getting up, taunting).
     press: u32,
@@ -534,7 +572,7 @@ pub struct Agent {
     /// What it asks of its body this tick, for the world to do: an
     /// animation type (forced, or as appropriate), health back, the fight
     /// stance (`ONrCharacter_DoAnimation`, `_Heal`, `_FightMode`).
-    pub anim_request: Option<(u16, bool)>,
+    pub anim_request: Option<AnimRequest>,
     pub heal: i32,
     pub fight_mode: bool,
     /// Health it has given itself regenerating (`regenerated_amount`).
@@ -543,8 +581,8 @@ pub struct Agent {
     /// takes it (and facing which way: `teleportDestination`), a teleport
     /// out at once (from a fall), and a height it hangs at.
     pub give_invisibility: u16,
-    pub teleport_to: Option<(Vec3, f32)>,
-    pub teleport_now: Option<(Vec3, f32)>,
+    pub teleport_to: Option<Teleport>,
+    pub teleport_now: Option<Teleport>,
     pub hold_height: Option<f32>,
     /// Its super amount, set outright (Mutant Muro's shield), and its stun
     /// cleared (to turtle).
@@ -949,7 +987,10 @@ impl Agent {
     }
 
     fn glance_at(&mut self, at: Vec3, ticks: u32, cx: &Ctx) {
-        self.glance = Some((yaw_toward(cx.feet, at), ticks));
+        self.glance = Some(Glance {
+            yaw: yaw_toward(cx.feet, at),
+            ticks,
+        });
     }
 
     // --- the goal machine ----------------------------------------------------
@@ -1076,7 +1117,7 @@ impl Agent {
         self.clear_stun = false;
         self.extra_spread = 0.0;
         self.aiming_weapon = self.aims_weapon_now(cx);
-        if let Some((_, t)) = &mut self.glance {
+        if let Some(Glance { ticks: t, .. }) = &mut self.glance {
             *t = t.saturating_sub(1);
             if *t == 0 {
                 self.glance = None;
@@ -1154,7 +1195,7 @@ impl Agent {
                 o.face = Some(f);
             } else {
                 let (want, range) = match (self.glance, self.look) {
-                    (Some((g, _)), _) => (Some(g), STANDING_GLANCE_RANGE),
+                    (Some(g), _) => (Some(g.yaw), STANDING_GLANCE_RANGE),
                     (None, Look::At(p) | Look::Char(_, p)) => {
                         (Some(yaw_toward(feet, p)), self.look_range())
                     }
@@ -1181,7 +1222,7 @@ impl Agent {
             let range = STANDING_LOOK_RANGE;
             self.eye = self
                 .glance
-                .map(|(g, _)| facing + relative(g - facing).clamp(-range, range));
+                .map(|g| facing + relative(g.yaw - facing).clamp(-range, range));
         }
         (o, self.press)
     }
@@ -1202,7 +1243,7 @@ impl Agent {
         };
         let yaw = |y: f32| Vec3::new(y.sin(), 0.0, y.cos());
         let dir = match (self.glance, self.look) {
-            (Some((g, _)), _) => yaw(g),
+            (Some(g), _) => yaw(g.yaw),
             (None, Look::At(p) | Look::Char(_, p)) => p - shoulder,
             (None, Look::Dir(d)) => yaw(d),
             (None, Look::None) => return None,
