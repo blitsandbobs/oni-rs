@@ -170,28 +170,146 @@ pub struct Segment {
 /// A rectangle (left, top, right, bottom).
 pub type Rect = [i32; 4];
 
+/// Where and how text is laid out: in `bounds` (lines wrap at its width;
+/// centred lines centre in it), the pen starting at `left` and the first
+/// line's top at `top`, aligned, with colour spans read (`formatting`),
+/// in colour `color` (RGB) outside them.
+#[derive(Clone, Copy, Debug)]
+pub struct Layout {
+    pub bounds: Rect,
+    pub left: i32,
+    pub top: i32,
+    pub align: Align,
+    pub formatting: bool,
+    pub color: u32,
+}
+
+/// Where the layout's scan has got to in the text: the next character, the
+/// colour now, and whether a colour span's opening is being read.
+struct Scanner<'a> {
+    font: &'a Font,
+    breaking: &'a [char],
+    chars: Vec<char>,
+    formatting: bool,
+    i: usize,
+    shade: u32,
+    begin_formatting: bool,
+}
+
+/// One run scanned: where it starts and how many characters, its width,
+/// how many characters up to its last breaking one, and why it ended — the
+/// text's end (`done`), a colour span's edge within the line (`intraline`;
+/// `restore`: the span closed), else the line's width.
+struct Run {
+    start: usize,
+    n: usize,
+    width: i32,
+    prev_break: usize,
+    done: bool,
+    intraline: bool,
+    restore: bool,
+}
+
+impl Scanner<'_> {
+    /// The next run: characters until the text ends, a colour span opens
+    /// or closes, or the next glyph would pass `width` (the line already
+    /// `line_width` wide).
+    fn run(&mut self, line_width: i32, width: i32) -> Run {
+        let mut r = Run {
+            start: self.i,
+            n: 0,
+            width: 0,
+            prev_break: 0,
+            done: false,
+            intraline: false,
+            restore: false,
+        };
+        loop {
+            let Some(&c) = self.chars.get(self.i) else {
+                r.done = true;
+                return r;
+            };
+            if self.formatting {
+                if c == '[' {
+                    self.i += 1;
+                    self.begin_formatting = true;
+                    r.intraline = true;
+                    return r;
+                } else if c == ']' {
+                    self.i += 1;
+                    self.begin_formatting = false;
+                    r.restore = true;
+                    r.intraline = true;
+                    return r;
+                } else if self.begin_formatting {
+                    if c == '.' {
+                        self.i += 1;
+                        r.start = self.i;
+                        self.begin_formatting = false;
+                        continue;
+                    } else if let Some(s) = span_color(c) {
+                        self.shade = s;
+                        self.i += 1;
+                        continue;
+                    } else {
+                        r.start = self.i;
+                        self.begin_formatting = false;
+                    }
+                }
+            }
+            r.n += 1;
+            let mut must_break = false;
+            if let Some(g) = self.font.glyph(c) {
+                r.width += g[3];
+                must_break = line_width + r.width > width;
+            }
+            self.i += 1;
+            if must_break {
+                self.begin_formatting = false;
+                return r;
+            } else if self.breaking.contains(&c) {
+                r.prev_break = r.n;
+            }
+        }
+    }
+
+    /// A run that hit the line's width wrapped: back to just after its last
+    /// breaking character, else (with earlier runs on the line) all of it
+    /// to the next line.
+    fn wrap(&mut self, r: &mut Run, earlier_on_line: bool) {
+        if r.prev_break > 0 {
+            for &c in &self.chars[r.start + r.prev_break..r.start + r.n] {
+                if let Some(g) = self.font.glyph(c) {
+                    r.width -= g[3];
+                }
+            }
+            r.n = r.prev_break;
+            self.i = r.start + r.n;
+        } else if earlier_on_line {
+            self.i = r.start;
+            r.n = 0;
+        }
+    }
+}
+
 /// Lays `text` out (`TSrContext_FormatString`): segments split at colour
 /// spans (with `formatting`), lines wrapped where the next glyph would pass
 /// the bounds' width — back to just after the last breaking character, else
 /// at the segment's start when the line has earlier segments — and lines
 /// placed from `top` down, a line height apart, aligned in the bounds.
-#[allow(clippy::too_many_arguments)]
-pub fn format(
-    font: &Font,
-    breaking: &[char],
-    text: &str,
-    bounds: Rect,
-    left: i32,
-    top: i32,
-    align: Align,
-    formatting: bool,
-    color: u32,
-) -> Vec<Segment> {
-    let chars: Vec<char> = text.chars().collect();
-    let width = bounds[2] - bounds[0];
+pub fn format(font: &Font, breaking: &[char], text: &str, l: &Layout) -> Vec<Segment> {
+    let width = l.bounds[2] - l.bounds[0];
+    let mut sc = Scanner {
+        font,
+        breaking,
+        chars: text.chars().collect(),
+        formatting: l.formatting,
+        i: 0,
+        shade: l.color,
+        begin_formatting: false,
+    };
     let mut out: Vec<Segment> = Vec::new();
     let mut lines: Vec<(usize, i32)> = Vec::new(); // (first segment, width)
-    let (mut i, mut shade, mut begin_formatting) = (0usize, color, false);
     let (mut line_start, mut line_width, mut new_line) = (0usize, 0i32, true);
     let mut guard = 0;
     loop {
@@ -203,111 +321,55 @@ pub fn format(
             line_start = out.len();
             line_width = 0;
         }
-        let mut start = i;
-        let (mut n, mut seg_w, mut prev_break) = (0usize, 0i32, 0usize);
-        let (mut done, mut intraline, mut restore) = (false, false, false);
-        loop {
-            let Some(&c) = chars.get(i) else {
-                done = true;
-                break;
-            };
-            if formatting {
-                if c == '[' {
-                    i += 1;
-                    begin_formatting = true;
-                    intraline = true;
-                    break;
-                } else if c == ']' {
-                    i += 1;
-                    begin_formatting = false;
-                    restore = true;
-                    intraline = true;
-                    break;
-                } else if begin_formatting {
-                    if c == '.' {
-                        i += 1;
-                        start = i;
-                        begin_formatting = false;
-                        continue;
-                    } else if let Some(s) = span_color(c) {
-                        shade = s;
-                        i += 1;
-                        continue;
-                    } else {
-                        start = i;
-                        begin_formatting = false;
-                    }
-                }
-            }
-            n += 1;
-            let mut must_break = false;
-            if let Some(g) = font.glyph(c) {
-                seg_w += g[3];
-                must_break = line_width + seg_w > width;
-            }
-            i += 1;
-            if must_break {
-                begin_formatting = false;
-                break;
-            } else if breaking.contains(&c) {
-                prev_break = n;
-            }
+        let mut r = sc.run(line_width, width);
+        if !r.done && !r.intraline {
+            sc.wrap(&mut r, out.len() > line_start);
         }
-        if !done && !intraline {
-            // Wrap: back to after the last break, else (with earlier
-            // segments on the line) before this one.
-            if prev_break > 0 {
-                for &c in &chars[start + prev_break..start + n] {
-                    if let Some(g) = font.glyph(c) {
-                        seg_w -= g[3];
-                    }
-                }
-                n = prev_break;
-                i = start + n;
-            } else if out.len() > line_start {
-                i = start;
-                n = 0;
-            }
-        }
-        if n > 0 {
+        if r.n > 0 {
             out.push(Segment {
-                text: chars[start..start + n].iter().collect(),
+                text: sc.chars[r.start..r.start + r.n].iter().collect(),
                 x: 0,
                 top: 0,
-                width: seg_w,
-                color: shade,
+                width: r.width,
+                color: sc.shade,
             });
-            line_width += seg_w;
+            line_width += r.width;
         }
-        if !intraline {
+        if !r.intraline {
             lines.push((line_start, line_width));
             new_line = true;
         } else {
             new_line = false;
         }
-        if restore {
-            shade = color;
+        if r.restore {
+            sc.shade = l.color;
         }
-        if done || out.len() + 1 >= 24 {
+        if r.done || out.len() + 1 >= 24 {
             break;
         }
     }
-    // Place the lines.
-    let mut y = top;
+    place(&mut out, &lines, l, font.line_height());
+    out
+}
+
+/// The lines (each its first segment and width) placed from the layout's
+/// top down, `line_height` apart, aligned.
+fn place(out: &mut [Segment], lines: &[(usize, i32)], l: &Layout, line_height: i32) {
+    let width = l.bounds[2] - l.bounds[0];
+    let mut y = l.top;
     for (k, &(first, w)) in lines.iter().enumerate() {
         let end = lines.get(k + 1).map_or(out.len(), |l| l.0);
-        let mut x = match align {
-            Align::Center => bounds[0] + ((width - w) >> 1),
-            Align::Left => left,
+        let mut x = match l.align {
+            Align::Center => l.bounds[0] + ((width - w) >> 1),
+            Align::Left => l.left,
         };
         for s in &mut out[first..end] {
             s.x = x;
             s.top = y;
             x += s.width;
         }
-        y += font.line_height();
+        y += line_height;
     }
-    out
 }
 
 /// One printed line (`COtTextEntry`): its text, the ticks it has left (0:
@@ -428,12 +490,14 @@ impl TextArea {
                 font,
                 &fonts.breaking,
                 &e.text,
-                bounds,
-                bounds[0],
-                bounds[1] - font.ascending,
-                self.align,
-                self.formatting,
-                0xFFFFFF,
+                &Layout {
+                    bounds,
+                    left: bounds[0],
+                    top: bounds[1] - font.ascending,
+                    align: self.align,
+                    formatting: self.formatting,
+                    color: 0xFFFFFF,
+                },
             );
             let (Some(first), Some(last)) = (segs.first(), segs.last()) else {
                 continue;
@@ -483,12 +547,14 @@ mod tests {
             &font(),
             &[' '],
             "Press [c.Q] now",
-            [0, 0, 500, 100],
-            0,
-            0,
-            Align::Left,
-            true,
-            0xFFFFFF,
+            &Layout {
+                bounds: [0, 0, 500, 100],
+                left: 0,
+                top: 0,
+                align: Align::Left,
+                formatting: true,
+                color: 0xFFFFFF,
+            },
         );
         let texts: Vec<_> = s.iter().map(|s| (s.text.as_str(), s.color)).collect();
         assert_eq!(
@@ -506,12 +572,14 @@ mod tests {
             &font(),
             &[' '],
             "aaaa bbbb cccc",
-            [0, 0, 50, 100],
-            0,
-            0,
-            Align::Center,
-            true,
-            0xFFFFFF,
+            &Layout {
+                bounds: [0, 0, 50, 100],
+                left: 0,
+                top: 0,
+                align: Align::Center,
+                formatting: true,
+                color: 0xFFFFFF,
+            },
         );
         let lines: Vec<_> = s.iter().map(|s| (s.text.as_str(), s.top)).collect();
         assert_eq!(lines, vec![("aaaa bbbb ", 0), ("cccc", 13)]);

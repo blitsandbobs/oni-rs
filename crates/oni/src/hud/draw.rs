@@ -11,6 +11,7 @@ use oni_schema::files;
 
 use super::text::Fonts;
 use super::{console, help, text, Hud, Player};
+use crate::hud::console::Kit;
 use crate::render::draw::OverlayDraw;
 use crate::render::frame;
 
@@ -358,28 +359,18 @@ impl Hud {
                 .ok()?;
             Some([r.info().width as f32, r.info().height as f32])
         };
+        let part = |n: &str| self.part(n);
+        let kit = Kit {
+            fonts: &self.fonts,
+            part: &part,
+            textures: &self.textures,
+            texture_size: &size,
+        };
         if let (Some(open), Some(d)) = (&self.text_console, &self.console_dialog) {
-            out.extend(console::draw(
-                open,
-                d,
-                &self.fonts,
-                &|n| self.part(n),
-                &self.textures,
-                &size,
-                w,
-                h,
-            ));
+            out.extend(console::draw(open, d, &kit, w, h));
         }
         if let Some(p) = &self.pause {
-            out.extend(p.draw(
-                &self.pause_data,
-                &self.fonts,
-                &|n| self.part(n),
-                &self.textures,
-                &size,
-                w,
-                h,
-            ));
+            out.extend(p.draw(&self.pause_data, &kit, w, h));
         }
         out
     }

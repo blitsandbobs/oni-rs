@@ -1,6 +1,7 @@
 //! Engine commands: cutscene inserts, the HUD and the camera.
 
 use super::*;
+use crate::hud::cinematic::Insert;
 use crate::hud::Hud;
 
 pub(super) fn dispatch(
@@ -27,8 +28,15 @@ pub(super) fn dispatch(
             if texture.is_none() {
                 state.warn(format!("cinematic_start: no texture {name}"));
             }
-            hud.cinematics
-                .start(&name, texture, n(1), n(2), n(3), n(4), speed, mirror);
+            let insert = Insert {
+                width: n(1),
+                height: n(2),
+                start: n(3),
+                end: n(4),
+                speed,
+                mirror,
+            };
+            hud.cinematics.start(&name, texture, insert);
             nil()
         }
         // `cinematic_stop name end speed` (`OCrCinematic_Stop`): the first insert of

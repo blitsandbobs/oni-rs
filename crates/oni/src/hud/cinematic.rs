@@ -127,6 +127,19 @@ fn motion(from: [f32; 2], to: [f32; 2], speed: f32) -> ([f32; 2], u32) {
     )
 }
 
+/// How `cinematic_start` places an insert: drawn `width` × `height` on a
+/// 640 × 480 scale (−1: the texture's own size), from position `start` to
+/// `end` at `speed` units a tick, mirrored or not.
+#[derive(Clone, Copy, Debug)]
+pub struct Insert {
+    pub width: i32,
+    pub height: i32,
+    pub start: i32,
+    pub end: i32,
+    pub speed: f32,
+    pub mirror: bool,
+}
+
 /// The inserts showing.
 #[derive(Clone, Debug, Default)]
 pub struct Cinematics {
@@ -136,21 +149,16 @@ pub struct Cinematics {
 impl Cinematics {
     /// `cinematic_start name width height start end speed mirror`
     /// (`OCrCinematic_Start`): `texture` (None: not found — nothing, as in
-    /// the original) of `natural` size, drawn `width` × `height` on a 640 ×
-    /// 480 scale (−1: its own size), from position `start` to `end` at
-    /// `speed` units a tick.
-    #[allow(clippy::too_many_arguments)]
-    pub fn start(
-        &mut self,
-        name: &str,
-        texture: Option<(PathBuf, [f32; 2])>,
-        width: i32,
-        height: i32,
-        start: i32,
-        end: i32,
-        speed: f32,
-        mirror: bool,
-    ) {
+    /// the original) of `natural` size, placed as `insert` asks.
+    pub fn start(&mut self, name: &str, texture: Option<(PathBuf, [f32; 2])>, insert: Insert) {
+        let Insert {
+            width,
+            height,
+            start,
+            end,
+            speed,
+            mirror,
+        } = insert;
         let Some((texture, natural)) = texture else {
             return;
         };
@@ -287,12 +295,24 @@ impl Cinematics {
 mod tests {
     use super::*;
 
+    /// An unmirrored insert.
+    fn insert(width: i32, height: i32, start: i32, end: i32, speed: f32) -> Insert {
+        Insert {
+            width,
+            height,
+            start,
+            end,
+            speed,
+            mirror: false,
+        }
+    }
+
     #[test]
     fn wide_screens_keep_the_shape_and_the_alignment() {
         let mut c = Cinematics::default();
         let tex = Some((PathBuf::from("x.png"), [288.0, 288.0]));
         // A top-right portrait, arrived.
-        c.start("a", tex, -1, -1, 3, 3, 0.0, false);
+        c.start("a", tex, insert(-1, -1, 3, 3, 0.0));
         let r = c.rects(1920.0, 1080.0, false)[0].1;
         let stretched = c.rects(1920.0, 1080.0, true)[0].1;
         // Square (the height's scale both ways)…
@@ -335,12 +355,7 @@ mod tests {
         c.start(
             "tag",
             Some((PathBuf::from("tag.png"), [128.0, 128.0])),
-            180,
-            180,
-            16,
-            3,
-            20.0,
-            false,
+            insert(180, 180, 16, 3, 20.0),
         );
         assert_eq!(c.list[0].size, [180.0, 180.0]);
         assert_eq!(c.list[0].at, position(16, [180.0, 180.0]));
@@ -354,7 +369,7 @@ mod tests {
         }
         assert!(c.list.is_empty(), "gone once slid away");
         // A missing texture shows nothing.
-        c.start("none", None, 180, 180, 1, 1, 0.0, false);
+        c.start("none", None, insert(180, 180, 1, 1, 0.0));
         assert!(c.list.is_empty());
     }
 }

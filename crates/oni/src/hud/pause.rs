@@ -12,8 +12,9 @@ use std::time::Instant;
 use oni_schema::files;
 
 use super::console::{self, button_draws, lines_draws, page_draws, Page};
-use super::text::Fonts;
-use super::{rect, PartSpec};
+use super::rect;
+use crate::hud::console::FontRef;
+use crate::hud::console::Kit;
 use crate::json;
 use crate::render::draw::OverlayDraw;
 
@@ -48,7 +49,7 @@ struct Item {
     id: i64,
     title: String,
     rect: [f32; 4],
-    font: (u16, u8),
+    font: FontRef,
     /// Its font's colour (ARGB).
     shade: u32,
 }
@@ -99,7 +100,10 @@ impl Data {
                 id: i.id,
                 title: i.title.clone(),
                 rect: i.rect.map(|v| v as f32),
-                font: (i.font.size as u16, i.font.style as u8),
+                font: FontRef {
+                    size: i.font.size as u16,
+                    style: i.font.style as u8,
+                },
                 shade: i
                     .font
                     .shade
@@ -409,22 +413,48 @@ impl Pause {
             })
     }
 
-    /// The screen (`ONiPauseScreen_Paint`, `_DrawItem`).
-    #[allow(clippy::too_many_arguments)]
-    pub fn draw(
-        &self,
-        data: &Data,
-        fonts: &Fonts,
-        part: &dyn Fn(&str) -> Option<PartSpec>,
-        textures: &Path,
-        texture_size: &dyn Fn(&Path) -> Option<[f32; 2]>,
-        w: f32,
-        h: f32,
-    ) -> Vec<OverlayDraw> {
+    /// The screen (`ONiPauseScreen_Paint`, `_DrawItem`): its frame, the
+    /// buttons, the page and its hint (or a cheat's message).
+    pub fn draw(&self, data: &Data, kit: &Kit, w: f32, h: f32) -> Vec<OverlayDraw> {
         let mut out = Vec::new();
         let at = Pause::at(data, w, h);
         let place = |r: [f32; 4]| [at[0] + r[0], at[1] + r[1], r[2], r[3]];
-        match part("ps_oniUI_background") {
+        self.draw_frame(&mut out, data, kit, at);
+        self.draw_buttons(&mut out, data, kit, at);
+        // The page in the main area, its hint below.
+        let help = self.tab == Tab::Help;
+        if let (Some((page, shade)), Some(main)) = (self.page(data), data.item(110)) {
+            let diary = self.tab == Tab::Diary;
+            out.extend(page_draws(page, place(main.rect), kit, shade, diary));
+            if let (false, Some(sub), None) = (help, data.item(111), self.message) {
+                lines_draws(&mut out, &page.hint, place(sub.rect), 0.0, kit.fonts, shade);
+            }
+        }
+        // A cheat's message there instead, in the area's own font (on any
+        // page).
+        if let (Some(m), Some(sub)) = (self.message, data.item(111)) {
+            let line = console::Line {
+                text: m.to_string(),
+                size: sub.font.size,
+                style: sub.font.style,
+                shade: Some(sub.shade),
+            };
+            lines_draws(
+                &mut out,
+                &[line],
+                place(sub.rect),
+                0.0,
+                kit.fonts,
+                sub.shade,
+            );
+        }
+        out
+    }
+
+    /// The background (black if the part is missing) and the outlines (the
+    /// hint area's hidden on the help page).
+    fn draw_frame(&self, out: &mut Vec<OverlayDraw>, data: &Data, kit: &Kit, at: [f32; 2]) {
+        match (kit.part)("ps_oniUI_background") {
             Some(p) => out.extend(p.draw(at, data.size[0], data.size[1])),
             None => out.push(rect(
                 None,
@@ -433,19 +463,22 @@ impl Pause {
             )),
         }
         let help = self.tab == Tab::Help;
-        // The outlines (the hint area's hidden on the help page).
         for i in data
             .items
             .iter()
             .filter(|i| (i.id == 0) || (i.id == 120 && !help))
         {
-            if let Some(p) = part("ps_oniUI_outline") {
-                let [x, y, rw, rh] = place(i.rect);
-                out.extend(p.draw([x, y], rw, rh));
+            if let Some(p) = (kit.part)("ps_oniUI_outline") {
+                let [x, y, rw, rh] = i.rect;
+                out.extend(p.draw([at[0] + x, at[1] + y], rw, rh));
             }
         }
-        // The buttons: the section's white, a new one flashing yellow, the
-        // rest orange; Previous / Next grey when they can't go.
+    }
+
+    /// The buttons: the section's white, a new one flashing yellow, the
+    /// rest orange; Previous / Next grey when they can't go.
+    fn draw_buttons(&self, out: &mut Vec<OverlayDraw>, data: &Data, kit: &Kit, at: [f32; 2]) {
+        let help = self.tab == Tab::Help;
         let t = (self.opened.elapsed().as_secs_f32() * 60.0 + 180.0) % 90.0;
         let flash = if t < 60.0 {
             mix(ORANGE, YELLOW, (std::f32::consts::PI * t / 60.0).sin())
@@ -482,46 +515,19 @@ impl Pause {
                 2 => ORANGE,
                 _ => continue,
             };
+            let [x, y, rw, rh] = i.rect;
+            let on = matches!(i.id, 101..=105)
+                && TABS.iter().any(|&(t, id)| id == i.id && t == self.tab);
             button_draws(
-                &mut out,
-                part,
-                place(i.rect),
+                out,
+                kit,
+                [at[0] + x, at[1] + y, rw, rh],
                 &i.title,
-                fonts,
                 i.font,
                 shade,
-                matches!(i.id, 101..=105)
-                    && TABS.iter().any(|&(t, id)| id == i.id && t == self.tab),
+                on,
             );
         }
-        // The page in the main area, its hint below.
-        if let (Some((page, shade)), Some(main)) = (self.page(data), data.item(110)) {
-            out.extend(page_draws(
-                page,
-                place(main.rect),
-                fonts,
-                part,
-                textures,
-                texture_size,
-                shade,
-                self.tab == Tab::Diary,
-            ));
-            if let (false, Some(sub), None) = (help, data.item(111), self.message) {
-                lines_draws(&mut out, &page.hint, place(sub.rect), 0.0, fonts, shade);
-            }
-        }
-        // A cheat's message there instead, in the area's own font (on any
-        // page).
-        if let (Some(m), Some(sub)) = (self.message, data.item(111)) {
-            let line = console::Line {
-                text: m.to_string(),
-                size: sub.font.0,
-                style: sub.font.1,
-                shade: Some(sub.shade),
-            };
-            lines_draws(&mut out, &[line], place(sub.rect), 0.0, fonts, sub.shade);
-        }
-        out
     }
 }
 

@@ -12,6 +12,7 @@ use oni_schema::files;
 
 use super::text::{self, Align, Fonts};
 use super::{rect, PartSpec};
+use crate::hud::text::Layout;
 use crate::json;
 use crate::render::draw::OverlayDraw;
 
@@ -49,7 +50,8 @@ pub struct Dialog {
     /// x, y, width, height.
     text: [f32; 4],
     button: [f32; 4],
-    button_font: (u16, u8, u32),
+    button_font: FontRef,
+    button_shade: u32,
     next: String,
     close: String,
 }
@@ -132,11 +134,11 @@ pub fn load_dialog(common: &Path) -> Option<Dialog> {
         size: doc.size.map(|v| v as f32),
         text: r(text),
         button: r(next),
-        button_font: (
-            f.size as u16,
-            f.style as u8,
-            shade(f.shade.as_deref()).unwrap_or(0xFFFF_FFFF),
-        ),
+        button_font: FontRef {
+            size: f.size as u16,
+            style: f.style as u8,
+        },
+        button_shade: shade(f.shade.as_deref()).unwrap_or(0xFFFF_FFFF),
         next: next.title.clone(),
         close: close.map_or("Close", |c| c.title.as_str()).to_string(),
     })
@@ -180,10 +182,27 @@ pub(super) fn rgba(shade: u32) -> [f32; 4] {
     ]
 }
 
+/// What the in-game UI's screens are drawn with: the fonts, the part
+/// specifications (by name), the textures' folder, and a texture's size (by
+/// file; none: it won't load).
+#[derive(Clone, Copy)]
+pub struct Kit<'a> {
+    pub fonts: &'a Fonts,
+    pub part: &'a dyn Fn(&str) -> Option<PartSpec>,
+    pub textures: &'a Path,
+    pub texture_size: &'a dyn Fn(&Path) -> Option<[f32; 2]>,
+}
+
+/// A font by size and style (0: plain, 1: bold, 2: italic).
+#[derive(Clone, Copy, Debug)]
+pub struct FontRef {
+    pub size: u16,
+    pub style: u8,
+}
+
 /// Glyph runs of `lines` laid down an area (x, y, width, height) from `y`
 /// within it, each in its font, wrapped to the width; what runs past its
 /// foot isn't shown. Returns the height used.
-#[allow(clippy::too_many_arguments)]
 pub fn lines_draws(
     out: &mut Vec<OverlayDraw>,
     lines: &[Line],
@@ -211,12 +230,14 @@ pub fn lines_draws(
             font,
             &fonts.breaking,
             &l.text,
-            bounds,
-            left as i32,
-            (top + y) as i32,
-            Align::Left,
-            false,
-            shade & 0xFF_FFFF,
+            &Layout {
+                bounds,
+                left: left as i32,
+                top: (top + y) as i32,
+                align: Align::Left,
+                formatting: false,
+                color: shade & 0xFF_FFFF,
+            },
         );
         let n = segments
             .iter()
@@ -246,17 +267,19 @@ pub fn lines_draws(
 /// (`_PaintOverlay`, the diary): the strings from the top, then a texture
 /// centred in the area over them. `fallback`: the shade of strings with
 /// none of their own.
-#[allow(clippy::too_many_arguments)]
 pub fn page_draws(
     page: &Page,
     area: [f32; 4],
-    fonts: &Fonts,
-    part: &dyn Fn(&str) -> Option<PartSpec>,
-    textures: &Path,
-    texture_size: &dyn Fn(&Path) -> Option<[f32; 2]>,
+    kit: &Kit,
     fallback: u32,
     overlay: bool,
 ) -> Vec<OverlayDraw> {
+    let Kit {
+        fonts,
+        part,
+        textures,
+        texture_size,
+    } = *kit;
     let mut out = Vec::new();
     let [left, top, tw, th] = area;
     let texture = |name: &str| -> Option<(PathBuf, [f32; 2])> {
@@ -302,17 +325,16 @@ pub fn page_draws(
 /// A button: the in-game UI's button (`ps_oniUI_button_on` while pressed,
 /// else `_off`) over `r` (x, y, width, height), its title centred in a font
 /// and shade.
-#[allow(clippy::too_many_arguments)]
 pub fn button_draws(
     out: &mut Vec<OverlayDraw>,
-    part: &dyn Fn(&str) -> Option<PartSpec>,
+    kit: &Kit,
     r: [f32; 4],
     title: &str,
-    fonts: &Fonts,
-    font: (u16, u8),
+    font: FontRef,
     shade: u32,
     on: bool,
 ) {
+    let (fonts, part) = (kit.fonts, kit.part);
     let [bx, by, bw, bh] = r;
     if let Some(p) = part(if on {
         "ps_oniUI_button_on"
@@ -322,8 +344,8 @@ pub fn button_draws(
         out.extend(p.draw([bx, by], bw, bh));
     }
     if let Some(f) = fonts.best_styled(
-        font.0,
-        ["plain", "bold", "italic"][usize::from(font.1.min(2))],
+        font.size,
+        ["plain", "bold", "italic"][usize::from(font.style.min(2))],
     ) {
         let width: i32 = title.chars().filter_map(|c| f.glyph(c)).map(|g| g[3]).sum();
         let x = (bx + (bw - width as f32) / 2.0).floor();
@@ -350,17 +372,8 @@ pub fn button_rect(d: &Dialog, w: f32, h: f32) -> [f32; 4] {
 /// The dialog over a `w` × `h` screen, centred (at a whole multiple of its
 /// size that fits): the in-game UI's background and outline, the page in
 /// the text area, the button.
-#[allow(clippy::too_many_arguments)]
-pub fn draw(
-    open: &Open,
-    d: &Dialog,
-    fonts: &Fonts,
-    part: &dyn Fn(&str) -> Option<PartSpec>,
-    textures: &Path,
-    texture_size: &dyn Fn(&Path) -> Option<[f32; 2]>,
-    w: f32,
-    h: f32,
-) -> Vec<OverlayDraw> {
+pub fn draw(open: &Open, d: &Dialog, kit: &Kit, w: f32, h: f32) -> Vec<OverlayDraw> {
+    let part = kit.part;
     let mut out = Vec::new();
     let at = [
         ((w - d.size[0]) * 0.5).floor().max(0.0),
@@ -384,25 +397,20 @@ pub fn draw(
     out.extend(page_draws(
         page,
         [at[0] + tx, at[1] + ty, tw, th],
-        fonts,
-        part,
-        textures,
-        texture_size,
+        kit,
         0xFFFF_FFFF,
         false,
     ));
     // The button: Next, or Close on the last page; its title centred.
     let [bx, by, bw, bh] = d.button;
-    let (size, style, shade) = d.button_font;
     let title = if open.last() { &d.close } else { &d.next };
     button_draws(
         &mut out,
-        part,
+        kit,
         [at[0] + bx, at[1] + by, bw, bh],
         title,
-        fonts,
-        (size, style),
-        shade,
+        d.button_font,
+        d.button_shade,
         false,
     );
     out

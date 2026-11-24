@@ -10,6 +10,7 @@ use super::{
 };
 use crate::hud::console::{glyphs, rgba};
 use crate::hud::rect;
+use crate::hud::text::Layout;
 use crate::hud::text::{self, Align};
 use crate::render::draw::OverlayDraw;
 
@@ -127,12 +128,14 @@ impl Canvas<'_> {
             font,
             &self.look.fonts.breaking,
             s,
-            bounds,
-            x as i32,
-            y as i32,
-            align,
-            false,
-            shade & 0xFF_FFFF,
+            &Layout {
+                bounds,
+                left: x as i32,
+                top: y as i32,
+                align,
+                formatting: false,
+                color: shade & 0xFF_FFFF,
+            },
         );
         let lines = segments
             .iter()
