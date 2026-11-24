@@ -10,7 +10,7 @@ use glam::{Quat, Vec2, Vec3};
 
 use super::fight::Fights;
 use super::geometry::{self, Attacker, Target};
-use super::profile::{Kind, Move, Profile, Technique};
+use super::profile::{Kind, Move, Profile, RunIn, Technique};
 use super::tables::{self, Dir, MeleeState, ATTACKS, MANEUVERS, POSITIONS, THROWS};
 use crate::angle;
 use crate::angle::wrap_pi as wrap;
@@ -775,260 +775,14 @@ impl Melee {
 
     /// An action's weight factor for the current situation.
     fn weigh_action(&self, t: &Technique, info: &TechInfo, me: &View, target: &View) -> f32 {
-        if t.moves.is_empty() {
-            return 0.0;
-        }
-        let w = &self.profile.weights;
-        let mut f = 1.0;
-        if info.disables_shield && self.shield_charging {
-            return 0.0;
-        }
-        if info.attack.is_some() {
-            let (high_ok, low_ok) = target.could_block;
-            f *= if !high_ok && !low_ok {
-                w.not_blocking
-            } else if (info.high && !high_ok) || (info.low && !low_ok) {
-                w.wrong_stance
-            } else if info.unblockable {
-                w.unblockable
-            } else if info.stagger {
-                w.staggers
-            } else if info.block_stun {
-                w.block_stun
-            } else {
-                w.blocked
-            };
-        }
-        let target_dist = distance(me, target) - target.planning.0;
-        let behind = wrap(target.facing - me.facing).abs() < PI / 2.0;
-        // Throws: the right side, the right range.
-        if let Some(ti) = info.throw {
-            let Move::Throw(index) = t.moves[ti] else {
-                return 0.0;
-            };
-            let th = &THROWS[index];
-            // A disarm wants the target holding that kind of gun and our
-            // hand empty. (Q22: as shipped a rifle disarm checks for a
-            // pistol too — then gives up, the target having no rifle out.)
-            let (pistol, rifle) = held_gun(target);
-            let armed = held_gun(me) != (false, false);
-            let rifle_wants = if self.quirks.rifle_disarm_wants_pistol() {
-                pistol
-            } else {
-                rifle
-            };
-            match th.disarm {
-                tables::Disarm::Pistol if !pistol || armed => return 0.0,
-                tables::Disarm::Rifle if !rifle_wants || armed => return 0.0,
-                _ => {}
-            }
-            let rel = wrap(target.facing - me.facing).abs();
-            if th.from_behind != behind {
-                return 0.0;
-            }
-            if th.victim_running && target.state() != MeleeState::Running {
-                return 0.0; // the tackle needs a running victim
-            }
-            if self.quirks.weigh_unthrowable()
-                && (target.knockdown_resistant || target.motion.invulnerable())
-            {
-                return 0.0;
-            }
-            f *= if behind {
-                ((PI / 2.0 - rel) / THROW_RAMP).clamp(0.0, 1.0)
-            } else {
-                ((rel - PI / 2.0) / THROW_RAMP).clamp(0.0, 1.0)
-            };
-        }
-        // Walk the moves up to the first attack / throw.
-        let mut run_in: Option<super::profile::RunIn> = None;
-        let mut skippable = false;
-        let mut jump: Option<(tables::JumpKind, Dir)> = None;
-        for m in &t.moves {
-            match *m {
-                Move::Position { index, run_in: ri } => {
-                    let p = &POSITIONS[index];
-                    f *= transition_cost(me, p.states);
-                    if p.jump == tables::JumpKind::Vertical
-                        && target.feet.y - me.feet.y < STANDING_JUMP_HEIGHT
-                    {
-                        return 0.0; // a jump straight up only for a target well above
-                    }
-                    if p.jump != tables::JumpKind::None {
-                        jump = Some((p.jump, p.dir));
-                    }
-                    let last = *p.states.last().unwrap_or(&MeleeState::Standing);
-                    if me.state() == last && (!p.can_delay || ri.is_none_or(|r| r.min < 1.0)) {
-                        skippable = true;
-                    }
-                    if p.can_delay {
-                        run_in = ri;
-                    }
-                }
-                Move::Maneuver { index, a, b, .. } => {
-                    let dist = distance(me, target);
-                    match index {
-                        tables::maneuver::ADVANCE => {
-                            let m = dist - a - b;
-                            if m < 0.0 {
-                                return 0.0;
-                            }
-                            if m < b {
-                                f *= m / b;
-                            }
-                        }
-                        tables::maneuver::RETREAT => {
-                            let m = a + b - dist;
-                            if m < 0.0 {
-                                return 0.0;
-                            }
-                            if m < b {
-                                f *= m / b;
-                            }
-                        }
-                        tables::maneuver::CIRCLE_LEFT | tables::maneuver::CIRCLE_RIGHT => {
-                            let rel = wrap(bearing(target, me) - target.facing);
-                            let (lo, hi) = if a < b { (a, b) } else { (b, a) };
-                            if rel < lo || rel > hi {
-                                return 0.0;
-                            }
-                            let edge = (rel - lo).min(hi - rel);
-                            if edge < CIRCLE_EDGE {
-                                f *= edge / CIRCLE_EDGE;
-                            }
-                        }
-                        tables::maneuver::RANDOM_STOP => break,
-                        // Within its reach only (and not while the shield
-                        // it drops charges: above).
-                        tables::maneuver::BARABBAS_WAVE if info.wave.is_none() || dist > a => {
-                            return 0.0;
-                        }
-                        _ => {}
-                    }
-                }
-                Move::Evade(_) => return 0.0,
-                Move::Attack(_) | Move::Throw(_) => break,
-            }
-        }
-        // How far there is to run in before striking.
-        let jumps = self.jumps;
-        let reach = match (info.attack, info.throw) {
-            // Jumping in, the jump itself covers the ground.
-            (Some(_), _) => match jump {
-                Some((kind, _)) => jumps.vel(kind) * 0.5 * (jumps.min + jumps.max),
-                None => info.ideal_range,
-            },
-            (None, Some(ti)) => match t.moves[ti] {
-                Move::Throw(i) => self.throw_range(i, me) * THROW_DIST_SAFETY,
-                _ => 0.0,
-            },
-            _ => return f,
+        let weigh = Weigh {
+            brain: self,
+            t,
+            info,
+            me,
+            target,
         };
-        let mut offset = 0.0;
-        if let Some(ri) = run_in {
-            let test = target_dist;
-            if !skippable && ri.min >= 1.0 && test < ri.min {
-                return 0.0;
-            }
-            if target_dist < ri.min + ri.tolerance && ri.tolerance > 0.0 {
-                f *= ((test - ri.min) / ri.tolerance).clamp(0.0, 1.0);
-            }
-            let delay =
-                target_dist - reach - (self.quirks.run_in_radius_times() - 1.0) * target.planning.0;
-            if !(skippable && delay < -SKIP_POSITIONING) {
-                let delay = delay.max(0.0);
-                if delay > ri.max {
-                    return 0.0;
-                }
-                if delay > ri.max - ri.tolerance && ri.tolerance > 0.0 {
-                    f *= (ri.max - delay) / ri.tolerance;
-                }
-                let speed = run_speed(me).max(0.1);
-                if delay / speed > MAX_RUN_IN_TICKS {
-                    return 0.0;
-                }
-                offset = delay;
-            }
-        } else if info.throw.is_some()
-            && info.attack.is_none()
-            && target_dist > reach / THROW_DIST_SAFETY
-        {
-            return 0.0;
-        } else if let Some((kind, _)) = jump {
-            // Too close to jump at.
-            if target_dist < 0.5 * jumps.vel(kind) * jumps.min + target.planning.0 {
-                return 0.0;
-            }
-        }
-        // The attack itself must reach, turned toward the target.
-        if let Some((_, _, clip)) = info.attack {
-            let dir = info.dir.and_then(Dir::offset);
-            let turn = dir.map_or(0.0, |d| wrap(bearing(me, target) - (me.facing + d)));
-            if me.state().can_turn_for_attack() {
-                f *= turn.cos().abs();
-            }
-            if let Some(hit) = self.ticks_to_hit {
-                if info.first_strike >= hit {
-                    f *= HIT_FIRST_WEIGHT;
-                }
-            }
-            let c = &self.planned_coll(me).entries[clip].clip;
-            let (rel, _) = relative_turned(me, target, turn);
-            let mut vel = Quat::from_rotation_y(-(me.facing + turn))
-                * target.predicted(self.quirks.colliding_velocity_slip());
-            let along = dir.map_or(Vec3::Z, |d| Vec3::new(d.sin(), 0.0, d.cos()));
-            let air = jump.map(|(kind, jdir)| {
-                if matches!(
-                    kind,
-                    tables::JumpKind::Standing | tables::JumpKind::Vertical
-                ) {
-                    vel = Vec3::ZERO; // these don't lead a moving target
-                }
-                jumps.air(me, kind, jdir)
-            });
-            let attacker = Attacker {
-                clip: c,
-                tick: 0,
-                air,
-                sphere: 3.0,
-                quirks: self.quirks,
-            };
-            let victim = Target {
-                pos: rel - along * offset,
-                velocity: vel,
-                radius: target.planning.0,
-                height: target.planning.1,
-                clip: Some(target.motion.current()),
-                tick: target.motion.frame,
-            };
-            if !geometry::bounds(&attacker, &victim, true) {
-                return 0.0;
-            }
-            // The way there (and where the attack carries us) must be clear.
-            if !self
-                .quirks
-                .fearless(t.fearless, info.start.map_or(0, |s| s as u8))
-            {
-                let carry = c.body.last().map_or(0.0, |b| b[1].abs().max(b[0].abs()));
-                let dist = match jump {
-                    Some((kind, _)) => jumps.vel(kind) * 0.5 * (jumps.min + jumps.max),
-                    None => offset + carry,
-                };
-                f *= safety(self.look_ahead(me, target), dist);
-            }
-        }
-        if info.throw.is_some() && info.attack.is_none() {
-            // A throw that lands its victim over a drop is worth more.
-            let beyond = distance(me, target) + 8.0;
-            if self
-                .look_ahead(me, target)
-                .ledge
-                .is_some_and(|l| l <= beyond)
-            {
-                f *= self.profile.weights.throw_into_danger;
-            }
-        }
-        f
+        weigh.factor().unwrap_or(0.0)
     }
 
     /// The floor toward the target, looked at once per tick.
@@ -1073,6 +827,335 @@ impl Melee {
             })
             .map(|t| t.range)
             .fold(0.0, f32::max)
+    }
+}
+
+/// Weighing one technique for the situation ([`Melee::weigh_action`]):
+/// each step scales the factor, or rules the technique out (`None`).
+struct Weigh<'a, 'v> {
+    brain: &'a Melee,
+    t: &'a Technique,
+    info: &'a TechInfo,
+    me: &'a View<'v>,
+    target: &'a View<'v>,
+}
+
+/// What a technique's moves before its strike say: the run-in its
+/// positioning allows, whether that positioning can be skipped (already in
+/// its stance), and the jump it makes.
+struct Lead {
+    run_in: Option<RunIn>,
+    skippable: bool,
+    jump: Option<(tables::JumpKind, Dir)>,
+}
+
+impl Weigh<'_, '_> {
+    fn factor(&self) -> Option<f32> {
+        let info = self.info;
+        if self.t.moves.is_empty() || (info.disables_shield && self.brain.shield_charging) {
+            return None;
+        }
+        let mut f = 1.0;
+        if info.attack.is_some() {
+            f *= self.against_block();
+        }
+        if let Some(ti) = info.throw {
+            f *= self.throw_angle(ti)?;
+        }
+        let (f, lead) = self.lead_in(f)?;
+        let Some(reach) = self.reach(&lead) else {
+            return Some(f);
+        };
+        let (mut f, offset) = self.run_in(f, &lead, reach)?;
+        if let Some((_, _, clip)) = info.attack {
+            f = self.attack_lands(f, &lead, offset, clip)?;
+        }
+        if info.throw.is_some() && info.attack.is_none() {
+            // A throw that lands its victim over a drop is worth more.
+            let beyond = distance(self.me, self.target) + 8.0;
+            let ahead = self.brain.look_ahead(self.me, self.target);
+            if ahead.ledge.is_some_and(|l| l <= beyond) {
+                f *= self.brain.profile.weights.throw_into_danger;
+            }
+        }
+        Some(f)
+    }
+
+    /// An attack against how the target can block it.
+    fn against_block(&self) -> f32 {
+        let (info, w) = (self.info, &self.brain.profile.weights);
+        let (high_ok, low_ok) = self.target.could_block;
+        if !high_ok && !low_ok {
+            w.not_blocking
+        } else if (info.high && !high_ok) || (info.low && !low_ok) {
+            w.wrong_stance
+        } else if info.unblockable {
+            w.unblockable
+        } else if info.stagger {
+            w.staggers
+        } else if info.block_stun {
+            w.block_stun
+        } else {
+            w.blocked
+        }
+    }
+
+    /// A throw: the right side of the target (fading in past square to
+    /// it), a victim that can be thrown so, and — a disarm — the gun.
+    fn throw_angle(&self, ti: usize) -> Option<f32> {
+        let (b, me, target) = (self.brain, self.me, self.target);
+        let Move::Throw(index) = self.t.moves[ti] else {
+            return None;
+        };
+        let th = &THROWS[index];
+        // A disarm wants the target holding that kind of gun and our
+        // hand empty. (Q22: as shipped a rifle disarm checks for a
+        // pistol too — then gives up, the target having no rifle out.)
+        let (pistol, rifle) = held_gun(target);
+        let armed = held_gun(me) != (false, false);
+        let rifle_wants = if b.quirks.rifle_disarm_wants_pistol() {
+            pistol
+        } else {
+            rifle
+        };
+        match th.disarm {
+            tables::Disarm::Pistol if !pistol || armed => return None,
+            tables::Disarm::Rifle if !rifle_wants || armed => return None,
+            _ => {}
+        }
+        let rel = wrap(target.facing - me.facing).abs();
+        let behind = rel < PI / 2.0;
+        if th.from_behind != behind {
+            return None;
+        }
+        if th.victim_running && target.state() != MeleeState::Running {
+            return None; // the tackle needs a running victim
+        }
+        if b.quirks.weigh_unthrowable()
+            && (target.knockdown_resistant || target.motion.invulnerable())
+        {
+            return None;
+        }
+        Some(if behind {
+            ((PI / 2.0 - rel) / THROW_RAMP).clamp(0.0, 1.0)
+        } else {
+            ((rel - PI / 2.0) / THROW_RAMP).clamp(0.0, 1.0)
+        })
+    }
+
+    /// Walks the moves up to the first attack or throw: the stance changes
+    /// positioning costs, and maneuvers that need the target in range.
+    fn lead_in(&self, mut f: f32) -> Option<(f32, Lead)> {
+        let (me, target) = (self.me, self.target);
+        let mut lead = Lead {
+            run_in: None,
+            skippable: false,
+            jump: None,
+        };
+        for m in &self.t.moves {
+            match *m {
+                Move::Position { index, run_in } => {
+                    let p = &POSITIONS[index];
+                    f *= transition_cost(me, p.states);
+                    if p.jump == tables::JumpKind::Vertical
+                        && target.feet.y - me.feet.y < STANDING_JUMP_HEIGHT
+                    {
+                        return None; // a jump straight up only for a target well above
+                    }
+                    if p.jump != tables::JumpKind::None {
+                        lead.jump = Some((p.jump, p.dir));
+                    }
+                    let last = *p.states.last().unwrap_or(&MeleeState::Standing);
+                    if me.state() == last && (!p.can_delay || run_in.is_none_or(|r| r.min < 1.0)) {
+                        lead.skippable = true;
+                    }
+                    if p.can_delay {
+                        lead.run_in = run_in;
+                    }
+                }
+                Move::Maneuver { index, a, b, .. } => {
+                    if index == tables::maneuver::RANDOM_STOP {
+                        break;
+                    }
+                    f *= self.maneuver_fits(index, a, b)?;
+                }
+                Move::Evade(_) => return None,
+                Move::Attack(_) | Move::Throw(_) => break,
+            }
+        }
+        Some((f, lead))
+    }
+
+    /// A maneuver's fit to where the target is (its `a`, `b` parameters):
+    /// advancing needs room, retreating needs it close, circling needs it
+    /// within the angles (fading at their edges).
+    fn maneuver_fits(&self, index: usize, a: f32, b: f32) -> Option<f32> {
+        let (me, target) = (self.me, self.target);
+        let dist = distance(me, target);
+        let mut f = 1.0;
+        match index {
+            tables::maneuver::ADVANCE => {
+                let m = dist - a - b;
+                if m < 0.0 {
+                    return None;
+                }
+                if m < b {
+                    f *= m / b;
+                }
+            }
+            tables::maneuver::RETREAT => {
+                let m = a + b - dist;
+                if m < 0.0 {
+                    return None;
+                }
+                if m < b {
+                    f *= m / b;
+                }
+            }
+            tables::maneuver::CIRCLE_LEFT | tables::maneuver::CIRCLE_RIGHT => {
+                let rel = wrap(bearing(target, me) - target.facing);
+                let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+                if rel < lo || rel > hi {
+                    return None;
+                }
+                let edge = (rel - lo).min(hi - rel);
+                if edge < CIRCLE_EDGE {
+                    f *= edge / CIRCLE_EDGE;
+                }
+            }
+            // Within its reach only (and not while the shield it drops
+            // charges: above).
+            tables::maneuver::BARABBAS_WAVE if self.info.wave.is_none() || dist > a => {
+                return None;
+            }
+            _ => {}
+        }
+        Some(f)
+    }
+
+    /// How far the strike reaches without running in: a jump covers the
+    /// ground itself; a throw its range. None: neither an attack nor a
+    /// throw — nothing more to weigh.
+    fn reach(&self, lead: &Lead) -> Option<f32> {
+        let jumps = self.brain.jumps;
+        match (self.info.attack, self.info.throw) {
+            (Some(_), _) => Some(match lead.jump {
+                Some((kind, _)) => jumps.vel(kind) * 0.5 * (jumps.min + jumps.max),
+                None => self.info.ideal_range,
+            }),
+            (None, Some(ti)) => Some(match self.t.moves[ti] {
+                Move::Throw(i) => self.brain.throw_range(i, self.me) * THROW_DIST_SAFETY,
+                _ => 0.0,
+            }),
+            _ => None,
+        }
+    }
+
+    /// How far there is to run in before striking (within the positioning's
+    /// run-in, and not for too long); without a run-in, a throw must be in
+    /// range and a jump not too close. The factor, and the run-in.
+    fn run_in(&self, mut f: f32, lead: &Lead, reach: f32) -> Option<(f32, f32)> {
+        let (b, info, me, target) = (self.brain, self.info, self.me, self.target);
+        let target_dist = distance(me, target) - target.planning.0;
+        let mut offset = 0.0;
+        if let Some(ri) = lead.run_in {
+            if !lead.skippable && ri.min >= 1.0 && target_dist < ri.min {
+                return None;
+            }
+            if target_dist < ri.min + ri.tolerance && ri.tolerance > 0.0 {
+                f *= ((target_dist - ri.min) / ri.tolerance).clamp(0.0, 1.0);
+            }
+            let delay =
+                target_dist - reach - (b.quirks.run_in_radius_times() - 1.0) * target.planning.0;
+            if !(lead.skippable && delay < -SKIP_POSITIONING) {
+                let delay = delay.max(0.0);
+                if delay > ri.max {
+                    return None;
+                }
+                if delay > ri.max - ri.tolerance && ri.tolerance > 0.0 {
+                    f *= (ri.max - delay) / ri.tolerance;
+                }
+                let speed = run_speed(me).max(0.1);
+                if delay / speed > MAX_RUN_IN_TICKS {
+                    return None;
+                }
+                offset = delay;
+            }
+        } else if info.throw.is_some()
+            && info.attack.is_none()
+            && target_dist > reach / THROW_DIST_SAFETY
+        {
+            return None;
+        } else if let Some((kind, _)) = lead.jump {
+            // Too close to jump at.
+            let jumps = b.jumps;
+            if target_dist < 0.5 * jumps.vel(kind) * jumps.min + target.planning.0 {
+                return None;
+            }
+        }
+        Some((f, offset))
+    }
+
+    /// The attack itself must reach, turned toward the target, from
+    /// `offset` further on; and the way there (and where the attack carries
+    /// it) must be clear.
+    fn attack_lands(&self, mut f: f32, lead: &Lead, offset: f32, clip: usize) -> Option<f32> {
+        let (b, info, me, target) = (self.brain, self.info, self.me, self.target);
+        let jumps = b.jumps;
+        let dir = info.dir.and_then(Dir::offset);
+        let turn = dir.map_or(0.0, |d| wrap(bearing(me, target) - (me.facing + d)));
+        if me.state().can_turn_for_attack() {
+            f *= turn.cos().abs();
+        }
+        if let Some(hit) = b.ticks_to_hit {
+            if info.first_strike >= hit {
+                f *= HIT_FIRST_WEIGHT;
+            }
+        }
+        let c = &b.planned_coll(me).entries[clip].clip;
+        let (rel, _) = relative_turned(me, target, turn);
+        let mut vel = Quat::from_rotation_y(-(me.facing + turn))
+            * target.predicted(b.quirks.colliding_velocity_slip());
+        let along = dir.map_or(Vec3::Z, |d| Vec3::new(d.sin(), 0.0, d.cos()));
+        let air = lead.jump.map(|(kind, jdir)| {
+            if matches!(
+                kind,
+                tables::JumpKind::Standing | tables::JumpKind::Vertical
+            ) {
+                vel = Vec3::ZERO; // these don't lead a moving target
+            }
+            jumps.air(me, kind, jdir)
+        });
+        let attacker = Attacker {
+            clip: c,
+            tick: 0,
+            air,
+            sphere: 3.0,
+            quirks: b.quirks,
+        };
+        let victim = Target {
+            pos: rel - along * offset,
+            velocity: vel,
+            radius: target.planning.0,
+            height: target.planning.1,
+            clip: Some(target.motion.current()),
+            tick: target.motion.frame,
+        };
+        if !geometry::bounds(&attacker, &victim, true) {
+            return None;
+        }
+        if !b
+            .quirks
+            .fearless(self.t.fearless, info.start.map_or(0, |s| s as u8))
+        {
+            let carry = c.body.last().map_or(0.0, |b| b[1].abs().max(b[0].abs()));
+            let dist = match lead.jump {
+                Some((kind, _)) => jumps.vel(kind) * 0.5 * (jumps.min + jumps.max),
+                None => offset + carry,
+            };
+            f *= safety(b.look_ahead(me, target), dist);
+        }
+        Some(f)
     }
 }
 
