@@ -41,7 +41,7 @@ impl AgentView {
             pelvis: f.feet() + Vec3::Y * f.pelvis_height(),
             height: f.pelvis_height() * 2.0,
             friend: f.team().regards(team) != Relation::Hostile,
-            dizzy: f.motion.dizzy_stun > 0 || f.motion.stagger_stun > 0,
+            dizzy: f.motion.stun.dizzy > 0 || f.motion.stun.stagger > 0,
             fallen: matches!(f.motion.state, st::FALLEN_BACK | st::FALLEN_FRONT),
             invisible: f.inventory.invisibility > 0,
             facing: f.facing.facing,
@@ -283,11 +283,11 @@ impl World {
         if clear_stun {
             let m = &mut f.motion;
             (
-                m.hit_stun,
-                m.block_stun,
-                m.stagger_stun,
-                m.soft_pause,
-                m.hard_pause,
+                m.stun.hit,
+                m.stun.block,
+                m.stun.stagger,
+                m.stun.soft_pause,
+                m.stun.hard_pause,
             ) = (0, 0, 0, 0, 0);
         }
         if invis > 0 {

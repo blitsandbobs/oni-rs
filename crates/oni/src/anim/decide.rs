@@ -167,7 +167,7 @@ impl Decide<'_> {
     // --- 1. react ------------------------------------------------------------
 
     fn react(&mut self) -> bool {
-        if self.m.please_land && self.land() {
+        if self.m.asks.land && self.land() {
             return true;
         }
 
@@ -193,7 +193,7 @@ impl Decide<'_> {
     /// is in, falling or flying, else a soft one. Whether one played.
     fn land(&mut self) -> bool {
         let mut found = false;
-        if self.m.please_land_hard {
+        if self.m.asks.land_hard {
             let state = self.m.state;
             for s in [state, st::FALLING, st::FLYING] {
                 self.m.state = s;
@@ -209,39 +209,39 @@ impl Decide<'_> {
         if !found {
             found = self.play(&rules::land(false), Urge::Force, false).is_some();
         }
-        self.m.please_land = false;
-        self.m.please_land_hard = false;
+        self.m.asks.land = false;
+        self.m.asks.land_hard = false;
         found
     }
 
     /// Holds the character in its block / stun / stagger while those last.
     fn stunned(&mut self) -> bool {
         let mut held = false;
-        if self.m.block_stun > 0 {
+        if self.m.stun.block > 0 {
             self.m.fight_mode();
             held |= self.ask(Urge::Appropriate, ty::BLOCK);
         }
-        if self.m.hit_stun > 0 {
+        if self.m.stun.hit > 0 {
             // Reeling from a hit: no control until the reaction clip ends.
             self.m.fight_mode();
             if reaction::is_victim(self.m.kind) && self.m.frame + 1 < self.m.length() {
                 held = true;
             }
         }
-        if self.m.dizzy_stun > 0 {
+        if self.m.stun.dizzy > 0 {
             self.m.fight_mode();
             let urge = match self.m.kind {
                 ty::STUN => Urge::Queue,
-                ty::STAGGER | ty::STAGGER_BEHIND if self.m.stagger_stun > 0 => Urge::Queue,
+                ty::STAGGER | ty::STAGGER_BEHIND if self.m.stun.stagger > 0 => Urge::Queue,
                 _ => Urge::Force,
             };
             if self.ask(urge, ty::STUN) {
                 held = true;
             } else {
-                self.m.dizzy_stun = 0;
+                self.m.stun.dizzy = 0;
             }
         }
-        if self.m.stagger_stun > 0 {
+        if self.m.stun.stagger > 0 {
             self.m.fight_mode();
             // Only an ongoing stagger is extended (Q2 in docs/deviations.md).
             let kind = self.m.kind;
@@ -250,7 +250,7 @@ impl Decide<'_> {
             if ok {
                 held = true;
             } else {
-                self.m.stagger_stun = 0;
+                self.m.stun.stagger = 0;
             }
         }
         held
@@ -446,18 +446,18 @@ impl Decide<'_> {
         );
         let left = if key_left || key_right {
             key_left
-        } else if want > TURN_DEADZONE || self.m.turn_left {
+        } else if want > TURN_DEADZONE || self.m.turn.left {
             true
-        } else if want < -TURN_DEADZONE || self.m.turn_right {
+        } else if want < -TURN_DEADZONE || self.m.turn.right {
             false
         } else {
             return false;
         };
         let found = self.plays(&rules::turn_in_place(left));
         if left {
-            self.m.turn_left = true;
+            self.m.turn.left = true;
         } else {
-            self.m.turn_right = true;
+            self.m.turn.right = true;
         }
         found
     }
@@ -540,14 +540,14 @@ impl Decide<'_> {
         let m = &mut *self.m;
         let cap = self.c.turn_cap;
         let want = self.facing.desired_offset();
-        let (was_left, was_right) = (m.turn_left, m.turn_right);
+        let (was_left, was_right) = (m.turn.left, m.turn.right);
         if want < -cap {
-            m.turn_left = false;
+            m.turn.left = false;
         } else if want > cap {
-            m.turn_right = false;
+            m.turn.right = false;
         } else {
-            m.turn_left = false;
-            m.turn_right = false;
+            m.turn.left = false;
+            m.turn.right = false;
         }
 
         let step_turn = matches!(

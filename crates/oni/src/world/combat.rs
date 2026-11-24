@@ -487,9 +487,9 @@ impl World {
         self.ai.fights.damage(b, s.damage, false);
         let fb = &mut self.fighters[b];
         if stun.as_stagger {
-            fb.motion.stagger_stun = stun.ticks;
+            fb.motion.stun.stagger = stun.ticks;
         } else {
-            fb.motion.hit_stun = stun.ticks;
+            fb.motion.stun.hit = stun.ticks;
         }
         eprintln!(
             "hit: fighter {a} → {b} for {} (hp {}) reaction {}",
@@ -546,7 +546,7 @@ impl World {
         !s.omnipotent
             && skill.is_none_or(|p| roll < p)
             && attack.flags & strike::UNBLOCKABLE == 0
-            && fb.motion.hit_stun == 0
+            && fb.motion.stun.hit == 0
             && fb.motion.defensive()
             && wrap(s.to_attacker - fb.facing.aim()).abs() <= BLOCK_ANGLE
             && fb.motion.block_clip().is_some_and(|c| {
@@ -640,17 +640,17 @@ impl Fighter {
             self.please_block = true;
         } else if attack.stagger > 0 {
             self.pending_reaction = ty::STAGGER;
-            self.motion.stagger_stun = attack.stagger;
+            self.motion.stun.stagger = attack.stagger;
         } else {
             self.please_block = true;
-            self.motion.block_stun = attack.block_stun;
+            self.motion.stun.block = attack.block_stun;
         }
     }
 
     /// A clean hit by `attack`: the reaction it plays (turned to face, or
     /// turn its back on, the attacker), and the stun it leaves.
     fn reel(&mut self, attack: &skel::Attack, s: &Strike) -> Stun {
-        let reeling = self.motion.stagger_stun > 0 || self.motion.dizzy_stun > 0;
+        let reeling = self.motion.stun.stagger > 0 || self.motion.stun.dizzy > 0;
         let heavy = attack.hit_stun > 20;
         let mut stun = Stun {
             ticks: attack.hit_stun,

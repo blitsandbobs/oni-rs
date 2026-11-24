@@ -229,14 +229,14 @@ impl Fighter {
             damage::NORMAL => self.minor_hit_reaction(),
             damage::MINOR_STUN if stun > 0 => {
                 self.pending_reaction = ty::STUN;
-                self.motion.dizzy_stun = self.motion.dizzy_stun.max(stun);
+                self.motion.stun.dizzy = self.motion.stun.dizzy.max(stun);
             }
             damage::MAJOR_STUN if stun > 0 => {
                 if !matches!(current, ty::STAGGER | ty::STAGGER_BEHIND | ty::STUN) {
                     self.pending_reaction = stagger;
                 }
-                self.motion.stagger_stun = 30;
-                self.motion.dizzy_stun = self.motion.dizzy_stun.max(stun);
+                self.motion.stun.stagger = 30;
+                self.motion.stun.dizzy = self.motion.stun.dizzy.max(stun);
             }
             damage::MINOR_KNOCKDOWN => {
                 let k = self.knockback.length();
@@ -248,7 +248,7 @@ impl Fighter {
                     if !reaction::is_victim(current) {
                         self.pending_reaction = stagger;
                     }
-                    self.motion.stagger_stun = 22;
+                    self.motion.stun.stagger = 22;
                 }
             }
             damage::MAJOR_KNOCKDOWN => self.pending_reaction = side(ty::KNOCKDOWN_HEAD),

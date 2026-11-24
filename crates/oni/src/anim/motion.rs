@@ -17,7 +17,7 @@
 //! * Attacks are remembered (`last_attack`) so follow-up presses can chain;
 //!   the memory lapses shortly after the attack ends.
 //! * Entering a clip that starts from an airborne state launches the
-//!   character (`please_jump`); the owner integrates the flight.
+//!   character (`asks.jump`); the owner integrates the flight.
 
 use std::rc::Rc;
 
@@ -157,6 +157,45 @@ pub struct Air {
     pub lifted: bool,
 }
 
+/// What holds a character in place, in ticks left: stuns, which keep it
+/// in a reaction (a hit, a block, dizzy, staggering), and pauses after a
+/// clip, during which only some clips may start (`pause_allows`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stuns {
+    pub hit: u16,
+    pub block: u16,
+    pub dizzy: u16,
+    pub stagger: u16,
+    pub soft_pause: u16,
+    pub hard_pause: u16,
+}
+
+/// What the physics asked of the next decision: take off (a jump's
+/// velocity is ready), or land (hard: it hurt).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Asks {
+    pub jump: bool,
+    pub land: bool,
+    pub land_hard: bool,
+}
+
+/// A turn-in-place started this way, followed through until the facing
+/// is reached.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StepTurn {
+    pub left: bool,
+    pub right: bool,
+}
+
+/// The idle fidget's timing: whether this character fidgets at all, and
+/// how long after it was last active.
+#[derive(Clone, Copy, Debug)]
+pub struct Idle {
+    pub enabled: bool,
+    delay: u32,
+    last_active: u64,
+}
+
 /// One character's animation state.
 pub struct Motion {
     pub coll: Rc<AnimCollection>,
@@ -186,21 +225,17 @@ pub struct Motion {
     pub last_attack: u16,
     /// When the last attack ended (None while it is still playing).
     attack_ended: Option<u64>,
-    pub soft_pause: u16,
-    pub hard_pause: u16,
-    pub hit_stun: u16,
-    pub block_stun: u16,
-    pub dizzy_stun: u16,
-    pub stagger_stun: u16,
     pub fight_frames: u16,
     pub lock_frames: u16,
     pub min_blend: u16,
-    /// A turn-in-place has been started in this direction.
-    pub turn_left: bool,
-    pub turn_right: bool,
-    pub please_jump: bool,
-    pub please_land: bool,
-    pub please_land_hard: bool,
+    /// What holds the character in place: stuns and pauses.
+    pub stun: Stuns,
+    /// What the physics asked of the next decision.
+    pub asks: Asks,
+    /// A step-turn under way.
+    pub turn: StepTurn,
+    /// When the next idle fidget is due.
+    pub idle: Idle,
     pub air: Air,
     /// Feet height this tick (the owner keeps it current).
     pub feet_y: f32,
@@ -208,10 +243,6 @@ pub struct Motion {
     facing_change: f32,
     /// Game time in ticks.
     pub now: u64,
-    /// Whether this character plays idle fidgets.
-    pub idle_enabled: bool,
-    idle_delay: u32,
-    last_active: u64,
     /// A clip started since the owner last checked (clears per-swing hit sets).
     pub new_clip: bool,
     /// Who this character could throw this tick (set by the world for
@@ -298,27 +329,21 @@ impl Motion {
             blend_carry: 0,
             last_attack: ty::NONE,
             attack_ended: Some(0),
-            soft_pause: 0,
-            hard_pause: 0,
-            hit_stun: 0,
-            block_stun: 0,
-            dizzy_stun: 0,
-            stagger_stun: 0,
             fight_frames: 0,
             lock_frames: 0,
             min_blend: 0,
-            turn_left: false,
-            turn_right: false,
-            please_jump: false,
-            please_land: false,
-            please_land_hard: false,
+            stun: Stuns::default(),
+            asks: Asks::default(),
+            turn: StepTurn::default(),
+            idle: Idle {
+                enabled: true,
+                delay: tuning.idle_delay,
+                last_active: 0,
+            },
             air: Air::default(),
             feet_y: 0.0,
             facing_change: 0.0,
             now: 0,
-            idle_enabled: true,
-            idle_delay: tuning.idle_delay,
-            last_active: 0,
             new_clip: false,
             throw_sense: None,
             throw_started: None,
@@ -554,9 +579,9 @@ impl Motion {
 
         let next = self.clip_of(clip);
         let (hard_after, soft_after) = self.pauses_into(clip);
-        let hard = self.hard_pause > 0 || hard_after > 0;
+        let hard = self.stun.hard_pause > 0 || hard_after > 0;
         let soft =
-            self.hit_stun > 0 || self.block_stun > 0 || self.soft_pause > 0 || soft_after > 0;
+            self.stun.hit > 0 || self.stun.block > 0 || self.stun.soft_pause > 0 || soft_after > 0;
         if (hard && !pause_allows(next, false)) || (!hard && soft && !pause_allows(next, true)) {
             return None;
         }
@@ -709,16 +734,16 @@ impl Motion {
             self.corpse = true; // the death reaction is over: lie still
         }
         if !is_rest(self.kind) {
-            self.last_active = self.now;
+            self.idle.last_active = self.now;
         } else if self.kind == ty::IDLE {
             self.reroll_idle_delay();
             let restart = self.tuning.idle_restart_delay;
             let jitter = self.random_below(restart / 2 + 1);
-            self.last_active = (self.now + u64::from(restart) + u64::from(jitter))
-                .saturating_sub(u64::from(self.idle_delay));
+            self.idle.last_active = (self.now + u64::from(restart) + u64::from(jitter))
+                .saturating_sub(u64::from(self.idle.delay));
         }
         if st::is_flying(from_state) {
-            self.please_jump = true;
+            self.asks.jump = true;
             if self.air.frames == 0 {
                 self.air.jump_height = self.feet_y;
             }
@@ -751,8 +776,8 @@ impl Motion {
             self.maybe_throw(next)
         };
         let (hard_after, soft_after) = self.pauses_into(next);
-        self.soft_pause = self.soft_pause.max(soft_after);
-        self.hard_pause = self.hard_pause.max(hard_after);
+        self.stun.soft_pause = self.stun.soft_pause.max(soft_after);
+        self.stun.hard_pause = self.stun.hard_pause.max(hard_after);
         let n = self.blend_into(next);
         let turn = self.leave_clip(true);
         let from = self.state;
@@ -1023,12 +1048,12 @@ impl Motion {
 
     fn reroll_idle_delay(&mut self) {
         let base = self.tuning.idle_delay;
-        self.idle_delay = base + self.random_below(base / 2 + 1);
+        self.idle.delay = base + self.random_below(base / 2 + 1);
     }
 
     /// Whether the character has been inactive long enough to fidget.
     pub fn idle_due(&self) -> bool {
-        self.idle_enabled && self.now >= self.last_active + u64::from(self.idle_delay)
+        self.idle.enabled && self.now >= self.idle.last_active + u64::from(self.idle.delay)
     }
 
     pub fn after_idle_request(&mut self) {
@@ -1055,12 +1080,12 @@ impl Motion {
             }
         }
         for c in [
-            &mut self.soft_pause,
-            &mut self.hard_pause,
-            &mut self.block_stun,
-            &mut self.hit_stun,
-            &mut self.dizzy_stun,
-            &mut self.stagger_stun,
+            &mut self.stun.soft_pause,
+            &mut self.stun.hard_pause,
+            &mut self.stun.block,
+            &mut self.stun.hit,
+            &mut self.stun.dizzy,
+            &mut self.stun.stagger,
         ] {
             *c = c.saturating_sub(1);
         }

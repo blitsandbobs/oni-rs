@@ -537,7 +537,7 @@ impl Fighter {
             grounded: false,
         };
         let mut motion = Motion::new(class.anims.clone(), tuning);
-        motion.idle_enabled = !passive;
+        motion.idle.enabled = !passive;
         motion.feet_y = feet.y;
         let facing = Facing::new(facing_yaw);
         let placement = placed(feet, facing_yaw, 1.0, motion.height());
@@ -974,8 +974,8 @@ impl Fighter {
         } else {
             (pos, neg)
         };
-        self.motion.turn_left = left;
-        self.motion.turn_right = right;
+        self.motion.turn.left = left;
+        self.motion.turn.right = right;
     }
 
     /// Keeps `throwing` in step with the clips: any new clip ends a throw this
@@ -1113,7 +1113,7 @@ impl Fighter {
                 air.off_ground = 0;
             }
             if air.off_ground > 11 {
-                self.motion.please_jump = true;
+                self.motion.asks.jump = true;
             }
         }
     }
@@ -1145,10 +1145,10 @@ impl Fighter {
     /// (and a push in the held direction); walking off a ledge carries the
     /// current momentum with a small downward speed.
     fn take_off(&mut self) {
-        if !self.motion.please_jump {
+        if !self.motion.asks.jump {
             return;
         }
-        self.motion.please_jump = false;
+        self.motion.asks.jump = false;
         let air = &mut self.motion.air;
         air.off_ground = 0;
         if air.frames > 0 {
@@ -1341,8 +1341,8 @@ impl Fighter {
         let air = &mut self.motion.air;
         air.velocity = Vec3::ZERO;
         air.frames = 0;
-        self.motion.please_land = true;
-        self.motion.please_land_hard = damage > 0;
+        self.motion.asks.land = true;
+        self.motion.asks.land_hard = damage > 0;
     }
 
     /// Starting a ground attack turns the attacker so the attack points at
@@ -1435,10 +1435,10 @@ impl Fighter {
 
     pub fn take_damage(&mut self, damage: i32, knockback: Vec3) {
         let m = &mut self.motion;
-        m.hit_stun = 0;
-        m.block_stun = 0;
-        m.stagger_stun = 0;
-        m.dizzy_stun = 0;
+        m.stun.hit = 0;
+        m.stun.block = 0;
+        m.stun.stagger = 0;
+        m.stun.dizzy = 0;
         if m.dying {
             return;
         }
