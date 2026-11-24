@@ -77,15 +77,33 @@ struct ScriptHost {
     mission: Option<Mission>,
     /// The converted assets' root (`…/oni`).
     oni_root: PathBuf,
-    /// The main menu up (`menu_open`), and its data.
-    menu: Option<(menu::Data, MainMenu)>,
-    /// Where `menu_press()` holds the left button down (screen, 640 × 480),
-    /// and the timer's clock it advances (`menu_timer`).
-    menu_held: Option<([f32; 2], Instant)>,
+    /// The main menu up (`menu_open`).
+    menu: Option<MenuUp>,
+    /// The left button `menu_press()` holds down.
+    menu_held: Option<Held>,
     /// The level-load dialog shown alone (`menu_loading`).
-    loading: Option<(menu::Data, Window)>,
+    loading: Option<Loading>,
     /// The launcher shown (`launcher_show`).
     launcher: Option<Launcher>,
+}
+
+/// The main menu up: the menus' data, and the menu.
+struct MenuUp {
+    data: menu::Data,
+    menu: MainMenu,
+}
+
+/// The left button held on the menu: where (screen, 640 × 480), and the
+/// clock the menu's timer advances (`menu_timer`).
+struct Held {
+    at: [f32; 2],
+    clock: Instant,
+}
+
+/// The level-load dialog shown alone: the menus' data, and the dialog.
+struct Loading {
+    data: menu::Data,
+    dialog: Window,
 }
 
 impl Host for ScriptHost {
@@ -232,10 +250,10 @@ impl ScriptHost {
                 let l = self.launcher.as_mut().expect("shown");
                 l.draw(&mut self.renderer, &self.gpu, uw, uh, ui)
             }
-            (Some((data, d)), _) => std::iter::once(frame::black(uw, uh, 1.0))
-                .chain(d.draw(&data.look, uw, uh))
+            (Some(l), _) => std::iter::once(frame::black(uw, uh, 1.0))
+                .chain(l.dialog.draw(&l.data.look, uw, uh))
                 .collect(),
-            (None, Some((data, m))) => m.draw(data, uw, uh),
+            (None, Some(m)) => m.menu.draw(&m.data, uw, uh),
             (None, None) => frame::world_overlay(&mut self.world, uw, uh),
         };
         self.renderer.overlay_size = [uw, uh];

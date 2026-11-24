@@ -28,13 +28,52 @@ fn act(a: Option<menu::Action>) -> Option<String> {
 }
 fn run(host: &mut ScriptHost, cmds: Vec<Command>) -> Option<String> {
     let root = host.oni_root.clone();
-    let (data, m) = host.menu.as_mut()?;
+    let MenuUp { data, menu: m } = host.menu.as_mut()?;
     let rows = || game::load_rows(&data.levels, &root);
     let mut out = None;
     for c in cmds {
         out = act(m.command(data, c, &rows)).or(out);
     }
     out
+}
+
+/// The menu dialog on top as `menu_state()` gives it (none: no dialog up).
+fn menu_table(lua: &Lua, m: &MainMenu) -> mlua::Result<Option<mlua::Table>> {
+    let Some(w) = m.top() else { return Ok(None) };
+    let t = lua.create_table()?;
+    t.set("dialog", w.name.clone())?;
+    t.set("depth", m.stack.len())?;
+    let (checks, sliders, popups, visible) = (
+        lua.create_table()?,
+        lua.create_table()?,
+        lua.create_table()?,
+        lua.create_table()?,
+    );
+    for c in &w.controls {
+        if c.visible {
+            visible.set(c.def.id, c.def.title.clone())?;
+        }
+        match &c.ctl {
+            Ctl::Check(on) => checks.set(c.def.id, *on)?,
+            Ctl::Slider { value, .. } => sliders.set(c.def.id, *value)?,
+            Ctl::Popup { .. } => popups.set(c.def.id, w.popup(c.def.id))?,
+            Ctl::List { .. } => {
+                t.set("rows", w.rows(c.def.id))?;
+                t.set(
+                    "selected",
+                    w.selected_data(c.def.id)
+                        .map(|d| (d & 0xFF, d >> 8))
+                        .map(|(l, s)| format!("{l} {s}")),
+                )?;
+            }
+            _ => {}
+        }
+    }
+    t.set("visible", visible)?;
+    t.set("checks", checks)?;
+    t.set("sliders", sliders)?;
+    t.set("popups", popups)?;
+    Ok(Some(t))
 }
 
 pub(super) fn register(r: &Reg) -> mlua::Result<()> {
@@ -208,7 +247,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             settings::Settings::default(),
         );
         m.quirks = host.world.quirks;
-        host.menu = Some((data, m));
+        host.menu = Some(MenuUp { data, menu: m });
         Ok(())
     })?;
 
@@ -221,45 +260,9 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // The menu dialog on top → {dialog, depth, rows, selected, visible = {id =
     // title}, checks = {id = on}, sliders = {id = value}, popups = {id = item}},
     // or nil when none is up.
-    r.def("menu_state", |lua, host, ()| {
-        let Some((_, m)) = &host.menu else {
-            return Ok(None);
-        };
-        let Some(w) = m.top() else { return Ok(None) };
-        let t = lua.create_table()?;
-        t.set("dialog", w.name.clone())?;
-        t.set("depth", m.stack.len())?;
-        let (checks, sliders, popups, visible) = (
-            lua.create_table()?,
-            lua.create_table()?,
-            lua.create_table()?,
-            lua.create_table()?,
-        );
-        for c in &w.controls {
-            if c.visible {
-                visible.set(c.def.id, c.def.title.clone())?;
-            }
-            match &c.ctl {
-                Ctl::Check(on) => checks.set(c.def.id, *on)?,
-                Ctl::Slider { value, .. } => sliders.set(c.def.id, *value)?,
-                Ctl::Popup { .. } => popups.set(c.def.id, w.popup(c.def.id))?,
-                Ctl::List { .. } => {
-                    t.set("rows", w.rows(c.def.id))?;
-                    t.set(
-                        "selected",
-                        w.selected_data(c.def.id)
-                            .map(|d| (d & 0xFF, d >> 8))
-                            .map(|(l, s)| format!("{l} {s}")),
-                    )?;
-                }
-                _ => {}
-            }
-        }
-        t.set("visible", visible)?;
-        t.set("checks", checks)?;
-        t.set("sliders", sliders)?;
-        t.set("popups", popups)?;
-        Ok(Some(t))
+    r.def("menu_state", |lua, host, ()| match &host.menu {
+        Some(MenuUp { menu, .. }) => menu_table(lua, menu),
+        None => Ok(None),
     })?;
 
     // Clicks control `id` of the menu dialog on top (near its middle) → what the
@@ -268,7 +271,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def("menu_click", |_, host, id: i64| {
         let (w, hh) = (640.0, 480.0);
         let cmds = {
-            let Some((data, m)) = host.menu.as_mut() else {
+            let Some(MenuUp { data, menu: m }) = host.menu.as_mut() else {
                 return Ok(None);
             };
             let Some(win) = m.top_mut() else {
@@ -293,7 +296,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     r.def("menu_press", |_, host, (id, f): (i64, f32)| {
         let (w, hh) = (640.0, 480.0);
         let (cmds, at) = {
-            let Some((data, m)) = host.menu.as_mut() else {
+            let Some(MenuUp { data, menu: m }) = host.menu.as_mut() else {
                 return Ok(None);
             };
             let Some(win) = m.top_mut() else {
@@ -307,18 +310,21 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             let at = [o[0] + x + cw * f, o[1] + y + ch * 0.5];
             (win.mouse_down(&data.look, w, hh, at[0], at[1]), at)
         };
-        host.menu_held = Some((at, Instant::now()));
+        host.menu_held = Some(Held {
+            at,
+            clock: Instant::now(),
+        });
         Ok(run(host, cmds))
     })?;
 
     // Fires the menu's timer `n` times (200 ms each) while `menu_press()` holds the
     // button, so a held slider steps on → what the menu asks for, as menu_click.
     r.def("menu_timer", |_, host, n: u32| {
-        let Some((at, mut clock)) = host.menu_held else {
+        let Some(Held { at, mut clock }) = host.menu_held else {
             return Ok(None);
         };
         let mut cmds = Vec::new();
-        if let Some((data, m)) = host.menu.as_mut() {
+        if let Some(MenuUp { data, menu: m }) = host.menu.as_mut() {
             if let Some(win) = m.top_mut() {
                 for _ in 0..n {
                     clock += Duration::from_millis(200);
@@ -326,20 +332,20 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
                 }
             }
         }
-        host.menu_held = Some((at, clock));
+        host.menu_held = Some(Held { at, clock });
         Ok(run(host, cmds))
     })?;
 
     // Lets go of the button `menu_press()` held → what the menu asks for, as
     // menu_click (nil: nothing held).
     r.def("menu_release", |_, host, ()| {
-        let Some((at, _)) = host.menu_held.take() else {
+        let Some(Held { at, .. }) = host.menu_held.take() else {
             return Ok(None);
         };
         let cmds = host
             .menu
             .as_mut()
-            .and_then(|(data, m)| {
+            .and_then(|MenuUp { data, menu: m }| {
                 Some(
                     m.top_mut()?
                         .mouse_up(&data.look, 640.0, 480.0, at[0], at[1]),
@@ -389,10 +395,10 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
                 ));
             }
             let w = Window::new(&data, "Progress");
-            host.loading = Some((data, w));
+            host.loading = Some(Loading { data, dialog: w });
         }
-        if let Some((_, w)) = host.loading.as_mut() {
-            w.set_progress(100, p);
+        if let Some(l) = host.loading.as_mut() {
+            l.dialog.set_progress(100, p);
         }
         Ok(())
     })?;
@@ -417,7 +423,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         let cmds = host
             .menu
             .as_mut()
-            .and_then(|(_, m)| m.top_mut())
+            .and_then(|m| m.menu.top_mut())
             .map(|w| w.key(key))
             .unwrap_or_default();
         Ok(run(host, cmds))
