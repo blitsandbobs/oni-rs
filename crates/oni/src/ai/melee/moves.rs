@@ -9,7 +9,7 @@ use glam::Vec3;
 
 use super::brain::{bearing, distance, relative_turned, Melee, Output, View};
 use super::geometry::{self, Attacker, Miss, Target};
-use super::profile::{Move, RunIn};
+use super::profile::{ManeuverMove, Move, RunIn};
 use super::tables::{
     self, Dir, MeleeState, ATTACKS, EVADES, MANEUVERS, POSITIONS, THROWS, TRANSITIONS,
 };
@@ -88,7 +88,7 @@ pub fn can_evade(m: &Melee, me: &View) -> bool {
     match m.current().and_then(|t| t.moves.get(m.move_index)) {
         Some(Move::Attack(_)) | Some(Move::Throw(_)) => !m.mv.launched,
         Some(Move::Position { .. }) => !me.airborne,
-        Some(Move::Maneuver { .. }) => true,
+        Some(Move::Maneuver(_)) => true,
         Some(Move::Evade(_)) => false,
         None => true,
     }
@@ -116,12 +116,7 @@ pub fn update(m: &mut Melee, me: &View, target: &View, out: &mut Output) -> bool
         let step = match mv {
             Move::Attack(a) => attack(m, me, target, out, a),
             Move::Position { index, run_in } => position(m, me, target, out, index, run_in),
-            Move::Maneuver {
-                index,
-                duration,
-                a,
-                b,
-            } => maneuver(m, me, target, out, index, duration, a, b),
+            Move::Maneuver(mv) => maneuver(m, me, target, out, mv),
             Move::Evade(e) => evade(m, me, target, out, e),
             Move::Throw(i) => throw(m, me, target, out, i),
         };
@@ -591,17 +586,13 @@ fn delay_distance(m: &Melee, me: &View, target: &View) -> Option<f32> {
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn maneuver(
-    m: &mut Melee,
-    me: &View,
-    target: &View,
-    out: &mut Output,
-    index: usize,
-    duration: u32,
-    a: f32,
-    b: f32,
-) -> Step {
+fn maneuver(m: &mut Melee, me: &View, target: &View, out: &mut Output, mv: ManeuverMove) -> Step {
+    let ManeuverMove {
+        index,
+        duration,
+        a,
+        b,
+    } = mv;
     let man = &MANEUVERS[index];
     if index == tables::maneuver::BARABBAS_WAVE {
         return wave(m, me, out, man);

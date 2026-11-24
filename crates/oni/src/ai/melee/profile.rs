@@ -25,14 +25,20 @@ pub enum Move {
         index: usize,
         run_in: Option<RunIn>,
     },
-    Maneuver {
-        index: usize,
-        duration: u32,
-        a: f32,
-        b: f32,
-    },
+    Maneuver(ManeuverMove),
     Evade(usize),
     Throw(usize),
+}
+
+/// A maneuver move: which maneuver, for how long (ticks), and
+/// its two parameters (a distance or angle and its tolerance, whichever the
+/// maneuver takes).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ManeuverMove {
+    pub index: usize,
+    pub duration: u32,
+    pub a: f32,
+    pub b: f32,
 }
 
 /// How far a delaying position move may run in before its attack.
@@ -197,7 +203,7 @@ fn parse_move(m: &files::MeleeMove) -> Option<Move> {
             }),
         },
         // The two extra parameters, whichever this maneuver has.
-        "maneuver" => Move::Maneuver {
+        "maneuver" => Move::Maneuver(ManeuverMove {
             index: index(&sc::MELEE_MANEUVERS)?,
             duration: m.duration.unwrap_or(0),
             a: m.min_range
@@ -208,7 +214,7 @@ fn parse_move(m: &files::MeleeMove) -> Option<Move> {
                 .or(m.chance_percent)
                 .unwrap_or(0.0),
             b: m.threshold.or(m.tolerance).or(m.max_angle).unwrap_or(0.0),
-        },
+        }),
         "evade" => Move::Evade(index(&sc::MELEE_EVADES)?),
         "throw" => Move::Throw(index(&sc::MELEE_THROWS)?),
         _ => return None,

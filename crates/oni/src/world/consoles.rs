@@ -10,7 +10,7 @@ use glam::{Mat3, Vec3};
 use oni_schema::files;
 use oni_schema::files::ConsolesFile;
 
-use crate::ai::perception::{Stimulus, Strength};
+use crate::ai::perception::{Percept, Stimulus, Strength};
 use crate::ai::Brain;
 use crate::angle::wrap_pi as wrap;
 use crate::anim::motion::Urge;
@@ -290,11 +290,13 @@ impl World {
                 continue;
             }
             p.perceive(
-                Some(cause),
-                Some(team),
-                Stimulus::Alarm,
-                Strength::Strong,
-                at,
+                Percept {
+                    who: Some(cause),
+                    team: Some(team),
+                    stimulus: Stimulus::Alarm,
+                    strength: Strength::Strong,
+                    location: at,
+                },
                 0,
                 now,
             );

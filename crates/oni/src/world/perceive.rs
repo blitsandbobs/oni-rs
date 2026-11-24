@@ -6,7 +6,7 @@ use std::rc::Rc;
 use glam::Vec3;
 
 use crate::ai::goals::Goal;
-use crate::ai::perception::{forward, Alert, Notice, Stimulus, Strength, Team};
+use crate::ai::perception::{forward, Alert, Notice, Percept, Stimulus, Strength, Team};
 use crate::ai::Brain;
 use crate::nav::{plan, Navigation};
 use crate::particles::effect;
@@ -162,24 +162,38 @@ impl World {
                 Strength::Strong
             };
             p.perceive(
-                Some(m),
-                Some(g.teams[m]),
-                s.stimulus,
-                strength,
-                g.feet[m],
+                Percept {
+                    who: Some(m),
+                    team: Some(g.teams[m]),
+                    stimulus: s.stimulus,
+                    strength,
+                    location: g.feet[m],
+                },
                 0,
                 now,
             );
         } else if s.maker.is_none() {
-            p.perceive(None, None, s.stimulus, Strength::Strong, s.at, 0, now);
+            p.perceive(
+                Percept {
+                    who: None,
+                    team: None,
+                    stimulus: s.stimulus,
+                    strength: Strength::Strong,
+                    location: s.at,
+                },
+                0,
+                now,
+            );
         }
         if let Some(o) = heard.other {
             p.perceive(
-                Some(o),
-                Some(g.teams[o]),
-                s.stimulus,
-                Strength::Strong,
-                g.feet[o],
+                Percept {
+                    who: Some(o),
+                    team: Some(g.teams[o]),
+                    stimulus: s.stimulus,
+                    strength: Strength::Strong,
+                    location: g.feet[o],
+                },
                 0,
                 now,
             );
@@ -280,7 +294,17 @@ impl World {
                 Strength::Weak
             };
             let p = self.fighters[i].ai.perception.as_mut().expect("perceiving");
-            p.perceive(Some(j), Some(g.teams[j]), stimulus, strength, at, 0, g.now);
+            p.perceive(
+                Percept {
+                    who: Some(j),
+                    team: Some(g.teams[j]),
+                    stimulus,
+                    strength,
+                    location: at,
+                },
+                0,
+                g.now,
+            );
         }
     }
 

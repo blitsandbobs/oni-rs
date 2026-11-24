@@ -3,7 +3,7 @@
 
 use glam::Vec3;
 
-use crate::ai::perception::{Notice, Stimulus, Strength};
+use crate::ai::perception::{Notice, Percept, Stimulus, Strength};
 use crate::ai::{level, Brain};
 
 use super::fighter::FilmPlay;
@@ -167,11 +167,13 @@ impl World {
                 p.force_target(target, team, feet, now);
             } else {
                 p.perceive(
-                    Some(target),
-                    Some(team),
-                    Stimulus::SightDefinite,
-                    Strength::Definite,
-                    feet,
+                    Percept {
+                        who: Some(target),
+                        team: Some(team),
+                        stimulus: Stimulus::SightDefinite,
+                        strength: Strength::Definite,
+                        location: feet,
+                    },
                     0,
                     now,
                 );

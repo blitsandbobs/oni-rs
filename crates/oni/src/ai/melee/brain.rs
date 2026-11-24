@@ -10,7 +10,7 @@ use glam::{Quat, Vec2, Vec3};
 
 use super::fight::Fights;
 use super::geometry::{self, Attacker, Target};
-use super::profile::{Kind, Move, Profile, RunIn, Technique};
+use super::profile::{Kind, ManeuverMove, Move, Profile, RunIn, Technique};
 use super::tables::{self, Dir, MeleeState, ATTACKS, MANEUVERS, POSITIONS, THROWS};
 use crate::angle;
 use crate::angle::wrap_pi as wrap;
@@ -1004,7 +1004,7 @@ impl Weigh<'_, '_> {
                         lead.run_in = run_in;
                     }
                 }
-                Move::Maneuver { index, a, b, .. } => {
+                Move::Maneuver(ManeuverMove { index, a, b, .. }) => {
                     if index == tables::maneuver::RANDOM_STOP {
                         break;
                     }
@@ -1435,7 +1435,7 @@ fn weigh_spacing(
     for m in &t.moves {
         match *m {
             Move::Attack(_) | Move::Position { .. } | Move::Throw(_) => return 0.0,
-            Move::Maneuver { index, a, b, .. } => match index {
+            Move::Maneuver(ManeuverMove { index, a, b, .. }) => match index {
                 tables::maneuver::ADVANCE => f *= ((dist - a) / b.max(MIN_TOLERANCE)).max(0.0),
                 tables::maneuver::RETREAT => f *= ((a - dist) / b.max(MIN_TOLERANCE)).max(0.0),
                 tables::maneuver::CIRCLE_LEFT | tables::maneuver::CIRCLE_RIGHT => {
@@ -1739,7 +1739,7 @@ fn tech_info(t: &Technique, coll: &AnimCollection) -> TechInfo {
                     info.dir = Some(POSITIONS[index].dir);
                 }
             }
-            Move::Maneuver { index, .. } => {
+            Move::Maneuver(ManeuverMove { index, .. }) => {
                 if mi == 0 {
                     info.allow_transition = true;
                     let from = MANEUVERS[index].from;

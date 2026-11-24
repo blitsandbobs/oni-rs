@@ -428,6 +428,17 @@ pub struct Perception {
     alert_vocal_timer: u32,
 }
 
+/// A stimulus to take in: about whom (or nobody) and their team, what it
+/// was, how sure, and where.
+#[derive(Clone, Copy, Debug)]
+pub struct Percept {
+    pub who: Option<usize>,
+    pub team: Option<Team>,
+    pub stimulus: Stimulus,
+    pub strength: Strength,
+    pub location: Vec3,
+}
+
 /// Who hurt an AI: which fighter, its team, and where its feet were.
 pub struct Attacker {
     pub who: usize,
@@ -557,19 +568,10 @@ impl Perception {
             && their_team.regards(self.team) != Relation::Hostile
     }
 
-    /// Takes in a stimulus about `who` (or nobody) at `location`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn perceive(
-        &mut self,
-        who: Option<usize>,
-        their_team: Option<Team>,
-        stimulus: Stimulus,
-        strength: Strength,
-        location: Vec3,
-        damage: i32,
-        now: u64,
-    ) {
-        let seen = self.note(who, their_team, stimulus, strength, location, now);
+    /// Takes in a stimulus (`p`), with the damage it did.
+    pub fn perceive(&mut self, p: Percept, damage: i32, now: u64) {
+        let stimulus = p.stimulus;
+        let seen = self.note(p, now);
         self.announce(seen, stimulus, damage, now);
     }
 
@@ -589,11 +591,13 @@ impl Perception {
             (Stimulus::HitWeapon, Strength::Strong)
         };
         let seen = self.note(
-            Some(by.who),
-            Some(by.team),
-            stimulus,
-            strength,
-            by.feet,
+            Percept {
+                who: Some(by.who),
+                team: Some(by.team),
+                stimulus,
+                strength,
+                location: by.feet,
+            },
             now,
         );
         let c = &mut self.contacts[seen.idx];
@@ -626,15 +630,14 @@ impl Perception {
 
     /// Records a stimulus about `who` (or nobody) at `location` in its
     /// contact (a new one if need be).
-    fn note(
-        &mut self,
-        who: Option<usize>,
-        their_team: Option<Team>,
-        stimulus: Stimulus,
-        strength: Strength,
-        location: Vec3,
-        now: u64,
-    ) -> Noted {
+    fn note(&mut self, p: Percept, now: u64) -> Noted {
+        let Percept {
+            who,
+            team: their_team,
+            stimulus,
+            strength,
+            location,
+        } = p;
         let threat = |team: Option<Team>, me: Team| match team {
             None => Priority::HostileNoThreat,
             Some(t) if t.regards(me) == Relation::Hostile => Priority::HostileThreat,
@@ -841,11 +844,13 @@ impl Perception {
     pub fn force_target(&mut self, who: usize, team: Team, at: Vec3, now: u64) {
         let notices = self.notices.len();
         self.perceive(
-            Some(who),
-            Some(team),
-            Stimulus::SightDefinite,
-            Strength::Definite,
-            at,
+            Percept {
+                who: Some(who),
+                team: Some(team),
+                stimulus: Stimulus::SightDefinite,
+                strength: Strength::Definite,
+                location: at,
+            },
             0,
             now,
         );
@@ -1079,11 +1084,13 @@ mod tests {
 
         let mut fighting = Perception::new(Tuning::default(), Team::Neutral);
         fighting.perceive(
-            Some(1),
-            Some(Team::Syndicate),
-            Stimulus::SightDefinite,
-            Strength::Definite,
-            Vec3::new(30.0, 0.0, 0.0),
+            Percept {
+                who: Some(1),
+                team: Some(Team::Syndicate),
+                stimulus: Stimulus::SightDefinite,
+                strength: Strength::Definite,
+                location: Vec3::new(30.0, 0.0, 0.0),
+            },
             0,
             0,
         );
@@ -1098,21 +1105,25 @@ mod tests {
     fn contacts_rise_decay_and_alarm() {
         let mut p = Perception::new(Tuning::default(), Team::Syndicate);
         p.perceive(
-            Some(0),
-            Some(Team::Konoko),
-            Stimulus::SightPeripheral,
-            Strength::Weak,
-            Vec3::ZERO,
+            Percept {
+                who: Some(0),
+                team: Some(Team::Konoko),
+                stimulus: Stimulus::SightPeripheral,
+                strength: Strength::Weak,
+                location: Vec3::ZERO,
+            },
             0,
             0,
         );
         assert_eq!(p.alert, Alert::Low);
         p.perceive(
-            Some(0),
-            Some(Team::Konoko),
-            Stimulus::SightDefinite,
-            Strength::Definite,
-            Vec3::ZERO,
+            Percept {
+                who: Some(0),
+                team: Some(Team::Konoko),
+                stimulus: Stimulus::SightDefinite,
+                strength: Strength::Definite,
+                location: Vec3::ZERO,
+            },
             0,
             10,
         );
@@ -1129,20 +1140,24 @@ mod tests {
         // 0 the player (a boss), 1 another boss, 2 not.
         p.boss_battle = Some(std::rc::Rc::new(vec![true, true, false]));
         p.perceive(
-            Some(0),
-            Some(Team::Konoko),
-            Stimulus::SightDefinite,
-            Strength::Definite,
-            Vec3::ZERO,
+            Percept {
+                who: Some(0),
+                team: Some(Team::Konoko),
+                stimulus: Stimulus::SightDefinite,
+                strength: Strength::Definite,
+                location: Vec3::ZERO,
+            },
             0,
             0,
         );
         p.perceive(
-            Some(2),
-            Some(Team::Konoko),
-            Stimulus::SightDefinite,
-            Strength::Definite,
-            Vec3::ZERO,
+            Percept {
+                who: Some(2),
+                team: Some(Team::Konoko),
+                stimulus: Stimulus::SightDefinite,
+                strength: Strength::Definite,
+                location: Vec3::ZERO,
+            },
             0,
             0,
         );
