@@ -6,6 +6,7 @@
 //! a planned path, via the [`Navigator`]), where to look, and — in combat —
 //! the class's melee AI.
 
+use crate::ai::Span;
 use std::f32::consts::PI;
 use std::rc::Rc;
 
@@ -350,7 +351,7 @@ pub struct Ctx<'a> {
     pub others: &'a [Other],
     pub fights: &'a mut Fights,
     pub melee_profile: Option<Rc<Profile>>,
-    pub daze: (u32, u32),
+    pub daze: Span<u32>,
     pub quirks: Quirks,
     /// The gun in its hand, and the guns lying about.
     pub gun: Option<GunView>,

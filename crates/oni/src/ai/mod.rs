@@ -27,6 +27,19 @@ use crate::anim::facing::Facing;
 use crate::anim::input::key;
 use crate::quirks::Quirks;
 
+/// A range of values, from `min` to `max` (distances, tick counts).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Span<T> {
+    pub min: T,
+    pub max: T,
+}
+
+impl<T> Span<T> {
+    pub const fn new(min: T, max: T) -> Span<T> {
+        Span { min, max }
+    }
+}
+
 pub(crate) use crate::angle::relative;
 
 /// The most an AI turns its body per tick (radians) at nimbleness 1

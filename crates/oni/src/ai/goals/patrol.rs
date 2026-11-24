@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use glam::Vec3;
 
-use super::scan::Scan;
+use super::scan::{Scan, Times};
 use super::{Agent, Ctx, Goal, Job, Look, MoveMode};
 use crate::ai::level::{PatrolPath, Target, Waypoint};
 use crate::ai::navigate::State as NavState;
@@ -21,13 +21,13 @@ const PATROL_FAILS: u32 = 4;
 
 /// Patrol guard look-around: a new direction every 240–480 ticks, offsets of
 /// ±45° every 90–150.
-pub(super) const GUARD_DIR: (u32, u32) = (240, 240);
-pub(super) const GUARD_ANGLE: (u32, u32) = (90, 60);
+pub(super) const GUARD_DIR: Times = Times::new(240, 240);
+pub(super) const GUARD_ANGLE: Times = Times::new(90, 60);
 
 pub(super) const GUARD_ANGLE_RANGE: f32 = PI / 4.0;
 
 /// Patrol scan offsets every 60–100 ticks.
-const SCAN_ANGLE: (u32, u32) = (60, 40);
+const SCAN_ANGLE: Times = Times::new(60, 40);
 
 /// A moving scan follows a change of course of more than this.
 const SCAN_RECALC: f32 = 3.0 * PI / 180.0;
@@ -498,7 +498,7 @@ impl Agent {
                 p.guarding = false;
                 p.scanguard = ticks;
                 p.scan_course = None;
-                p.scan.dir_times = (10000, 0);
+                p.scan.dir_times = Times::new(10000, 0);
                 p.scan.angle_times = SCAN_ANGLE;
                 p.scan.angle_range = angle;
             }

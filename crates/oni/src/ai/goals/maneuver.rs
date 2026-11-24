@@ -1,5 +1,6 @@
 //! Combat movement (`AI2_Maneuver`): the primary movement and its advance.
 
+use crate::ai::Span;
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use glam::{Vec2, Vec3};
@@ -136,7 +137,7 @@ impl Agent {
         const LOCAL_TRY: f32 = 50.0;
         const ADVANCE_AVOID: f32 = 45.0 * PI / 180.0; // AI2cManeuver_Advance_AvoidAngle
         const DODGE_MIN_AVOID: f32 = 0.5; // AI2cDodge_MinimumAvoidWeight
-        let (min, max) = self.combat().advance;
+        let Span { min, max } = self.combat().advance;
         let urgency = if dist > max {
             1.0
         } else if dist < min {
@@ -268,7 +269,7 @@ impl Agent {
             // Go and look at the body.
             w[ADVANCE] = 1.2;
             w[HOLD] = 0.8;
-            k.advance = (12.0, 30.0);
+            k.advance = Span::new(12.0, 30.0);
         } else {
             self.weigh_primaries(&mut w, &to, locked, cx);
         }
@@ -369,7 +370,7 @@ impl Agent {
             "firingCharge" if armed => {
                 w[ADVANCE] = 1.0;
                 w[HOLD] = 0.2;
-                k.advance = (20.0, 80.0);
+                k.advance = Span::new(20.0, 80.0);
             }
             _ if armed => w[HOLD] = 1.0,
             // Shooting behaviours, unarmed: fight back hand to hand if the
@@ -381,7 +382,7 @@ impl Agent {
                 match no_gun.as_str() {
                     "retreat" => {
                         w[RETREAT] = 0.8;
-                        k.retreat = (100.0, 1000.0);
+                        k.retreat = Span::new(100.0, 1000.0);
                     }
                     "alarm" => {
                         w[FIND_ALARM] = 1.0;
@@ -440,7 +441,7 @@ impl Agent {
                 w[MELEE] = w[MELEE].max(tc);
             } else {
                 w[RETREAT] = tc;
-                k.retreat = (min_safe, 1.5 * min_safe);
+                k.retreat = Span::new(min_safe, 1.5 * min_safe);
             }
         }
     }
@@ -452,7 +453,7 @@ impl Agent {
         if !k.have_los && w[MELEE] < 1.0 {
             w[ADVANCE] = 1.2;
             w[HOLD] = 0.4;
-            k.advance = (12.0, 30.0);
+            k.advance = Span::new(12.0, 30.0);
             if to.dist < 18.0 {
                 w[MELEE] = w[MELEE].max(0.7);
             }
@@ -509,7 +510,7 @@ impl Agent {
     /// the target, ±22.5° at a time up to ±90°, 15 out; its urgency by
     /// distance and its ground scale the weight.
     fn check_retreat(&mut self, weight: f32, to: &Foe, cx: &Ctx) -> f32 {
-        let (min, max) = self.combat().retreat;
+        let Span { min, max } = self.combat().retreat;
         let away = angle::yaw_of((cx.feet - to.feet).with_y_zero());
         let way = fan_with(away, cx.feet + Vec3::Y * 2.0, 15.0, PI / 8.0, 4, cx);
         match way {
@@ -569,7 +570,7 @@ impl Agent {
         if k.melee.is_none() || to.dist > MELEE_RANGE || k.try_advance > 0 || !clear {
             w[MELEE] = 0.0;
             w[ADVANCE] = w[ADVANCE].max(1.0);
-            k.advance = (15.0, 20.0);
+            k.advance = Span::new(15.0, 20.0);
             w[HOLD] = w[HOLD].max(0.2);
         }
     }

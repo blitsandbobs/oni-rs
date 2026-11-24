@@ -4,7 +4,7 @@ use std::f32::consts::PI;
 
 use glam::Vec3;
 
-use super::scan::Scan;
+use super::scan::{Scan, Times};
 use super::{Agent, Ctx, Goal, Look, SEE};
 use crate::ai::perception::{Alert, Priority, Strength};
 use crate::ai::yaw_toward;
@@ -18,11 +18,11 @@ const PURSUIT_STOP_DIST: f32 = 60.0;
 const PURSUIT_CLOSE_DIST: f32 = 12.0;
 const PURSUIT_LOS_CHECKS: u32 = 6;
 
-const PURSUIT_SCAN: (u32, u32) = (40, 40);
+const PURSUIT_SCAN: Times = Times::new(40, 40);
 const PURSUIT_SCAN_RANGE: f32 = 70.0 * PI / 180.0;
 
-const PURSUIT_LOOK_DIR: (u32, u32) = (100, 100);
-const PURSUIT_LOOK_ANGLE: (u32, u32) = (40, 40);
+const PURSUIT_LOOK_DIR: Times = Times::new(100, 100);
+const PURSUIT_LOOK_ANGLE: Times = Times::new(40, 40);
 
 const PURSUIT_LOOK_RANGE: f32 = PI / 4.0;
 const PURSUIT_GLANCE_FIRST: u32 = 80;
@@ -268,8 +268,8 @@ impl Agent {
                 let p = self.pursuit();
                 p.scanning = false;
                 p.scan = Scan::reset(Some(to));
-                p.scan.dir_times = (0, 0);
-                p.scan.angle_times = (PURSUIT_LOOK_ANGLE.0, PURSUIT_LOOK_ANGLE.1);
+                p.scan.dir_times = Times::new(0, 0);
+                p.scan.angle_times = PURSUIT_LOOK_ANGLE;
                 p.scan.angle_range = PURSUIT_LOOK_RANGE;
                 p.scan.dir_timer = 10000;
                 p.scan.has_dir = true;

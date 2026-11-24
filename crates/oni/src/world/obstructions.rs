@@ -468,14 +468,15 @@ impl World {
         };
         let reusable = n.leg == 0
             && !n.leg_due
-            && now < n.planned.0 + MAX_REUSE_TIME
-            && n.goal.distance(n.planned.1) < MAX_REUSE_DIST
+            && now < n.planned.at + MAX_REUSE_TIME
+            && n.goal.distance(n.planned.goal) < MAX_REUSE_DIST
             && nav.room_at(feet) == Some(g.start)
             && nav.room_at(n.goal + Vec3::Y * 0.5) == Some(g.goal);
         if !reusable {
             return false;
         }
-        let (goal, (old_start, old_end), careful) = (n.goal, n.leg_ends, n.careful);
+        let (goal, careful) = (n.goal, n.careful);
+        let (old_start, old_end) = (n.leg_ends.start, n.leg_ends.end);
         g.to = goal;
         let new_end = plan::leg_end(nav, &g, 0, feet);
         let snap = self.tick_snapshot();

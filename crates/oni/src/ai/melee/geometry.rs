@@ -5,6 +5,7 @@
 //! attacker at the origin facing +Z, +X to its left, Y up (the clips' own
 //! character-local frame).
 
+use crate::ai::Span;
 use glam::{Vec2, Vec3};
 
 use crate::anim::skel::{Clip, Strike};
@@ -19,7 +20,7 @@ pub struct Target<'a> {
     pub velocity: Vec3,
     /// Its body cylinder's radius and height span (above its feet).
     pub radius: f32,
-    pub height: (f32, f32),
+    pub height: Span<f32>,
     /// The clip it plays and how far into it (its body track gives the body's
     /// span tick by tick in [`intersect`]).
     pub clip: Option<&'a Clip>,
@@ -127,10 +128,10 @@ pub fn bounds(attacker: &Attacker, target: &Target, planning: bool) -> bool {
         }
     }
     // …at the right height…
-    if reach.min_height > target.pos.y + target.height.1 {
+    if reach.min_height > target.pos.y + target.height.max {
         return false; // above its head
     }
-    if reach.max_height < target.pos.y + target.height.0 {
+    if reach.max_height < target.pos.y + target.height.min {
         return false; // below its feet
     }
     // …and in a direction the strikes actually reach.
@@ -329,7 +330,7 @@ mod tests {
             pos,
             velocity: Vec3::ZERO,
             radius: 3.0,
-            height: (0.0, 17.0),
+            height: Span::new(0.0, 17.0),
             clip: None,
             tick: 0,
         }
@@ -393,7 +394,7 @@ mod tests {
             quirks: Default::default(),
         };
         let mut lying = standing(Vec3::new(0.0, 0.0, 9.0));
-        lying.height = (0.0, 4.0);
+        lying.height = Span::new(0.0, 4.0);
         assert!(!bounds(&jab, &lying, false), "the jab passes over it");
     }
 }

@@ -3,6 +3,7 @@
 //! pointed well enough to pull the trigger. Pure: the world hands in the
 //! gun's pose each tick and acts on what comes out.
 
+use crate::ai::Span;
 use std::collections::VecDeque;
 
 use glam::{Mat3, Mat4, Vec3};
@@ -22,7 +23,7 @@ pub struct Skill {
     /// Widens the gun's own spread (the particle emitter's inaccuracy).
     pub gun_inaccuracy: f32,
     /// Ticks between aimed shots.
-    pub delay: (u16, u16),
+    pub delay: Span<u16>,
 }
 
 impl Skill {
@@ -33,7 +34,7 @@ impl Skill {
             error_percent: s.shot_error_percent,
             decay: s.shot_decay.clamp(0.0, 1.0),
             gun_inaccuracy: s.gun_inaccuracy,
-            delay: (s.delay_min, s.delay_max),
+            delay: Span::new(s.delay_min, s.delay_max),
         }
     }
 }
@@ -395,7 +396,7 @@ impl Targeting {
     }
 
     fn start_delay(&mut self, roll: f32) {
-        let (lo, hi) = self.skill.delay;
+        let Span { min: lo, max: hi } = self.skill.delay;
         self.delay = u32::from(lo) + (roll * f32::from(hi.saturating_sub(lo))) as u32;
     }
 
@@ -522,7 +523,7 @@ mod tests {
     fn fires_when_pointed_and_waits_its_delay() {
         let target = Vec3::new(0.0, 0.0, 100.0);
         let skill = Skill {
-            delay: (30, 30),
+            delay: Span::new(30, 30),
             ..Skill::default()
         };
         let mut t = Targeting::new(Params::default(), gun(), skill, false, target, Vec3::ZERO);

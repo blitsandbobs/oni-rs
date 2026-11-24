@@ -3,6 +3,7 @@
 //! (evading or blocking), and — when free to — weighs its profile's
 //! techniques and picks one. Moves are carried out in [`super::moves`].
 
+use crate::ai::Span;
 use std::f32::consts::PI;
 use std::rc::Rc;
 
@@ -25,6 +26,20 @@ use crate::world::chrphys;
 use crate::world::chrphys::{Env, Probe};
 use crate::world::fighter::{part, Fighter};
 
+/// A body cylinder: its radius and its height span above the feet.
+#[derive(Clone, Copy, Debug)]
+pub struct Cylinder {
+    pub radius: f32,
+    pub height: Span<f32>,
+}
+
+/// Which attacks it could block.
+#[derive(Clone, Copy, Debug)]
+pub struct Blocks {
+    pub high: bool,
+    pub low: bool,
+}
+
 /// A fighter as the melee AI sees it this tick.
 pub struct View<'a> {
     pub index: usize,
@@ -43,12 +58,12 @@ pub struct View<'a> {
     pub obstructed: Option<Obstructed<'a>>,
     /// The body's cylinder: radius and height span above the feet, for an
     /// attack against it (`full`) and for planning our own (`planning`).
-    pub full: (f32, (f32, f32)),
-    pub planning: (f32, (f32, f32)),
+    pub full: Cylinder,
+    pub planning: Cylinder,
     pub alive: bool,
     pub airborne: bool,
     /// It could block a high / low attack from us right now.
-    pub could_block: (bool, bool),
+    pub could_block: Blocks,
     pub knockdown_resistant: bool,
     /// The player (its body sphere is 4, an AI's 3).
     pub player: bool,
@@ -217,7 +232,7 @@ pub struct Melee {
     /// Ticks lying dazed after a knockdown; whether this knockdown's daze ran.
     pub daze: u32,
     dazed_this_time: bool,
-    daze_range: (u32, u32),
+    daze_range: Span<u32>,
     no_technique: u32,
     pub(super) now: i64,
     /// Test hook: use this technique next (by name), if it can be used.
@@ -239,7 +254,7 @@ pub(super) struct BlockHold {
 }
 
 impl Melee {
-    pub fn new(profile: Rc<Profile>, target: usize, daze_range: (u32, u32), seed: u32) -> Melee {
+    pub fn new(profile: Rc<Profile>, target: usize, daze_range: Span<u32>, seed: u32) -> Melee {
         let n = profile.techniques.len();
         Melee {
             profile,
@@ -407,7 +422,7 @@ impl Melee {
         }
         if !self.dazed_this_time {
             self.dazed_this_time = true;
-            let (lo, hi) = self.daze_range;
+            let Span { min: lo, max: hi } = self.daze_range;
             self.daze = lo + self.random() % (hi - lo).max(1);
             fights.release(me.index);
         }
@@ -608,8 +623,8 @@ impl Melee {
         let victim = Target {
             pos: rel,
             velocity: vel,
-            radius: me.full.0,
-            height: me.full.1,
+            radius: me.full.radius,
+            height: me.full.height,
             clip: Some(me.motion.current()),
             tick: me.motion.frame,
         };
@@ -915,7 +930,10 @@ impl Weigh<'_, '_> {
     /// An attack against how the target can block it.
     fn against_block(&self) -> f32 {
         let (info, w) = (self.info, &self.brain.profile.weights);
-        let (high_ok, low_ok) = self.target.could_block;
+        let Blocks {
+            high: high_ok,
+            low: low_ok,
+        } = self.target.could_block;
         if !high_ok && !low_ok {
             w.not_blocking
         } else if (info.high && !high_ok) || (info.low && !low_ok) {
@@ -1087,7 +1105,7 @@ impl Weigh<'_, '_> {
     /// range and a jump not too close. The factor, and the run-in.
     fn run_in(&self, mut f: f32, lead: &Lead, reach: f32) -> Option<(f32, f32)> {
         let (b, info, me, target) = (self.brain, self.info, self.me, self.target);
-        let target_dist = distance(me, target) - target.planning.0;
+        let target_dist = distance(me, target) - target.planning.radius;
         let mut offset = 0.0;
         if let Some(ri) = lead.run_in {
             if !lead.skippable && ri.min >= 1.0 && target_dist < ri.min {
@@ -1096,8 +1114,9 @@ impl Weigh<'_, '_> {
             if target_dist < ri.min + ri.tolerance && ri.tolerance > 0.0 {
                 f *= ((target_dist - ri.min) / ri.tolerance).clamp(0.0, 1.0);
             }
-            let delay =
-                target_dist - reach - (b.quirks.run_in_radius_times() - 1.0) * target.planning.0;
+            let delay = target_dist
+                - reach
+                - (b.quirks.run_in_radius_times() - 1.0) * target.planning.radius;
             if !(lead.skippable && delay < -SKIP_POSITIONING) {
                 let delay = delay.max(0.0);
                 if delay > ri.max {
@@ -1120,7 +1139,7 @@ impl Weigh<'_, '_> {
         } else if let Some((kind, _)) = lead.jump {
             // Too close to jump at.
             let jumps = b.jumps;
-            if target_dist < 0.5 * jumps.vel(kind) * jumps.min + target.planning.0 {
+            if target_dist < 0.5 * jumps.vel(kind) * jumps.min + target.planning.radius {
                 return None;
             }
         }
@@ -1167,8 +1186,8 @@ impl Weigh<'_, '_> {
         let victim = Target {
             pos: rel - along * offset,
             velocity: vel,
-            radius: target.planning.0,
-            height: target.planning.1,
+            radius: target.planning.radius,
+            height: target.planning.height,
             clip: Some(target.motion.current()),
             tick: target.motion.frame,
         };
@@ -1227,15 +1246,21 @@ pub fn view<'a>(
             hi = hi.max(c.y + rad - feet.y);
         }
         if lo > hi {
-            (3.0, (0.0, 15.0))
+            Cylinder {
+                radius: 3.0,
+                height: Span::new(0.0, 15.0),
+            }
         } else {
-            (r, (lo, hi))
+            Cylinder {
+                radius: r,
+                height: Span::new(lo, hi),
+            }
         }
     };
     let mut all: Vec<usize> = CORE.to_vec();
     all.extend(HANDS);
     let full = cylinder(&all, false);
-    let (pr, ph) = cylinder(&CORE, !fallen);
+    let own = cylinder(&CORE, !fallen);
     let could_block = {
         let o = &fighters[observer];
         let d = o.feet() - feet;
@@ -1244,9 +1269,15 @@ pub fn view<'a>(
         match (f.motion.defensive() && facing_it, f.motion.block_clip()) {
             (true, Some(c)) => {
                 let c = f.motion.clip_of(c);
-                (c.has_flag(flag::BLOCK_HIGH), c.has_flag(flag::BLOCK_LOW))
+                Blocks {
+                    high: c.has_flag(flag::BLOCK_HIGH),
+                    low: c.has_flag(flag::BLOCK_LOW),
+                }
             }
-            _ => (false, false),
+            _ => Blocks {
+                high: false,
+                low: false,
+            },
         }
     };
     View {
@@ -1261,7 +1292,10 @@ pub fn view<'a>(
         nav,
         obstructed: None,
         full,
-        planning: (pr * 0.75, ph),
+        planning: Cylinder {
+            radius: own.radius * 0.75,
+            ..own
+        },
         alive: f.alive() && !f.motion.dying,
         airborne: f.airborne(),
         could_block,

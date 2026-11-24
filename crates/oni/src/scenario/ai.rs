@@ -329,7 +329,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .and_then(|f| f.ai.brain.as_ref())
             .and_then(|b| b.navigator());
         Ok(match n.and_then(|n| n.global.as_ref().map(|g| (n, g))) {
-            Some((n, g)) => (Some(n.leg), Some(g.legs()), Some(n.planned.0)),
+            Some((n, g)) => (Some(n.leg), Some(g.legs()), Some(n.planned.at)),
             None => (None, None, None),
         })
     })?;

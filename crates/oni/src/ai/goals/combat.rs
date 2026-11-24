@@ -1,6 +1,7 @@
 //! Combat: fighting an enemy (`AI2_Combat`) — taking it on, keeping track
 //! of it, and the decision loop.
 
+use crate::ai::Span;
 use std::cmp::Ordering;
 use std::f32::consts::PI;
 
@@ -97,8 +98,8 @@ pub struct Combat {
     pub melee: Option<Box<Melee>>,
     pub primary: Primary,
     pub(super) band: Band,
-    pub(super) advance: (f32, f32),
-    pub(crate) retreat: (f32, f32),
+    pub(super) advance: Span<f32>,
+    pub(crate) retreat: Span<f32>,
     pub(super) try_advance: u32,
     lost_contact: Option<u32>,
     pub(super) target_dead: bool,
@@ -199,8 +200,8 @@ impl Agent {
             melee,
             primary: Primary::Hold,
             band: Band::None,
-            advance: (15.0, 20.0),
-            retreat: (100.0, 1000.0),
+            advance: Span::new(15.0, 20.0),
+            retreat: Span::new(100.0, 1000.0),
             try_advance: 0,
             lost_contact: None,
             target_dead: false,
@@ -633,7 +634,7 @@ impl Agent {
     /// route.
     fn advance(&mut self, target_feet: Vec3, pace: Pace, cx: &Ctx) {
         let dist = (target_feet - cx.feet).with_y_zero().length();
-        let (min, _) = self.combat().advance;
+        let min = self.combat().advance.min;
         match self.combat().advance_way {
             Some(AdvanceWay::Steer(_)) if dist <= AI2_ADVANCE_STOP => self.halt(),
             Some(AdvanceWay::Steer(heading)) => {
@@ -701,7 +702,7 @@ impl Agent {
 
     /// Lying down outside melee: dazed a while, then get up.
     fn count_daze(&mut self, cx: &Ctx) {
-        let (lo, hi) = cx.daze;
+        let Span { min: lo, max: hi } = cx.daze;
         let roll = lo + self.rng.next() % hi.saturating_sub(lo).max(1);
         let fallen = cx.fallen;
         let k = self.combat();

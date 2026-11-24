@@ -4,6 +4,7 @@
 //! weights, how it aims and fires, and reacting to being hurt or knocked
 //! down.
 
+use crate::ai::Span;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use glam::{Vec2, Vec3};
@@ -410,7 +411,7 @@ impl Agent {
             BarabbasMode::Flee => {
                 w[HOLD] = 0.3;
                 w[RETREAT] = 1.0;
-                k.retreat = (FLEE_MIN_DIST, FLEE_MAX_DIST);
+                k.retreat = Span::new(FLEE_MIN_DIST, FLEE_MAX_DIST);
             }
             BarabbasMode::Melee => w[MELEE] = 1.0,
             BarabbasMode::None => {}

@@ -249,8 +249,8 @@ fn attack(m: &mut Melee, me: &View, target: &View, out: &mut Output, index: usiz
         let victim = Target {
             pos: rel,
             velocity: vel,
-            radius: target.planning.0,
-            height: target.planning.1,
+            radius: target.planning.radius,
+            height: target.planning.height,
             clip: Some(target.motion.current()),
             tick: target.motion.frame,
         };
@@ -408,7 +408,7 @@ fn run_in_step(
     // connect from any run-in (`AI2iMelee_Position_Update`).
     if let (Some(r), Some(delay)) = (run_in, delay_distance(m, me, target)) {
         let touching = me.touching_character
-            && distance(me, target) <= me.planning.0 + target.planning.0 + 1.0;
+            && distance(me, target) <= me.planning.radius + target.planning.radius + 1.0;
         if facing_delta(me, target, p.dir) < START_ANGLE
             && (delay < 0.0 || delay > r.max + r.tolerance + ADDITIONAL_DELAY_TOLERANCE || touching)
         {
@@ -464,7 +464,7 @@ fn air_strike_ready(m: &mut Melee, me: &View, target: &View, p: &tables::Positio
         Dir::Back => -rel.z,
         Dir::None => (rel.x * rel.x + rel.z * rel.z).sqrt(),
     };
-    if along < target.planning.0 + info.ideal_range {
+    if along < target.planning.radius + info.ideal_range {
         return true;
     }
     let c = &m.planned_coll(me).entries[clip].clip;
@@ -483,8 +483,8 @@ fn air_strike_ready(m: &mut Melee, me: &View, target: &View, p: &tables::Positio
     let victim = Target {
         pos: rel,
         velocity: vel,
-        radius: target.planning.0,
-        height: target.planning.1,
+        radius: target.planning.radius,
+        height: target.planning.height,
         clip: Some(target.motion.current()),
         tick: target.motion.frame,
     };
@@ -513,7 +513,7 @@ fn air_strike_ready(m: &mut Melee, me: &View, target: &View, p: &tables::Positio
 fn in_reach_after_run_in(m: &Melee, me: &View, target: &View) -> bool {
     let Some(t) = m.technique else { return true };
     let info = &m.info[t];
-    let dist = distance(me, target) - target.planning.0;
+    let dist = distance(me, target) - target.planning.radius;
     // Running in to jump: take off once the jump would carry us there.
     let jump = m.profile.techniques[t]
         .moves
@@ -545,8 +545,8 @@ fn in_reach_after_run_in(m: &Melee, me: &View, target: &View) -> bool {
         let victim = Target {
             pos: rel,
             velocity: vel,
-            radius: target.planning.0,
-            height: target.planning.1,
+            radius: target.planning.radius,
+            height: target.planning.height,
             clip: Some(target.motion.current()),
             tick: target.motion.frame,
         };
@@ -570,7 +570,7 @@ fn delay_distance(m: &Melee, me: &View, target: &View) -> Option<f32> {
     let t = m.technique?;
     let info = &m.info[t];
     info.attack?;
-    let dist = distance(me, target) - target.planning.0;
+    let dist = distance(me, target) - target.planning.radius;
     let jump = m.profile.techniques[t]
         .moves
         .iter()

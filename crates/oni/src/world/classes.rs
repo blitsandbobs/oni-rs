@@ -9,6 +9,7 @@
 //! classes that use them; each loaded class becomes a [`CharClass`] once, with
 //! its model uploaded for rendering.
 
+use crate::ai::Span;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -108,10 +109,9 @@ impl Classes {
             .ok_or_else(|| format!("{name}: no animation collection"))?;
         let anims = self.collection(name, &coll_name)?;
 
-        let daze = c
-            .dazed
-            .as_ref()
-            .map_or((60, 100), |d| (d.min.max(0) as u32, d.max.max(0) as u32));
+        let daze = c.dazed.as_ref().map_or(Span::new(60, 100), |d| {
+            Span::new(d.min.max(0) as u32, d.max.max(0) as u32)
+        });
         // Its low body, which magic effects are drawn over.
         let low = self.dir.join(model).with_file_name("low.glb");
         let magic_model = skel::load_character(&low).ok().map(|c| upload(&c));

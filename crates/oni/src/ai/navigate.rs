@@ -62,18 +62,39 @@ pub struct Navigator {
     /// A character it follows (`AI2cDestinationType_FollowCharacter`):
     /// each new path heads for where it is then.
     pub follow: Option<usize>,
-    stuck_from: (Vec3, u32),
+    stuck: Stuck,
     /// The path through the rooms, the room it is in along it, and when and
     /// for where it was planned (for reuse).
     pub global: Option<Global>,
     pub leg: usize,
-    pub planned: (u64, Vec3),
+    pub planned: Planned,
     /// The current room's stretch (its start and end, for reuse).
-    pub leg_ends: (Vec3, Vec3),
+    pub leg_ends: LegEnds,
     /// It has reached the next room: its stretch there needs planning.
     pub leg_due: bool,
     /// Given a new destination while following: keep the path if it may.
     pub retarget: bool,
+}
+
+/// Where it last moved off from, and how many ticks it has stood near there.
+#[derive(Clone, Copy, Debug, Default)]
+struct Stuck {
+    at: Vec3,
+    ticks: u32,
+}
+
+/// When the room-to-room path was planned, and for which destination.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Planned {
+    pub at: u64,
+    pub goal: Vec3,
+}
+
+/// The current room's stretch: where it starts and ends.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LegEnds {
+    pub start: Vec3,
+    pub end: Vec3,
 }
 
 impl Navigator {
@@ -91,11 +112,11 @@ impl Navigator {
             careful: false,
             ignore: None,
             follow: None,
-            stuck_from: (Vec3::ZERO, 0),
+            stuck: Stuck::default(),
             global: None,
             leg: 0,
-            planned: (0, Vec3::ZERO),
-            leg_ends: (Vec3::ZERO, Vec3::ZERO),
+            planned: Planned::default(),
+            leg_ends: LegEnds::default(),
             leg_due: false,
             retarget: false,
         }
@@ -165,7 +186,10 @@ impl Navigator {
             Ok((g, first)) => {
                 self.global = Some(g);
                 self.leg = 0;
-                self.planned = (now, self.goal);
+                self.planned = Planned {
+                    at: now,
+                    goal: self.goal,
+                };
                 self.plan_failed = false;
                 self.take_leg(Ok(first), now);
             }
@@ -197,7 +221,10 @@ impl Navigator {
                 let mut route = Route::new(points, self.pace, false);
                 route.radii = radii;
                 self.route = (n > 0).then_some(route);
-                self.leg_ends = (leg.start, leg.end);
+                self.leg_ends = LegEnds {
+                    start: leg.start,
+                    end: leg.end,
+                };
                 self.state = State::Following;
             }
             Err(e) => self.error(now, &format!("{e:?}")),
@@ -211,7 +238,7 @@ impl Navigator {
         if let Some(g) = self.global.as_mut() {
             g.to = self.goal;
         }
-        self.leg_ends.1 = end;
+        self.leg_ends.end = end;
         if let Some(p) = self.route.as_mut().and_then(|r| r.points.last_mut()) {
             *p = end;
         }
@@ -302,15 +329,15 @@ impl Navigator {
         }
         // Stuck?
         if orders.direction != Direction::Stopped {
-            let (at, ticks) = self.stuck_from;
+            let Stuck { at, ticks } = self.stuck;
             if flat(feet - at).length() > STUCK_DISTANCE {
-                self.stuck_from = (feet, 0);
+                self.stuck = Stuck { at: feet, ticks: 0 };
             } else if ticks + 1 >= STUCK_TICKS {
-                self.stuck_from = (feet, 0);
+                self.stuck = Stuck { at: feet, ticks: 0 };
                 self.error(now, "stuck");
                 return Orders::default();
             } else {
-                self.stuck_from.1 = ticks + 1;
+                self.stuck.ticks = ticks + 1;
             }
         }
         orders

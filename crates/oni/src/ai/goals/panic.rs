@@ -1,7 +1,9 @@
 //! A non-combatant's panic (`AI2_Panic`).
 
+use crate::ai::Span;
 use std::f32::consts::PI;
 
+use super::scan::Times;
 use super::{Agent, Ctx, Goal, Look, MoveMode};
 use crate::ai::perception::{Contact, Priority, Stimulus, Strength};
 use crate::ai::{relative, yaw_toward};
@@ -132,7 +134,7 @@ impl Agent {
             }));
             eprintln!("ai: {} → panic", self.name);
         }
-        let extra = self.rng.range((0, time / 2));
+        let extra = self.rng.range(Times::new(0, time / 2));
         let now = cx.now;
         // Now and then it whimpers.
         let next = 1500 + self.rng.next() % 500;
@@ -182,7 +184,7 @@ impl Agent {
             .and_then(|w| cx.others.get(w))
             .map(|o| o.feet);
         let daze_roll = {
-            let (lo, hi) = cx.daze;
+            let Span { min: lo, max: hi } = cx.daze;
             lo + self.rng.next() % hi.saturating_sub(lo).max(1)
         };
         let Goal::Panic(p) = &mut self.goal else {

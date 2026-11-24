@@ -27,13 +27,27 @@ impl Rng {
     fn unit(&mut self) -> f32 {
         (self.next() >> 8) as f32 / (1u32 << 24) as f32
     }
-    /// `min ..= min + delta`.
-    pub(super) fn range(&mut self, (min, delta): (u32, u32)) -> u32 {
-        min + if delta > 0 {
-            self.next() % (delta + 1)
+    /// `min ..= min + extra`.
+    pub(super) fn range(&mut self, Times { min, extra }: Times) -> u32 {
+        min + if extra > 0 {
+            self.next() % (extra + 1)
         } else {
             0
         }
+    }
+}
+
+/// How long a look lasts (ticks): at least `min`, plus up to `extra` more
+/// at random.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Times {
+    pub(crate) min: u32,
+    pub(crate) extra: u32,
+}
+
+impl Times {
+    pub(crate) const fn new(min: u32, extra: u32) -> Times {
+        Times { min, extra }
     }
 }
 
@@ -48,9 +62,9 @@ pub struct Scan {
     pub(super) stay_dir: Option<f32>,
     pub(super) stay_range: f32,
     pub(super) dir_timer: u32,
-    pub(super) dir_times: (u32, u32),
+    pub(super) dir_times: Times,
     pub(super) angle_timer: u32,
-    pub(super) angle_times: (u32, u32),
+    pub(super) angle_times: Times,
     pub(super) angle_range: f32,
     pub(super) offset: f32,
     /// Where it looks (yaw).

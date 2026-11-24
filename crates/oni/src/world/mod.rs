@@ -8,6 +8,7 @@
 //! capsule + state machine — cheap, so Lua can spawn a training dummy (or
 //! several) at runtime.
 
+use crate::ai::Span;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -128,7 +129,7 @@ pub struct CharClass {
     pub tuning: ClassTuning,
     /// How its AI fights hand to hand, and how long it lies dazed (ticks).
     pub melee: Option<Rc<Profile>>,
-    pub daze: (u32, u32),
+    pub daze: Span<u32>,
     /// How it sees, hears and remembers.
     pub perception: perception::Tuning,
     /// Its combat timings (for goals).
@@ -161,7 +162,7 @@ impl CharClass {
             anims,
             tuning: ClassTuning::default(),
             melee: None,
-            daze: (60, 100),
+            daze: Span::new(60, 100),
             perception: Default::default(),
             class_combat: Default::default(),
             death_delete: 0,
