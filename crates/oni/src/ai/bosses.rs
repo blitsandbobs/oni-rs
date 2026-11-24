@@ -304,45 +304,9 @@ impl Agent {
         w: &mut [f32; 7],
         cx: &mut Ctx,
     ) {
-        use pm::*;
         let firing = cx.gun.is_some_and(|g| g.firing);
         let alternate = self.alt_fire;
-        let b = self.barabbas();
-        // The specific behaviour's mode.
-        match behavior {
-            "barabbasShoot" => {
-                b.mode = if b.disable_beam > 0 {
-                    BarabbasMode::WaitForWeapon
-                } else {
-                    BarabbasMode::ShootBeam
-                }
-            }
-            "barabbasAdvance" => {
-                b.mode = if b.disable_beam > 0 {
-                    BarabbasMode::AdvanceGrenading
-                } else {
-                    BarabbasMode::ShootBeam
-                }
-            }
-            _ => {
-                b.mode = if firing {
-                    BarabbasMode::WaitForWeapon
-                } else {
-                    BarabbasMode::Melee
-                }
-            }
-        }
-        b.disable_beam = b.disable_beam.saturating_sub(UPDATE);
-        b.regen_disable = b.regen_disable.saturating_sub(UPDATE);
-        if cx.body.inactive_upright {
-            if b.fleeing > UPDATE {
-                b.fleeing -= UPDATE;
-            } else if b.fleeing > 0 {
-                // He couldn't get away: no regenerating for a while.
-                b.fleeing = 0;
-                b.regen_disable = REGEN_CANT_FLEE_DISABLE;
-            }
-        }
+        self.barabbas_behavior(behavior, firing, cx.body.inactive_upright);
         let armed = cx.gun.is_some_and(|g| g.usable);
         if firing && !alternate {
             self.barabbas().mode = BarabbasMode::WaitForWeapon;
@@ -371,6 +335,53 @@ impl Agent {
             // Out of the powerup.
             self.anim_request = Some((ty::STAND, true));
         }
+        self.barabbas_weights(mode, dist, w, cx);
+    }
+
+    /// The behaviour's mode — shooting his beam, advancing with grenades
+    /// while it recharges, melee unless firing — and his timers.
+    fn barabbas_behavior(&mut self, behavior: &str, firing: bool, inactive_upright: bool) {
+        let b = self.barabbas();
+        // The specific behaviour's mode.
+        match behavior {
+            "barabbasShoot" => {
+                b.mode = if b.disable_beam > 0 {
+                    BarabbasMode::WaitForWeapon
+                } else {
+                    BarabbasMode::ShootBeam
+                }
+            }
+            "barabbasAdvance" => {
+                b.mode = if b.disable_beam > 0 {
+                    BarabbasMode::AdvanceGrenading
+                } else {
+                    BarabbasMode::ShootBeam
+                }
+            }
+            _ => {
+                b.mode = if firing {
+                    BarabbasMode::WaitForWeapon
+                } else {
+                    BarabbasMode::Melee
+                }
+            }
+        }
+        b.disable_beam = b.disable_beam.saturating_sub(UPDATE);
+        b.regen_disable = b.regen_disable.saturating_sub(UPDATE);
+        if inactive_upright {
+            if b.fleeing > UPDATE {
+                b.fleeing -= UPDATE;
+            } else if b.fleeing > 0 {
+                // He couldn't get away: no regenerating for a while.
+                b.fleeing = 0;
+                b.regen_disable = REGEN_CANT_FLEE_DISABLE;
+            }
+        }
+    }
+
+    /// The mode's weights; regenerating heals him while the powerup plays.
+    fn barabbas_weights(&mut self, mode: BarabbasMode, dist: f32, w: &mut [f32; 7], cx: &Ctx) {
+        use pm::*;
         let k = self.combat();
         match mode {
             BarabbasMode::WaitForWeapon | BarabbasMode::ShootBeam => w[HOLD] = 1.0,
@@ -974,11 +985,21 @@ impl Agent {
         w: &mut [f32; 7],
         cx: &mut Ctx,
     ) {
-        use pm::*;
         let b = cx.body;
         let have_los = self.combat().have_los;
+        let amount = self.muro_shield();
+        self.set_super = Some(amount);
+        if behavior == "mutantMuroThunderbolt" {
+            self.muro_thunderbolt(dist, have_los, w, b);
+        } else {
+            self.muro_melee(amount, dist, w, b);
+        }
+    }
+
+    /// His shield's course (decaying, disabled, regenerating, or up) and
+    /// his timers: how much of it shows (0–1).
+    fn muro_shield(&mut self) -> f32 {
         let m = self.muro();
-        // His shield.
         if m.total_damage > 0 {
             if m.damage_decay > UPDATE {
                 m.damage_decay -= UPDATE;
@@ -1015,47 +1036,57 @@ impl Agent {
         tick(&mut m.beam_maximum);
         tick(&mut m.beam_continue);
         tick(&mut m.beam_disable);
-        self.set_super = Some(amount);
+        amount
+    }
+
+    /// The thunderbolt from afar: on while the target is far or in sight,
+    /// for so long at most, off a while once close or hurt enough; standing
+    /// still, it starts the clip (dropping his shield).
+    fn muro_thunderbolt(&mut self, dist: f32, have_los: bool, w: &mut [f32; 7], b: Body) {
+        use pm::*;
         let m = self.muro();
-        if behavior == "mutantMuroThunderbolt" {
-            if b.fallen {
-                w[GETUP] = 1.0;
-                return;
-            }
-            let enable = dist > MM_ZEUS_TARGET_DISTANCE || have_los;
-            let disable = dist < MM_ZEUS_DISABLE_DISTANCE || m.total_damage > MM_DAMAGE_STOP_ZEUS;
-            if disable {
-                m.beam_disable = MM_ZEUS_DISABLE;
-            } else if enable {
-                m.beam_continue = MM_ZEUS_CONTINUE;
-            }
-            if m.beam_maximum == 0 || m.beam_continue == 0 || m.beam_disable > 0 {
-                if m.beam_maximum == 0 && m.beam_continue > 0 && m.beam_disable == 0 {
-                    // Out of it by running too long: not again at once.
-                    m.beam_disable = MM_ZEUS_DISABLE;
-                }
-                m.beam_maximum = MM_ZEUS_MAXIMUM;
-                m.beam_continue = 0;
-                m.total_damage = 0;
-                m.damage_decay = 0;
-                w[ADVANCE] = 1.0;
-                return;
-            }
-            w[HOLD] = 1.0;
-            if b.queued == ty::MURO_THUNDERBOLT
-                || (!b.standing_still && b.anim_type != ty::MURO_THUNDERBOLT)
-            {
-                return;
-            }
-            if !b.has_thunderbolt {
-                m.beam_disable = MM_ZEUS_DISABLE;
-                return;
-            }
-            m.disable_shield(MM_SHIELD_ZEUS_DECAY, MM_SHIELD_ZEUS_DISABLE);
-            self.fight_mode = true;
-            self.anim_request = Some((ty::MURO_THUNDERBOLT, false));
+        if b.fallen {
+            w[GETUP] = 1.0;
             return;
         }
+        let enable = dist > MM_ZEUS_TARGET_DISTANCE || have_los;
+        let disable = dist < MM_ZEUS_DISABLE_DISTANCE || m.total_damage > MM_DAMAGE_STOP_ZEUS;
+        if disable {
+            m.beam_disable = MM_ZEUS_DISABLE;
+        } else if enable {
+            m.beam_continue = MM_ZEUS_CONTINUE;
+        }
+        if m.beam_maximum == 0 || m.beam_continue == 0 || m.beam_disable > 0 {
+            if m.beam_maximum == 0 && m.beam_continue > 0 && m.beam_disable == 0 {
+                // Out of it by running too long: not again at once.
+                m.beam_disable = MM_ZEUS_DISABLE;
+            }
+            m.beam_maximum = MM_ZEUS_MAXIMUM;
+            m.beam_continue = 0;
+            m.total_damage = 0;
+            m.damage_decay = 0;
+            w[ADVANCE] = 1.0;
+            return;
+        }
+        w[HOLD] = 1.0;
+        if b.queued == ty::MURO_THUNDERBOLT
+            || (!b.standing_still && b.anim_type != ty::MURO_THUNDERBOLT)
+        {
+            return;
+        }
+        if !b.has_thunderbolt {
+            m.beam_disable = MM_ZEUS_DISABLE;
+            return;
+        }
+        m.disable_shield(MM_SHIELD_ZEUS_DECAY, MM_SHIELD_ZEUS_DISABLE);
+        self.fight_mode = true;
+        self.anim_request = Some((ty::MURO_THUNDERBOLT, false));
+    }
+
+    /// Melee — turtling when hurt close in without his shield.
+    fn muro_melee(&mut self, amount: f32, dist: f32, w: &mut [f32; 7], b: Body) {
+        use pm::*;
+        let m = self.muro();
         m.beam_maximum = MM_ZEUS_MAXIMUM;
         m.beam_continue = 0;
         if amount > 0.5 {
