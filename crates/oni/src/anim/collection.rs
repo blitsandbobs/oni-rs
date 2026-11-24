@@ -74,9 +74,6 @@ pub struct AnimCollection {
 }
 
 impl AnimCollection {
-    /// Loads collection `name` from `<anim_dir>/collections/<name>.json`,
-    /// following its `recursive` parents, and every clip it references from
-    /// `<anim_dir>/<clip>.glb`.
     /// A collection of just one clip (`anim_dir/<name>.glb`) — a clip a
     /// script plays by name that no collection lists.
     pub fn single(anim_dir: &Path, name: &str) -> io::Result<Self> {
@@ -94,101 +91,13 @@ impl AnimCollection {
         })
     }
 
+    /// Loads collection `name` from `<anim_dir>/collections/<name>.json`,
+    /// following its `recursive` parents, and every clip it references from
+    /// `<anim_dir>/<clip>.glb`.
     pub fn load(anim_dir: &Path, name: &str, level: u16) -> io::Result<Self> {
-        // Read the chain of collection documents, root first.
-        let mut docs: Vec<Vec<(String, u32)>> = Vec::new();
-        let mut cur = Some(name.to_string());
-        let mut seen = HashSet::new();
-        while let Some(n) = cur.take() {
-            if !seen.insert(n.clone()) {
-                break; // cycle guard
-            }
-            let path = anim_dir.join("collections").join(format!("{n}.json"));
-            let text = std::fs::read_to_string(&path)?;
-            let doc: AnimationCollectionFile = serde_json::from_str(&text)
-                .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
-            docs.push(
-                doc.entries
-                    .into_iter()
-                    .map(|e| (e.anim, u32::from(e.weight)))
-                    .collect(),
-            );
-            cur = doc.recursive;
-        }
-
-        // Load each referenced clip once.
-        let mut entries: Vec<Entry> = Vec::new();
-        let mut by_name: HashMap<String, usize> = HashMap::new();
-        let mut doc_parts: Vec<Vec<(usize, u32)>> = Vec::new();
-        for doc in &docs {
-            let mut parts = Vec::new();
-            for (anim, weight) in doc {
-                let idx = match by_name.get(anim) {
-                    Some(&i) => i,
-                    None => {
-                        let Ok(clip) = skel::load_clip(&anim_dir.join(format!("{anim}.glb")))
-                        else {
-                            continue; // a clip the converter could not export
-                        };
-                        entries.push(Entry {
-                            name: anim.clone(),
-                            clip,
-                            direct: Vec::new(),
-                        });
-                        by_name.insert(anim.clone(), entries.len() - 1);
-                        entries.len() - 1
-                    }
-                };
-                parts.push((idx, *weight));
-            }
-            doc_parts.push(parts);
-        }
-        for e in &mut entries {
-            e.direct = e
-                .clip
-                .direct
-                .iter()
-                .filter_map(|n| by_name.get(n).copied())
-                .collect();
-        }
-
-        // Build the chain: each collection, then (if any) its shortcut entries.
-        let mut links: Vec<Link> = Vec::new();
-        for parts in &doc_parts {
-            let own: Vec<Part> = parts
-                .iter()
-                .map(|&(clip, weight)| Part {
-                    weight,
-                    from_state: entries[clip].clip.from_state,
-                    clip,
-                })
-                .collect();
-            let shortcuts: Vec<Part> = parts
-                .iter()
-                .flat_map(|&(clip, _)| {
-                    entries[clip].clip.shortcuts.iter().map(move |s| Part {
-                        weight: 100,
-                        from_state: s.state,
-                        clip,
-                    })
-                })
-                .collect();
-            links.push(Link {
-                parts: own,
-                next: None,
-            });
-            if !shortcuts.is_empty() {
-                links.push(Link {
-                    parts: shortcuts,
-                    next: None,
-                });
-            }
-        }
-        let n = links.len();
-        for (i, link) in links.iter_mut().enumerate() {
-            link.next = (i + 1 < n).then_some(i + 1);
-        }
-
+        let docs = read_chain(anim_dir, name)?;
+        let (entries, doc_parts) = load_clips(anim_dir, &docs);
+        let links = build_links(&entries, &doc_parts);
         let mut coll = AnimCollection {
             entries,
             links,
@@ -404,6 +313,115 @@ impl AnimCollection {
             self.entries[from].clip.soft_pause
         }
     }
+}
+
+/// The chain of collection documents from `name`, root first (following
+/// each one's `recursive` parent): each one's clips, by name, and weights.
+fn read_chain(anim_dir: &Path, name: &str) -> io::Result<Vec<Vec<(String, u32)>>> {
+    let mut docs = Vec::new();
+    let mut cur = Some(name.to_string());
+    let mut seen = HashSet::new();
+    while let Some(n) = cur.take() {
+        if !seen.insert(n.clone()) {
+            break; // cycle guard
+        }
+        let path = anim_dir.join("collections").join(format!("{n}.json"));
+        let text = std::fs::read_to_string(&path)?;
+        let doc: AnimationCollectionFile = serde_json::from_str(&text)
+            .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
+        docs.push(
+            doc.entries
+                .into_iter()
+                .map(|e| (e.anim, u32::from(e.weight)))
+                .collect(),
+        );
+        cur = doc.recursive;
+    }
+    Ok(docs)
+}
+
+/// Loads each clip the documents name, once (skipping those the converter
+/// could not export), with their direct follow-ups resolved; and each
+/// document's clips as (entry index, weight).
+fn load_clips(
+    anim_dir: &Path,
+    docs: &[Vec<(String, u32)>],
+) -> (Vec<Entry>, Vec<Vec<(usize, u32)>>) {
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut by_name: HashMap<String, usize> = HashMap::new();
+    let mut doc_parts = Vec::new();
+    for doc in docs {
+        let mut parts = Vec::new();
+        for (anim, weight) in doc {
+            let idx = match by_name.get(anim) {
+                Some(&i) => i,
+                None => {
+                    let Ok(clip) = skel::load_clip(&anim_dir.join(format!("{anim}.glb"))) else {
+                        continue; // a clip the converter could not export
+                    };
+                    entries.push(Entry {
+                        name: anim.clone(),
+                        clip,
+                        direct: Vec::new(),
+                    });
+                    by_name.insert(anim.clone(), entries.len() - 1);
+                    entries.len() - 1
+                }
+            };
+            parts.push((idx, *weight));
+        }
+        doc_parts.push(parts);
+    }
+    for e in &mut entries {
+        e.direct = e
+            .clip
+            .direct
+            .iter()
+            .filter_map(|n| by_name.get(n).copied())
+            .collect();
+    }
+    (entries, doc_parts)
+}
+
+/// The lookup chain: each document's clips, then (if any) their shortcut
+/// entries, each link leading to the next.
+fn build_links(entries: &[Entry], doc_parts: &[Vec<(usize, u32)>]) -> Vec<Link> {
+    let mut links: Vec<Link> = Vec::new();
+    for parts in doc_parts {
+        let own: Vec<Part> = parts
+            .iter()
+            .map(|&(clip, weight)| Part {
+                weight,
+                from_state: entries[clip].clip.from_state,
+                clip,
+            })
+            .collect();
+        let shortcuts: Vec<Part> = parts
+            .iter()
+            .flat_map(|&(clip, _)| {
+                entries[clip].clip.shortcuts.iter().map(move |s| Part {
+                    weight: 100,
+                    from_state: s.state,
+                    clip,
+                })
+            })
+            .collect();
+        links.push(Link {
+            parts: own,
+            next: None,
+        });
+        if !shortcuts.is_empty() {
+            links.push(Link {
+                parts: shortcuts,
+                next: None,
+            });
+        }
+    }
+    let n = links.len();
+    for (i, link) in links.iter_mut().enumerate() {
+        link.next = (i + 1 < n).then_some(i + 1);
+    }
+    links
 }
 
 /// The blend length when clip `a` runs out into clip `b` (`direct`: `b` is

@@ -530,69 +530,11 @@ pub fn load_character(path: &Path) -> io::Result<Character> {
 pub fn load_clip(path: &Path) -> io::Result<Clip> {
     let bytes = std::fs::read(path)?;
     let (json, bin) = gltf::glb_json_bin(&bytes)?;
-    let nodes = json["nodes"].as_array().cloned().unwrap_or_default();
     let anim = &json["animations"][0];
-    let samplers = anim["samplers"].as_array().cloned().unwrap_or_default();
-
-    let mut channels = Vec::new();
-    let mut duration = 0.0f32;
-    for ch in anim["channels"].as_array().cloned().unwrap_or_default() {
-        if ch["target"]["path"].as_str() != Some("rotation") {
-            continue;
-        }
-        let node = gltf::index(&ch["target"]["node"], "channel's node")?;
-        let bone_name = nodes
-            .get(node)
-            .and_then(|n| n["name"].as_str())
-            .unwrap_or("")
-            .to_string();
-        let s = samplers
-            .get(gltf::index(&ch["sampler"], "channel's sampler")?)
-            .ok_or_else(|| gltf::bad("sampler past the samplers"))?;
-        let times = gltf::read_floats(&json, bin, gltf::index(&s["input"], "sampler's input")?)?;
-        let rot = gltf::read_floats(&json, bin, gltf::index(&s["output"], "sampler's output")?)?;
-        let rotations: Vec<Quat> = rot
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|q| Quat::from_xyzw(q[0], q[1], q[2], q[3]))
-            .collect();
-        if let Some(&t) = times.last() {
-            duration = duration.max(t);
-        }
-        channels.push(Channel {
-            bone_name,
-            times,
-            rotations,
-        });
-    }
+    let (channels, duration) = read_channels(&json, bin, anim)?;
     // The clip's metadata (`oni_schema::files::ClipExtras`; none: every
     // default).
     let ex: ClipExtras = serde_json::from_value(anim["extras"].clone()).unwrap_or_default();
-    // Enumerations are names (`oni-schema`).
-    let named = |v: &str, table: &[&str]| sc::value(table, v).unwrap_or(0);
-    let named_bits = |v: &[String], table: &[&str]| sc::bits(table, v.iter().map(String::as_str));
-    let opt_named =
-        |v: &Option<String>, table: &[&str]| v.as_deref().map_or(0, |v| named(v, table));
-
-    // Attack hit windows.
-    let attacks: Vec<Attack> = ex
-        .attacks
-        .iter()
-        .map(|a| Attack {
-            damage: a.damage,
-            knockback: a.knockback,
-            first_damage_frame: a.damage_window.start,
-            last_damage_frame: a.damage_window.end,
-            damage_animation: opt_named(&a.reaction, &sc::ANIM_TYPES),
-            hit_stun: a.hit_stun.unwrap_or(0),
-            block_stun: a.block_stun.unwrap_or(0),
-            stagger: a.stagger.unwrap_or(0),
-            precedence: a.precedence,
-            damage_bits: named_bits(&a.striking_parts, &sc::BODY_PARTS),
-            flags: named_bits(&a.flags, &sc::ATTACK_FLAGS),
-        })
-        .collect();
 
     // Absent: never atomic (start > end). Present without an end: to the end.
     let (atomic_start, atomic_end) = match &ex.atomic {
@@ -616,7 +558,7 @@ pub fn load_clip(path: &Path) -> io::Result<Clip> {
         move_direction: opt_named(&ex.move_direction, &sc::DIRECTIONS),
         end_interpolation: ex.end_blend.unwrap_or(0),
         max_interpolation: ex.max_blend_in.unwrap_or(u16::MAX),
-        attacks,
+        attacks: ex.attacks.iter().map(Attack::from).collect(),
         particles: ex
             .particles
             .iter()
@@ -653,41 +595,7 @@ pub fn load_clip(path: &Path) -> io::Result<Clip> {
             range: t.range,
             target_anim_type: named(&t.target_anim_type, &sc::ANIM_TYPES),
         }),
-        reach: ex.reach.as_ref().map(|r| {
-            let bound = |b: &files::StrikeBound| StrikeBound {
-                tick: b.tick,
-                offset: b.offset,
-                height: b.height,
-                distance: b.distance,
-                min_height: b.min_height,
-                max_height: b.max_height,
-                angle: b.angle,
-            };
-            let mut spokes = [0.0; 36];
-            for (s, v) in spokes.iter_mut().zip(&r.spokes) {
-                *s = *v;
-            }
-            Reach {
-                max_distance: r.max_distance,
-                min_height: r.min_height,
-                max_height: r.max_height,
-                spokes,
-                first: bound(&r.first),
-                farthest: bound(&r.farthest),
-                direction: named(&r.direction, &sc::DIRECTIONS),
-                strikes: r
-                    .strikes
-                    .iter()
-                    .map(|s| Strike {
-                        tick: s.tick,
-                        angle: s.angle,
-                        distance: s.distance,
-                        min_height: s.min_height,
-                        max_height: s.max_height,
-                    })
-                    .collect(),
-            }
-        }),
+        reach: ex.reach.as_ref().map(Reach::from),
         body: ex.body_track.clone(),
         footsteps: ex.footsteps.clone(),
         footstep_kinds: ex.footstep_kinds.clone().unwrap_or_default(),
@@ -704,4 +612,127 @@ pub fn load_clip(path: &Path) -> io::Result<Clip> {
             .collect(),
         self_damage: ex.self_damage.iter().map(|d| (d.tick, d.damage)).collect(),
     })
+}
+
+/// The clip's rotation tracks, each bound to its bone by name, and how long
+/// the longest runs.
+fn read_channels(
+    json: &serde_json::Value,
+    bin: &[u8],
+    anim: &serde_json::Value,
+) -> io::Result<(Vec<Channel>, f32)> {
+    let nodes = json["nodes"].as_array().cloned().unwrap_or_default();
+    let samplers = anim["samplers"].as_array().cloned().unwrap_or_default();
+    let mut channels = Vec::new();
+    let mut duration = 0.0f32;
+    for ch in anim["channels"].as_array().cloned().unwrap_or_default() {
+        if ch["target"]["path"].as_str() != Some("rotation") {
+            continue;
+        }
+        let node = gltf::index(&ch["target"]["node"], "channel's node")?;
+        let bone_name = nodes
+            .get(node)
+            .and_then(|n| n["name"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let s = samplers
+            .get(gltf::index(&ch["sampler"], "channel's sampler")?)
+            .ok_or_else(|| gltf::bad("sampler past the samplers"))?;
+        let times = gltf::read_floats(json, bin, gltf::index(&s["input"], "sampler's input")?)?;
+        let rot = gltf::read_floats(json, bin, gltf::index(&s["output"], "sampler's output")?)?;
+        let rotations: Vec<Quat> = rot
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|q| Quat::from_xyzw(q[0], q[1], q[2], q[3]))
+            .collect();
+        if let Some(&t) = times.last() {
+            duration = duration.max(t);
+        }
+        channels.push(Channel {
+            bone_name,
+            times,
+            rotations,
+        });
+    }
+    Ok((channels, duration))
+}
+
+// The clip metadata's enumerations are names (`oni-schema`'s tables).
+
+/// `v`'s value in `table` (0 if unknown).
+fn named(v: &str, table: &[&str]) -> u16 {
+    sc::value(table, v).unwrap_or(0)
+}
+
+/// The bits of the names `v` in `table`.
+fn named_bits(v: &[String], table: &[&str]) -> u32 {
+    sc::bits(table, v.iter().map(String::as_str))
+}
+
+/// [`named`], 0 when absent.
+fn opt_named(v: &Option<String>, table: &[&str]) -> u16 {
+    v.as_deref().map_or(0, |v| named(v, table))
+}
+
+impl From<&files::ClipAttack> for Attack {
+    /// An attack's hit window.
+    fn from(a: &files::ClipAttack) -> Attack {
+        Attack {
+            damage: a.damage,
+            knockback: a.knockback,
+            first_damage_frame: a.damage_window.start,
+            last_damage_frame: a.damage_window.end,
+            damage_animation: opt_named(&a.reaction, &sc::ANIM_TYPES),
+            hit_stun: a.hit_stun.unwrap_or(0),
+            block_stun: a.block_stun.unwrap_or(0),
+            stagger: a.stagger.unwrap_or(0),
+            precedence: a.precedence,
+            damage_bits: named_bits(&a.striking_parts, &sc::BODY_PARTS),
+            flags: named_bits(&a.flags, &sc::ATTACK_FLAGS),
+        }
+    }
+}
+
+impl From<&files::ClipReach> for Reach {
+    fn from(r: &files::ClipReach) -> Reach {
+        let mut spokes = [0.0; 36];
+        for (s, v) in spokes.iter_mut().zip(&r.spokes) {
+            *s = *v;
+        }
+        Reach {
+            max_distance: r.max_distance,
+            min_height: r.min_height,
+            max_height: r.max_height,
+            spokes,
+            first: StrikeBound::from(&r.first),
+            farthest: StrikeBound::from(&r.farthest),
+            direction: named(&r.direction, &sc::DIRECTIONS),
+            strikes: r
+                .strikes
+                .iter()
+                .map(|s| Strike {
+                    tick: s.tick,
+                    angle: s.angle,
+                    distance: s.distance,
+                    min_height: s.min_height,
+                    max_height: s.max_height,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<&files::StrikeBound> for StrikeBound {
+    fn from(b: &files::StrikeBound) -> StrikeBound {
+        StrikeBound {
+            tick: b.tick,
+            offset: b.offset,
+            height: b.height,
+            distance: b.distance,
+            min_height: b.min_height,
+            max_height: b.max_height,
+            angle: b.angle,
+        }
+    }
 }
