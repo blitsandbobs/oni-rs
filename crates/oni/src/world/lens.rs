@@ -22,7 +22,8 @@ use std::collections::HashMap;
 use glam::Vec3;
 
 use super::World;
-use crate::particles::{class, Handle};
+use crate::particles::class::{self, FlareFade};
+use crate::particles::Handle;
 use crate::world::quads::flag;
 
 /// A lens flare's fade: its state, and how opaque it is.
@@ -92,7 +93,7 @@ impl LensState {
 }
 
 /// A flare to test: its particle, point, tolerance and fade frames.
-type Flare = (Handle, Vec3, f32, Option<(u16, u16)>);
+type Flare = (Handle, Vec3, f32, Option<FlareFade>);
 
 /// The test starts this far in front of the camera (its near plane, at
 /// least 5).
@@ -168,7 +169,7 @@ impl World {
             let seen = self.lens_visible(at, tol, &bodies);
             let mut state = self.lens.get(&h).map_or(LensState::Unset, |s| s.state);
             let alpha = match fade {
-                Some((fi, fo)) => state.step(seen, 1, fi, fo),
+                Some(f) => state.step(seen, 1, f.in_frames, f.out_frames),
                 None => f32::from(u8::from(seen)),
             };
             next.insert(

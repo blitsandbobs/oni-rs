@@ -220,7 +220,7 @@ impl System {
             count += 1;
         }
         // Emitting toward attractors: the parent's candidates.
-        let wants_targets = def.direction.0 == Direction::Attractor
+        let wants_targets = def.direction.kind == Direction::Attractor
             || cc
                 .attractor
                 .as_ref()
@@ -273,12 +273,14 @@ impl System {
 
     /// Position parameter `k`, evaluated now (0 if it won't).
     fn position_param(&mut self, b: &Burst, k: usize) -> f32 {
-        self.eval_f(&b.def.position.1[k], &b.vars).unwrap_or(0.0)
+        self.eval_f(&b.def.position.values[k], &b.vars)
+            .unwrap_or(0.0)
     }
 
     /// Direction parameter `k`, evaluated now (0 if it won't).
     fn direction_param(&mut self, b: &Burst, k: usize) -> f32 {
-        self.eval_f(&b.def.direction.1[k], &b.vars).unwrap_or(0.0)
+        self.eval_f(&b.def.direction.values[k], &b.vars)
+            .unwrap_or(0.0)
     }
 
     /// On the owner's body (`P3cEmitterPosition_BodySurface` / `BodyBones`):
@@ -290,7 +292,7 @@ impl System {
         parent: &Particle,
         host: &mut dyn Host,
     ) -> Option<BodyPoint> {
-        let kind = b.def.position.0;
+        let kind = b.def.position.kind;
         if !matches!(kind, Position::BodySurface | Position::BodyBones) {
             return None;
         }
@@ -298,7 +300,8 @@ impl System {
             b.pc.has(cflag::OWNER)
                 .then(|| super::owner::character(parent.owner))
                 .flatten();
-        let (Some(who), Some(radius)) = (who, self.eval_f(&b.def.position.1[0], &b.vars)) else {
+        let (Some(who), Some(radius)) = (who, self.eval_f(&b.def.position.values[0], &b.vars))
+        else {
             return None;
         };
         let r = [self.random(), self.random(), self.random()];
@@ -309,7 +312,7 @@ impl System {
     /// kind; and the random fraction a stratified speed follows, if the
     /// kind draws one.
     fn start_offset(&mut self, b: &Burst) -> (Vec3, Option<f32>) {
-        let kind = b.def.position.0;
+        let kind = b.def.position.kind;
         match kind {
             Position::Point | Position::BodySurface | Position::BodyBones => (Vec3::ZERO, None),
             Position::Line => {
@@ -362,7 +365,7 @@ impl System {
         target: Option<usize>,
         host: &mut dyn Host,
     ) -> (Vec3, bool, Option<f32>) {
-        match b.def.direction.0 {
+        match b.def.direction.kind {
             Direction::Straight => (Vec3::Y, false, None),
             Direction::Random => (self.random_unit(), false, None),
             Direction::Cone => {
@@ -410,10 +413,10 @@ impl System {
     /// The speed a particle starts at: the emitter's, or (stratified) the
     /// way between its two by the fraction the position or direction drew.
     fn start_speed(&mut self, b: &Burst, char_value: Option<f32>) -> f32 {
-        let (stratified, sv) = &b.def.speed;
-        let v1 = self.eval_f(&sv[0], &b.vars).unwrap_or(0.0);
-        if *stratified {
-            let v2 = self.eval_f(&sv[1], &b.vars).unwrap_or(0.0);
+        let speed = &b.def.speed;
+        let v1 = self.eval_f(&speed.values[0], &b.vars).unwrap_or(0.0);
+        if speed.stratified {
+            let v2 = self.eval_f(&speed.values[1], &b.vars).unwrap_or(0.0);
             v1 + char_value.unwrap_or(0.0) * (v2 - v1)
         } else {
             v1

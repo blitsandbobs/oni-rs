@@ -1022,7 +1022,7 @@ impl System {
             return None;
         }
         let soon = cur + 0.01 / HZ;
-        let (rate, vals) = &def.rate;
+        let (rate, vals) = (&def.rate.kind, &def.rate.values);
         let mut last = st.last_time;
         // Not fired yet: at once — but a random or attractor emitter counts
         // from time 0 instead (`P3iCheckEmitter`), so its first is already

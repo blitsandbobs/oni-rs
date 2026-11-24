@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::particles::class::{cflag, Link, Value};
+use crate::particles::class::{cflag, EdgeFade, Link, Value};
 use glam::{Mat3, Mat4, Quat, Vec3};
 
 use super::magic::{INVIS_AURA, PARTS, SHELL_SCALE};
@@ -663,7 +663,7 @@ impl Contrails<'_> {
             .position(|(k, e)| e.link == Link::LastEmission(k))?;
         let st = p.emitters.get(k)?;
         let l = st.last.and_then(|h| self.live(h))?;
-        let interval = read(&c.emitters[k].rate.1[0], &p.vars).unwrap_or(1.0);
+        let interval = read(&c.emitters[k].rate.values[0], &p.vars).unwrap_or(1.0);
         let since = (p.time - st.last_time) as f32;
         let v = if since < 0.0 {
             1.0
@@ -685,7 +685,7 @@ impl Contrails<'_> {
         } else {
             read(&c.alpha, &p.vars).unwrap_or(1.0).clamp(0.0, 1.0)
         };
-        if let Some((lo, hi)) = c.edge_fade {
+        if let Some(EdgeFade { min: lo, max: hi }) = c.edge_fade {
             let edge = 1.0
                 - along
                     .normalize_or_zero()

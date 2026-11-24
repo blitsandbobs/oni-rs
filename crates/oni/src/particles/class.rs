@@ -376,6 +376,19 @@ pub enum Orient {
     AwayFromEmitter,
 }
 
+/// One of an emitter's settings: its kind, and the values that kind reads.
+pub struct Setting<K, const N: usize> {
+    pub kind: K,
+    pub values: [Value; N],
+}
+
+/// An emitter's speed: uniform (between its values at random) or
+/// stratified (by the fraction its position or direction drew).
+pub struct Speed {
+    pub stratified: bool,
+    pub values: [Value; 3],
+}
+
 pub struct Emitter {
     pub class: Option<ClassId>,
     pub flags: u32,
@@ -383,11 +396,10 @@ pub struct Emitter {
     pub chance: u16,
     pub burst: f32,
     pub link: Link,
-    pub rate: (Rate, [Value; 2]),
-    pub position: (Position, [Value; 3]),
-    pub direction: (Direction, [Value; 3]),
-    /// Uniform (false) or stratified (true), and its values.
-    pub speed: (bool, [Value; 3]),
+    pub rate: Setting<Rate, 2>,
+    pub position: Setting<Position, 3>,
+    pub direction: Setting<Direction, 3>,
+    pub speed: Speed,
     pub orient_dir: Orient,
     pub orient_up: Orient,
 }
@@ -450,13 +462,28 @@ const CLASS_FLAGS: [(&str, u32); 23] = [
     ("decalCullBackfacing", cflag::DECAL_CULL_BACKFACING),
 ];
 
+/// The frames a lens flare fades in and out over.
+#[derive(Clone, Copy, Debug)]
+pub struct FlareFade {
+    pub in_frames: u16,
+    pub out_frames: u16,
+}
+
+/// A contrail's edge fade: edge-on below `min` it is gone, up to `max` it
+/// fades in.
+#[derive(Clone, Copy, Debug)]
+pub struct EdgeFade {
+    pub min: f32,
+    pub max: f32,
+}
+
 /// How a lens flare is seen (`P3tAppearance`): how far behind something
 /// its point still counts as seen, and — with lens frames — the frames it
 /// fades in and out over (else it just shows or not).
 #[derive(Clone, Debug)]
 pub struct Lens {
     pub dist: Value,
-    pub fade: Option<(u16, u16)>,
+    pub fade: Option<FlareFade>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -561,7 +588,7 @@ pub struct Class {
     pub lens: Option<Lens>,
     /// A contrail's edge fade (`P3cParticleClassFlag2_Appearance_EdgeFade`):
     /// edge-on below the first it is gone, up to the second it fades in.
-    pub edge_fade: Option<(f32, f32)>,
+    pub edge_fade: Option<EdgeFade>,
     /// The longest contrail link drawn (`max_contrail`; 0: any).
     pub max_contrail: f32,
     /// Drawn as the contrail to its own latest emission
@@ -678,17 +705,85 @@ fn orient(s: &str) -> Orient {
 
 fn class(name: &str, c: &files::ParticleClass, by_name: &HashMap<String, ClassId>) -> Class {
     let has = |list: &[String], n: &str| list.iter().any(|x| x == n);
+    let vars = variables(c);
+    let actions = c.actions.iter().map(|x| action(x, &vars)).collect();
+    let events = std::array::from_fn(|e| {
+        let r = c.events.get(EVENT_NAMES[e]).copied().unwrap_or([0, 0]);
+        usize::from(r[0])..usize::from(r[1])
+    });
+    let emitters = c
+        .emitters
+        .iter()
+        .map(|e| emitter(e, &vars, by_name))
+        .collect();
+    let attractor = c.attractor.as_ref().map(|a| attractor(a, &vars));
+    let collision_radius = match value(c.collision_radius.as_ref(), &vars) {
+        Value::Float(r) if r > 0.0 => r,
+        _ => 0.0,
+    };
+    let a = &c.appearance;
+    Class {
+        name: name.to_string(),
+        flags: class_flags(c),
+        action_mask: c.action_mask.unwrap_or(0),
+        lifetime: value(c.lifetime.as_ref(), &vars),
+        collision_radius,
+        dodge_radius: c.dodge_radius.unwrap_or(0.0),
+        alert_radius: c.alert_radius.unwrap_or(0.0),
+        flyby: c
+            .flyby_sound
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(Rc::from),
+        scale: value(a.scale.as_ref(), &vars),
+        y_scale: has(&c.flags, "separateYScale").then(|| value(a.y_scale.as_ref(), &vars)),
+        sprite_type: SpriteType::from_data(u64::from(c.sprite_type.unwrap_or(0))),
+        rotation: value(a.rotation.as_ref(), &vars),
+        alpha: value(a.alpha.as_ref(), &vars),
+        tint: value(a.tint.as_ref(), &vars),
+        instance: a.instance.clone().unwrap_or_default(),
+        max_decals: a.max_decals.unwrap_or(100),
+        decal_fade_frames: a.decal_fade_frames.unwrap_or(60),
+        decal_wrap: value(a.decal_wrap.as_ref(), &vars),
+        lens: has(&c.flags2, "lensFlare").then(|| Lens {
+            dist: value(a.lensflare_dist.as_ref(), &vars),
+            fade: has(&c.flags, "hasLensFrames").then(|| FlareFade {
+                in_frames: a.lens_in_frames.unwrap_or(0).max(1),
+                out_frames: a.lens_out_frames.unwrap_or(0).max(1),
+            }),
+        }),
+        edge_fade: has(&c.flags2, "edgeFade").then(|| EdgeFade {
+            min: number(a.edge_fade_min.as_ref()),
+            max: number(a.edge_fade_max.as_ref()),
+        }),
+        max_contrail: number(a.max_contrail.as_ref()),
+        contrail_emitter: has(&c.flags2, "contrailEmitter"),
+        attractor,
+        vars,
+        actions,
+        events,
+        emitters,
+    }
+}
+
+/// A class's flag bits (both lists'); decals are always decorative
+/// (`P3.c`'s class load).
+fn class_flags(c: &files::ParticleClass) -> u32 {
     let mut flags = 0;
     for n in c.flags.iter().chain(&c.flags2) {
         if let Some((_, b)) = CLASS_FLAGS.iter().find(|(k, _)| k == n) {
             flags |= b;
         }
     }
-    // Decals are always decorative (`P3.c`'s class load).
     if flags & cflag::DECAL != 0 {
         flags |= cflag::DECORATIVE;
     }
-    // Variables first: values refer to them by name.
+    flags
+}
+
+/// A class's variables: named first, since their starting values may
+/// refer to them by name.
+fn variables(c: &files::ParticleClass) -> Vec<VarDef> {
     let mut vars: Vec<VarDef> = c
         .variables
         .iter()
@@ -712,93 +807,95 @@ fn class(name: &str, c: &files::ParticleClass, by_name: &HashMap<String, ClassId
     for (v, i) in vars.iter_mut().zip(inits) {
         v.init = i;
     }
-    let actions = c
-        .actions
+    vars
+}
+
+/// An action, its variables resolved to the class's slots.
+fn action(x: &files::ParticleAction, vars: &[VarDef]) -> Action {
+    let mut slot = [None; 8];
+    for (k, v) in x.vars.iter().take(8).enumerate() {
+        slot[k] = v
+            .as_ref()
+            .and_then(|n| vars.iter().position(|d| &d.name == n));
+    }
+    Action {
+        kind: x.kind.name().map_or(Kind::Other, Kind::from_name),
+        vars: slot,
+        params: x.params.iter().map(|v| value(v.as_ref(), vars)).collect(),
+    }
+}
+
+fn emitter(
+    e: &files::ParticleEmitter,
+    vars: &[VarDef],
+    by_name: &HashMap<String, ClassId>,
+) -> Emitter {
+    let flags = e
+        .flags
         .iter()
-        .map(|x| {
-            let mut slot = [None; 8];
-            for (k, v) in x.vars.iter().take(8).enumerate() {
-                slot[k] = v
-                    .as_ref()
-                    .and_then(|n| vars.iter().position(|d| &d.name == n));
+        .filter_map(|n| EMITTER_FLAGS.iter().position(|k| k == n))
+        .fold(0, |acc, b| acc | 1 << b);
+    let ty = |s: &files::EmitterSpec| s.kind.name().unwrap_or("").to_string();
+    Emitter {
+        class: by_name.get(&e.class).copied(),
+        flags,
+        limit: e.limit,
+        chance: e.chance,
+        burst: e.burst,
+        link: match e.link.name().unwrap_or("none") {
+            "emitter" => Link::Emitter,
+            "ourLink" => Link::Inherited,
+            s if s.starts_with("lastEmission") => {
+                Link::LastEmission(s.trim_start_matches("lastEmission").parse().unwrap_or(0))
             }
-            Action {
-                kind: x.kind.name().map_or(Kind::Other, Kind::from_name),
-                vars: slot,
-                params: x.params.iter().map(|v| value(v.as_ref(), &vars)).collect(),
-            }
-        })
-        .collect();
-    let events = std::array::from_fn(|e| {
-        let r = c.events.get(EVENT_NAMES[e]).copied().unwrap_or([0, 0]);
-        usize::from(r[0])..usize::from(r[1])
-    });
-    let emitters = c
-        .emitters
-        .iter()
-        .map(|e| {
-            let fl = e
-                .flags
-                .iter()
-                .filter_map(|n| EMITTER_FLAGS.iter().position(|k| k == n))
-                .fold(0, |acc, b| acc | 1 << b);
-            let ty = |s: &files::EmitterSpec| s.kind.name().unwrap_or("").to_string();
-            Emitter {
-                class: by_name.get(&e.class).copied(),
-                flags: fl,
-                limit: e.limit,
-                chance: e.chance,
-                burst: e.burst,
-                link: match e.link.name().unwrap_or("none") {
-                    "emitter" => Link::Emitter,
-                    "ourLink" => Link::Inherited,
-                    s if s.starts_with("lastEmission") => Link::LastEmission(
-                        s.trim_start_matches("lastEmission").parse().unwrap_or(0),
-                    ),
-                    _ => Link::None,
-                },
-                rate: (
-                    match ty(&e.rate).as_str() {
-                        "random" => Rate::Random,
-                        "instant" => Rate::Instant,
-                        "distance" => Rate::Distance,
-                        "attractor" => Rate::Attractor,
-                        _ => Rate::Continuous,
-                    },
-                    values(&e.rate.values, &vars),
-                ),
-                position: (
-                    match ty(&e.position).as_str() {
-                        "line" => Position::Line,
-                        "circle" => Position::Circle,
-                        "sphere" => Position::Sphere,
-                        "offset" => Position::Offset,
-                        "cylinder" => Position::Cylinder,
-                        "bodySurface" => Position::BodySurface,
-                        "bodyBones" => Position::BodyBones,
-                        _ => Position::Point,
-                    },
-                    values(&e.position.values, &vars),
-                ),
-                direction: (
-                    match ty(&e.direction).as_str() {
-                        "random" => Direction::Random,
-                        "cone" => Direction::Cone,
-                        "ring" => Direction::Ring,
-                        "offset" => Direction::Offset,
-                        "inaccurate" => Direction::Inaccurate,
-                        "attractor" => Direction::Attractor,
-                        _ => Direction::Straight,
-                    },
-                    values(&e.direction.values, &vars),
-                ),
-                speed: (ty(&e.speed) == "stratified", values(&e.speed.values, &vars)),
-                orient_dir: orient(e.orient_dir.name().unwrap_or("parentPosY")),
-                orient_up: orient(e.orient_up.name().unwrap_or("parentPosZ")),
-            }
-        })
-        .collect();
-    let attractor = c.attractor.as_ref().map(|a| AttractorDef {
+            _ => Link::None,
+        },
+        rate: Setting {
+            kind: match ty(&e.rate).as_str() {
+                "random" => Rate::Random,
+                "instant" => Rate::Instant,
+                "distance" => Rate::Distance,
+                "attractor" => Rate::Attractor,
+                _ => Rate::Continuous,
+            },
+            values: values(&e.rate.values, vars),
+        },
+        position: Setting {
+            kind: match ty(&e.position).as_str() {
+                "line" => Position::Line,
+                "circle" => Position::Circle,
+                "sphere" => Position::Sphere,
+                "offset" => Position::Offset,
+                "cylinder" => Position::Cylinder,
+                "bodySurface" => Position::BodySurface,
+                "bodyBones" => Position::BodyBones,
+                _ => Position::Point,
+            },
+            values: values(&e.position.values, vars),
+        },
+        direction: Setting {
+            kind: match ty(&e.direction).as_str() {
+                "random" => Direction::Random,
+                "cone" => Direction::Cone,
+                "ring" => Direction::Ring,
+                "offset" => Direction::Offset,
+                "inaccurate" => Direction::Inaccurate,
+                "attractor" => Direction::Attractor,
+                _ => Direction::Straight,
+            },
+            values: values(&e.direction.values, vars),
+        },
+        speed: Speed {
+            stratified: ty(&e.speed) == "stratified",
+            values: values(&e.speed.values, vars),
+        },
+        orient_dir: orient(e.orient_dir.name().unwrap_or("parentPosY")),
+        orient_up: orient(e.orient_up.name().unwrap_or("parentPosZ")),
+    }
+}
+
+fn attractor(a: &files::Attractor, vars: &[VarDef]) -> AttractorDef {
+    AttractorDef {
         iterator: match a.iterator.name().unwrap_or("none") {
             "link" => Iterator::Link,
             "particleClass" => Iterator::ParticleClass,
@@ -811,61 +908,10 @@ fn class(name: &str, c: &files::ParticleClass, by_name: &HashMap<String, ClassId
             _ => Iterator::None,
         },
         conical: a.selector.name() == Some("conical"),
-        max_distance: value(a.max_distance.as_ref(), &vars),
-        max_angle: value(a.max_angle.as_ref(), &vars),
-        theta_min: value(a.theta_min.as_ref(), &vars),
-        theta_max: value(a.theta_max.as_ref(), &vars),
-        theta_weight: value(a.theta_weight.as_ref(), &vars),
-    });
-    let collision_radius = match value(c.collision_radius.as_ref(), &vars) {
-        Value::Float(r) if r > 0.0 => r,
-        _ => 0.0,
-    };
-    let a = &c.appearance;
-    Class {
-        name: name.to_string(),
-        flags,
-        action_mask: c.action_mask.unwrap_or(0),
-        lifetime: value(c.lifetime.as_ref(), &vars),
-        collision_radius,
-        dodge_radius: c.dodge_radius.unwrap_or(0.0),
-        alert_radius: c.alert_radius.unwrap_or(0.0),
-        flyby: c
-            .flyby_sound
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(Rc::from),
-        scale: value(a.scale.as_ref(), &vars),
-        y_scale: has(&c.flags, "separateYScale").then(|| value(a.y_scale.as_ref(), &vars)),
-        sprite_type: SpriteType::from_data(u64::from(c.sprite_type.unwrap_or(0))),
-        rotation: value(a.rotation.as_ref(), &vars),
-        alpha: value(a.alpha.as_ref(), &vars),
-        tint: value(a.tint.as_ref(), &vars),
-        instance: a.instance.clone().unwrap_or_default(),
-        max_decals: a.max_decals.unwrap_or(100),
-        decal_fade_frames: a.decal_fade_frames.unwrap_or(60),
-        decal_wrap: value(a.decal_wrap.as_ref(), &vars),
-        lens: has(&c.flags2, "lensFlare").then(|| Lens {
-            dist: value(a.lensflare_dist.as_ref(), &vars),
-            fade: has(&c.flags, "hasLensFrames").then(|| {
-                (
-                    a.lens_in_frames.unwrap_or(0).max(1),
-                    a.lens_out_frames.unwrap_or(0).max(1),
-                )
-            }),
-        }),
-        edge_fade: has(&c.flags2, "edgeFade").then(|| {
-            (
-                number(a.edge_fade_min.as_ref()),
-                number(a.edge_fade_max.as_ref()),
-            )
-        }),
-        max_contrail: number(a.max_contrail.as_ref()),
-        contrail_emitter: has(&c.flags2, "contrailEmitter"),
-        attractor,
-        vars,
-        actions,
-        events,
-        emitters,
+        max_distance: value(a.max_distance.as_ref(), vars),
+        max_angle: value(a.max_angle.as_ref(), vars),
+        theta_min: value(a.theta_min.as_ref(), vars),
+        theta_max: value(a.theta_max.as_ref(), vars),
+        theta_weight: value(a.theta_weight.as_ref(), vars),
     }
 }
