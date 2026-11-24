@@ -715,7 +715,7 @@ impl Hud {
 
 #[cfg(test)]
 mod tests {
-    use super::rings::arc;
+    use super::rings::{arc, Band, Ring};
     use super::*;
 
     #[test]
@@ -757,18 +757,15 @@ mod tests {
 
     #[test]
     fn an_arc_draws_its_first_segments() {
-        let a = arc(
-            None,
-            [0.0, 0.0],
-            64.0,
-            51.5,
-            128.0,
-            0.0,
-            std::f32::consts::FRAC_PI_2,
-            6,
-            2,
-            [1.0; 4],
-        );
+        let ring = Ring {
+            texture: None,
+            centre: [0.0, 0.0],
+            width: 128.0,
+        };
+        let band = Band::between(64.0, 51.5)
+            .sweep(0.0, std::f32::consts::FRAC_PI_2)
+            .pieces(6, 2);
+        let a = arc(&ring, band, [1.0; 4]);
         assert_eq!(a.tris.len(), 2 * 6);
         // Its first corner: the inner radius at angle 0, the texture at the
         // matching place on the ring.
