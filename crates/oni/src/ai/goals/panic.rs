@@ -3,7 +3,7 @@
 use std::f32::consts::PI;
 
 use super::{Agent, Ctx, Goal, Look, MoveMode};
-use crate::ai::perception::{Priority, Stimulus, Strength};
+use crate::ai::perception::{Contact, Priority, Stimulus, Strength};
 use crate::ai::{relative, yaw_toward};
 use crate::anim::input::key;
 use crate::world::vocal;
@@ -87,7 +87,7 @@ impl Agent {
     }
 
     /// Whether a contact is a danger to it.
-    fn dangerous(&self, c: &crate::ai::perception::Contact, only_hostiles: bool, cx: &Ctx) -> bool {
+    fn dangerous(&self, c: &Contact, only_hostiles: bool, cx: &Ctx) -> bool {
         if c.strength <= Strength::Forgotten {
             return false;
         }
@@ -109,7 +109,7 @@ impl Agent {
     }
 
     /// Panics (or panics longer) because of `c`.
-    fn panic(&mut self, c: &crate::ai::perception::Contact, cx: &mut Ctx) {
+    fn panic(&mut self, c: &Contact, cx: &mut Ctx) {
         let [melee, gunfire, sight, hurt] = self.profile.panic;
         let time = match c.stimulus {
             Stimulus::SoundMelee => melee,

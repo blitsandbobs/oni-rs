@@ -3,7 +3,7 @@
 use glam::Vec3;
 
 use super::scan::Rng;
-use super::{Agent, Ctx, Flat, Goal, COMBAT_PERIOD, SHOOT};
+use super::{Agent, Combat, Ctx, Flat, Goal, Projectile, Spread, COMBAT_PERIOD, SHOOT};
 use crate::angle;
 use crate::world::quads::flag;
 
@@ -64,6 +64,51 @@ pub(super) struct Dodge {
 /// Dodging: a body's reach.
 const BODY_RADIUS: f32 = 6.0;
 
+impl Combat {
+    /// Ages what it knew; refreshes or adds what it found (at most eight).
+    fn remember_dodges(&mut self, found: Vec<(Dodge, bool)>) {
+        for d in &mut self.dodges {
+            d.age += COMBAT_PERIOD as u32;
+            d.left = d.left.saturating_sub(COMBAT_PERIOD as u32);
+        }
+        self.dodges.retain(|d| d.left > 0);
+        for (f, direct) in found {
+            if let Some(d) = self.dodges.iter_mut().find(|d| d.key == f.key) {
+                // A dodge under way keeps its heading on a direct hit, or
+                // while it still leads away (`AI2iManeuver_MakeDodgeFromDanger`).
+                if !direct && d.heading.dot(f.heading) <= 0.0 {
+                    d.heading = f.heading;
+                }
+                d.weight = f.weight;
+                d.left = f.lifetime;
+                d.lifetime = f.lifetime;
+                d.avoid = f.avoid;
+            } else if self.dodges.len() < 8 {
+                self.dodges.push(f);
+            }
+        }
+    }
+
+    /// The way to dodge: the sum of the dodges it reacts to (lasted `react`
+    /// ticks), each fading with its time left; and the strongest one's way
+    /// not to go.
+    fn weigh_dodges(&mut self, react: u32) {
+        let mut sum = Vec3::ZERO;
+        let mut max = 0.0f32;
+        let mut avoid = None;
+        for d in self.dodges.iter().filter(|d| d.age >= react) {
+            let w = d.weight * d.left as f32 / d.lifetime.max(1) as f32;
+            sum += d.heading * w;
+            if w > max {
+                max = w;
+                avoid = Some(d.avoid);
+            }
+        }
+        self.dodge = (max > 0.0).then(|| (sum.normalize_or(Vec3::X), max));
+        self.dodge_avoid = avoid.map(|a| (max, a));
+    }
+}
+
 impl Agent {
     /// The dangers it sees (each decision): guns
     /// firing toward it and projectiles about to reach it. Each lasts a
@@ -74,137 +119,114 @@ impl Agent {
         let firing = cx.gun.is_some_and(|g| g.firing);
         let looking =
             class.dodge && (!firing || class.dodge_while_firing || class.dodge_stops_firing);
-        let pelvis = cx.pelvis;
         let mut found: Vec<(Dodge, bool)> = Vec::new();
         if looking {
             for s in cx.spreads.iter().filter(|s| s.owner != cx.me) {
-                let rel = pelvis - s.origin;
-                let along = rel.dot(s.axis);
-                if along <= 0.0 || along > s.length {
-                    continue;
-                }
-                let radius = s.base + along * s.angle.tan() + BODY_RADIUS;
-                let away = rel - s.axis * along;
-                let off = away.length();
-                let mut weight = if off < 0.6 * radius {
-                    0.8
-                } else if off < radius {
-                    0.8 - 0.5 * (off - 0.6 * radius) / (0.4 * radius)
-                } else if off < 1.2 * radius {
-                    0.3
-                } else {
-                    continue;
-                };
-                if !(cx.sight)(s.origin, pelvis, SHOOT) {
-                    continue;
-                }
-                weight -= 1.0 - class.dodge_weight_scale;
-                if weight <= 0.0 {
-                    continue;
-                }
-                let (heading, direct) = dodge_heading(-away, s.axis, pelvis, &mut self.rng, cx);
-                let lifetime = (20.0 * class.dodge_time_scale).round() as u32;
-                found.push((
-                    Dodge {
-                        key: s.owner as u64,
-                        weight,
-                        lifetime,
-                        left: lifetime,
-                        age: 0,
-                        heading,
-                        avoid: avoid_angle(-away, s.axis, direct),
-                    },
-                    direct,
-                ));
+                found.extend(self.dodge_of_spread(s, cx));
             }
             for p in cx.projectiles {
-                // Its next 50 ticks against the body.
-                let path = p.velocity * (50.0 / 60.0);
-                let reach = BODY_RADIUS + p.radius;
-                let l2 = path.length_squared();
-                let t = if l2 > 0.0 {
-                    ((pelvis - p.at).dot(path) / l2).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let closest = p.at + path * t;
-                if closest.distance(pelvis) > reach {
-                    continue;
-                }
-                // The danger, from the body toward the trajectory
-                // (`AI2rManeuver_NotifyNearbyProjectile`'s distance and
-                // direction-to-trajectory). Shipped, both are the closest
-                // point's own, from the world's origin, so the weight is almost
-                // always far below zero and projectiles go undodged. The
-                // Daodan DLL's `projaware` (on in the Anniversary Edition) means
-                // to pass the body-relative point but, its stack offsets off,
-                // passes memory that reads as (0, 0, 0): every projectile on
-                // course is a direct hit at full weight, and the AI sidesteps
-                // it. Q24 follows the Daodan.
-                let danger = if cx.quirks.projectiles_from_origin() {
-                    closest
-                } else {
-                    Vec3::ZERO
-                };
-                let mut weight = ((p.radius - danger.length()) / 10.0).min(0.8);
-                if weight < -0.3 {
-                    continue;
-                }
-                weight = weight.max(0.3) - (1.0 - class.dodge_weight_scale);
-                if weight <= 0.0 || !(cx.sight)(p.at, pelvis, SHOOT) {
-                    continue;
-                }
-                let lifetime = (45.0 * class.dodge_time_scale).round() as u32;
-                let (heading, direct) = dodge_heading(danger, path, pelvis, &mut self.rng, cx);
-                found.push((
-                    Dodge {
-                        key: p.id | (1 << 63),
-                        weight,
-                        lifetime,
-                        left: lifetime,
-                        age: 0,
-                        heading,
-                        avoid: avoid_angle(danger, path, direct),
-                    },
-                    direct,
-                ));
+                found.extend(self.dodge_of_projectile(p, cx));
             }
         }
         let k = self.combat();
-        // Age what it knew; refresh or add what it found (at most eight).
-        for d in &mut k.dodges {
-            d.age += COMBAT_PERIOD as u32;
-            d.left = d.left.saturating_sub(COMBAT_PERIOD as u32);
+        k.remember_dodges(found);
+        k.weigh_dodges(class.dodge_react);
+    }
+
+    /// A gun's spread of fire with the body in it: the nearer its axis, the
+    /// stronger (and whether it is a direct hit).
+    fn dodge_of_spread(&mut self, s: &Spread, cx: &Ctx) -> Option<(Dodge, bool)> {
+        let class = self.class;
+        let pelvis = cx.pelvis;
+        let rel = pelvis - s.origin;
+        let along = rel.dot(s.axis);
+        if along <= 0.0 || along > s.length {
+            return None;
         }
-        k.dodges.retain(|d| d.left > 0);
-        for (f, direct) in found {
-            if let Some(d) = k.dodges.iter_mut().find(|d| d.key == f.key) {
-                // A dodge under way keeps its heading on a direct hit, or
-                // while it still leads away (`AI2iManeuver_MakeDodgeFromDanger`).
-                if !direct && d.heading.dot(f.heading) <= 0.0 {
-                    d.heading = f.heading;
-                }
-                d.weight = f.weight;
-                d.left = f.lifetime;
-                d.lifetime = f.lifetime;
-                d.avoid = f.avoid;
-            } else if k.dodges.len() < 8 {
-                k.dodges.push(f);
-            }
+        let radius = s.base + along * s.angle.tan() + BODY_RADIUS;
+        let away = rel - s.axis * along;
+        let off = away.length();
+        let mut weight = if off < 0.6 * radius {
+            0.8
+        } else if off < radius {
+            0.8 - 0.5 * (off - 0.6 * radius) / (0.4 * radius)
+        } else if off < 1.2 * radius {
+            0.3
+        } else {
+            return None;
+        };
+        if !(cx.sight)(s.origin, pelvis, SHOOT) {
+            return None;
         }
-        let mut sum = Vec3::ZERO;
-        let mut max = 0.0f32;
-        let mut avoid = None;
-        for d in k.dodges.iter().filter(|d| d.age >= class.dodge_react) {
-            let w = d.weight * d.left as f32 / d.lifetime.max(1) as f32;
-            sum += d.heading * w;
-            if w > max {
-                max = w;
-                avoid = Some(d.avoid);
-            }
+        weight -= 1.0 - class.dodge_weight_scale;
+        if weight <= 0.0 {
+            return None;
         }
-        k.dodge = (max > 0.0).then(|| (sum.normalize_or(Vec3::X), max));
-        k.dodge_avoid = avoid.map(|a| (max, a));
+        let (heading, direct) = dodge_heading(-away, s.axis, pelvis, &mut self.rng, cx);
+        let lifetime = (20.0 * class.dodge_time_scale).round() as u32;
+        let dodge = Dodge {
+            key: s.owner as u64,
+            weight,
+            lifetime,
+            left: lifetime,
+            age: 0,
+            heading,
+            avoid: avoid_angle(-away, s.axis, direct),
+        };
+        Some((dodge, direct))
+    }
+
+    /// A projectile whose next 50 ticks come within reach of the body.
+    fn dodge_of_projectile(&mut self, p: &Projectile, cx: &Ctx) -> Option<(Dodge, bool)> {
+        let class = self.class;
+        let pelvis = cx.pelvis;
+        let path = p.velocity * (50.0 / 60.0);
+        let reach = BODY_RADIUS + p.radius;
+        let l2 = path.length_squared();
+        let t = if l2 > 0.0 {
+            ((pelvis - p.at).dot(path) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let closest = p.at + path * t;
+        if closest.distance(pelvis) > reach {
+            return None;
+        }
+        // The danger, from the body toward the trajectory
+        // (`AI2rManeuver_NotifyNearbyProjectile`'s distance and
+        // direction-to-trajectory). Shipped, both are the closest
+        // point's own, from the world's origin, so the weight is almost
+        // always far below zero and projectiles go undodged. The
+        // Daodan DLL's `projaware` (on in the Anniversary Edition) means
+        // to pass the body-relative point but, its stack offsets off,
+        // passes memory that reads as (0, 0, 0): every projectile on
+        // course is a direct hit at full weight, and the AI sidesteps
+        // it. Q24 follows the Daodan.
+        let danger = if cx.quirks.projectiles_from_origin() {
+            closest
+        } else {
+            Vec3::ZERO
+        };
+        let weight = ((p.radius - danger.length()) / 10.0).min(0.8);
+        if weight < -0.3 {
+            return None;
+        }
+        let weight = weight.max(0.3) - (1.0 - class.dodge_weight_scale);
+        if weight <= 0.0 || !(cx.sight)(p.at, pelvis, SHOOT) {
+            return None;
+        }
+        let lifetime = (45.0 * class.dodge_time_scale).round() as u32;
+        let (heading, direct) = dodge_heading(danger, path, pelvis, &mut self.rng, cx);
+        let dodge = Dodge {
+            key: p.id | (1 << 63),
+            weight,
+            lifetime,
+            left: lifetime,
+            age: 0,
+            heading,
+            avoid: avoid_angle(danger, path, direct),
+        };
+        Some((dodge, direct))
     }
 
     /// The way it is dodging now and how strongly (none: not dodging).

@@ -11,7 +11,7 @@ use super::maneuver::{fan_with, AdvanceWay};
 use super::{Agent, Ctx, Flat, FreeGun, Goal, Look, MoveMode, COMBAT_PERIOD};
 use crate::ai::level::CombatProfile;
 use crate::ai::melee::brain::Melee;
-use crate::ai::perception::{Priority, Stimulus, Strength};
+use crate::ai::perception::{Contact, Priority, Stimulus, Strength};
 use crate::ai::ranged::Targeting;
 use crate::ai::Pace;
 use crate::angle;
@@ -150,7 +150,7 @@ pub struct Combat {
 }
 
 /// Points a combat at a new target (its contact).
-fn set_new_target(c: &mut Combat, contact: &crate::ai::perception::Contact) {
+fn set_new_target(c: &mut Combat, contact: &Contact) {
     c.contact = contact.id;
     c.target_dead = false;
     c.target_strength = contact.strength;
@@ -295,6 +295,9 @@ impl Agent {
         eprintln!("ai: {}: target dead", self.name);
     }
 
+    /// News of a contact while fighting (`AI2iCombat_TargetKnowledgeChanged`
+    /// and the combat's notifications): the target's knowledge fading
+    /// (`degrade`), being hurt, or someone else it might switch to.
     pub(super) fn combat_knowledge(
         &mut self,
         id: u32,
@@ -310,60 +313,19 @@ impl Agent {
         if let Some((stimulus, _)) = event {
             c.stimulus = stimulus;
         }
-        let (target, contact) = (self.combat().target, self.combat().contact);
         if degrade {
-            if c.who != Some(target) || id != contact {
-                return;
-            }
-            if c.strength == Strength::Dead {
-                if !self.combat().target_dead {
-                    self.target_died(cx);
-                }
-            } else if c.strength < Strength::Definite {
-                if self.combat().target_strength == Strength::Definite {
-                    // Lost sight of an invisible one: lost at once
-                    // (`AI2iCombat_TargetKnowledgeChanged`).
-                    if cx.others.get(target).is_some_and(|o| o.invisible) {
-                        let c = self.combat();
-                        c.lost_contact = Some(0);
-                        c.target_strength = Strength::Strong;
-                        return;
-                    }
-                    // Lost sight of it: remember where it really is, and
-                    // after a while pursue.
-                    if let Some(o) = cx.others.get(target) {
-                        cx.perception.set_location(id, o.feet);
-                    }
-                    let delay = self.class.lost_contact;
-                    let c = self.combat();
-                    c.lost_contact = Some(delay);
-                    c.target_strength = Strength::Strong;
-                }
-            } else {
-                self.combat().lost_contact = None;
-            }
+            self.target_fading(id, &c, cx);
             return;
         }
-        let now = cx.now;
-        // Hurt while fighting on the way to an alarm: the fight goes on.
-        if matches!(c.stimulus, Stimulus::HitWeapon | Stimulus::HitMelee) && self.fight_timer > 0 {
-            self.fight_timer = self.profile.alarm.fight_ticks;
-        }
-        // Hurt, a boss reacts (`AI2cCombatMessage_Hurt`).
+        let (target, contact) = (self.combat().target, self.combat().contact);
         if matches!(c.stimulus, Stimulus::HitWeapon | Stimulus::HitMelee) {
-            if self.boss_mode().is_some() {
-                self.barabbas_hurt(damage.max(0) as u32, cx);
-            } else if self.ninja_mode().is_some() {
-                self.ninja_hurt(damage.max(0) as u32);
-            } else if self.is_muro() {
-                self.muro_hurt(damage.max(0) as u32);
-            }
-        }
-        if c.who == Some(target) && matches!(c.stimulus, Stimulus::HitWeapon | Stimulus::HitMelee) {
-            let k = self.combat();
-            k.last_hit = now;
-            if c.stimulus == Stimulus::HitMelee {
-                k.last_melee_hit = now;
+            self.hurt_in_combat(damage.max(0) as u32, cx);
+            if c.who == Some(target) {
+                let k = self.combat();
+                k.last_hit = cx.now;
+                if c.stimulus == Stimulus::HitMelee {
+                    k.last_melee_hit = cx.now;
+                }
             }
         }
         if id == contact {
@@ -374,22 +336,84 @@ impl Agent {
             }
             return;
         }
-        // Someone else: switch to them?
+        if let Some(who) = self.switch_to(&c, cx) {
+            eprintln!("ai: {}: switches target {target} → {who}", self.name);
+            let k = self.combat();
+            k.target = who;
+            if let Some(m) = k.melee.as_mut() {
+                m.target = who;
+            }
+            cx.fights.leave(cx.me);
+            set_new_target(k, &c);
+        }
+    }
+
+    /// Its knowledge of the target fading: dead, out of sight (lost at once
+    /// if invisible, else it pursues after the class's delay), or seen again.
+    fn target_fading(&mut self, id: u32, c: &Contact, cx: &mut Ctx) {
+        let (target, contact) = (self.combat().target, self.combat().contact);
+        if c.who != Some(target) || id != contact {
+            return;
+        }
+        if c.strength == Strength::Dead {
+            if !self.combat().target_dead {
+                self.target_died(cx);
+            }
+        } else if c.strength >= Strength::Definite {
+            self.combat().lost_contact = None;
+        } else if self.combat().target_strength == Strength::Definite {
+            // Lost sight of an invisible one: lost at once.
+            if cx.others.get(target).is_some_and(|o| o.invisible) {
+                let k = self.combat();
+                k.lost_contact = Some(0);
+                k.target_strength = Strength::Strong;
+                return;
+            }
+            // Lost sight of it: remember where it really is, and after a
+            // while pursue.
+            if let Some(o) = cx.others.get(target) {
+                cx.perception.set_location(id, o.feet);
+            }
+            let delay = self.class.lost_contact;
+            let k = self.combat();
+            k.lost_contact = Some(delay);
+            k.target_strength = Strength::Strong;
+        }
+    }
+
+    /// Hurt while fighting: on the way to an alarm the fight goes on; a boss
+    /// reacts (`AI2cCombatMessage_Hurt`).
+    fn hurt_in_combat(&mut self, damage: u32, cx: &mut Ctx) {
+        if self.fight_timer > 0 {
+            self.fight_timer = self.profile.alarm.fight_ticks;
+        }
+        if self.boss_mode().is_some() {
+            self.barabbas_hurt(damage, cx);
+        } else if self.ninja_mode().is_some() {
+            self.ninja_hurt(damage);
+        } else if self.is_muro() {
+            self.muro_hurt(damage);
+        }
+    }
+
+    /// Someone else it knows of, alive and not a friend: whom to switch to —
+    /// one that ranks ahead of the target, or as high and much closer, or
+    /// that hurt it while the target hasn't for a while.
+    fn switch_to(&mut self, c: &Contact, cx: &Ctx) -> Option<usize> {
         if c.priority == Priority::Friendly {
-            return;
+            return None;
         }
-        let Some(who) = c.who.filter(|&w| cx.others.get(w).is_some_and(|o| o.alive)) else {
-            return;
-        };
+        let who = c
+            .who
+            .filter(|&w| cx.others.get(w).is_some_and(|o| o.alive))?;
         if who == cx.me {
-            return;
+            return None;
         }
-        let current = cx.perception.contact(contact).cloned();
         let mut change = false;
-        if let Some(cur) = &current {
-            match cx.perception.compare(&c, cur) {
+        if let Some(cur) = cx.perception.contact(self.combat().contact) {
+            match cx.perception.compare(c, cur) {
                 Ordering::Less => change = true, // ranks ahead
-                Ordering::Greater => return,
+                Ordering::Greater => return None,
                 Ordering::Equal => {}
             }
             if c.strength == Strength::Definite {
@@ -410,16 +434,7 @@ impl Agent {
             Stimulus::HitMelee if c.time > last_hit + SWITCH_IF_NOT_PUNCHED => change = true,
             _ => {}
         }
-        if change {
-            eprintln!("ai: {}: switches target {target} → {who}", self.name);
-            let k = self.combat();
-            k.target = who;
-            if let Some(m) = k.melee.as_mut() {
-                m.target = who;
-            }
-            cx.fights.leave(cx.me);
-            set_new_target(k, &c);
-        }
+        change.then_some(who)
     }
 
     /// A tick of combat: keep track of the target, choose a primary movement
