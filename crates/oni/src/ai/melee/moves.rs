@@ -158,8 +158,8 @@ fn commit(m: &mut Melee) {
 
 /// The keys the movement rules need for animation type `anim` (and the
 /// attack that must come first), or the table's own.
-fn attack_keys(anim: u16, fixed: Option<(u32, u32)>) -> Option<(u32, u32, u16)> {
-    if let Some((hold, press)) = fixed {
+fn attack_keys(anim: u16, fixed: Option<tables::Keys>) -> Option<(u32, u32, u16)> {
+    if let Some(tables::Keys { hold, press }) = fixed {
         return Some((hold, press, ty::NONE));
     }
     rules::fighting()
@@ -453,7 +453,7 @@ fn air_strike_ready(m: &mut Melee, me: &View, target: &View, p: &tables::Positio
     const MISS_BY_HEIGHT_TICKS: u32 = 4;
     let Some(t) = m.technique else { return true };
     let info = &m.info[t];
-    let Some((_, _, clip)) = info.attack else {
+    let Some(clip) = info.attack else {
         return true;
     };
     let (rel, vel) = relative_turned(me, target, 0.0);
@@ -528,7 +528,7 @@ fn in_reach_after_run_in(m: &Melee, me: &View, target: &View) -> bool {
         let j = m.jumps;
         return dist <= j.vel(kind) * 0.5 * (j.min + j.max);
     }
-    if let Some((_, _, clip)) = info.attack {
+    if let Some(clip) = info.attack {
         let dir = info.dir.and_then(Dir::offset).unwrap_or(0.0);
         let turn = {
             let d = bearing(me, target) - (me.facing + dir);
@@ -704,8 +704,8 @@ fn evade(m: &mut Melee, me: &View, target: &View, out: &mut Output, index: usize
     if !in_queue_window(me, anim) {
         return Step::Going;
     }
-    out.held = ev.keys.0;
-    out.pressed = ev.keys.1;
+    out.held = ev.keys.hold;
+    out.pressed = ev.keys.press;
     m.mv.launched = true;
     Step::Going
 }

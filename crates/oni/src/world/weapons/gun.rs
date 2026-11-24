@@ -13,6 +13,7 @@ use glam::{Mat3, Mat4, Quat, Vec3};
 use oni_schema::files;
 use oni_schema::files::AiGunParams;
 
+use crate::ai::ranged::Ballistic;
 use crate::ai::ranged::Gun;
 use crate::particles;
 use crate::particles::{event, Handle, Host, System};
@@ -335,8 +336,10 @@ impl AiGun {
                     Vec3::new(m[3], m[4], m[5]),
                     Vec3::new(m[6], m[7], m[8]),
                 ),
-                ballistic: (p.ballistic_speed > 0.0)
-                    .then_some((p.ballistic_speed, p.ballistic_gravity)),
+                ballistic: (p.ballistic_speed > 0.0).then_some(Ballistic {
+                    speed: p.ballistic_speed,
+                    gravity: p.ballistic_gravity,
+                }),
                 barrel_z: false,
             },
             min_safe_distance: p.min_safe_distance,

@@ -202,6 +202,13 @@ impl MeleeState {
     }
 }
 
+/// Keys to hold and keys to press.
+#[derive(Clone, Copy, Debug)]
+pub struct Keys {
+    pub hold: u32,
+    pub press: u32,
+}
+
 /// An attack: the animation it asks for, the states it goes from and to, and
 /// the direction it strikes. Keys come from the movement rules (whichever
 /// first produces this animation), except where given here.
@@ -213,7 +220,7 @@ pub struct AttackMove {
     pub to: MeleeState,
     pub dir: Dir,
     /// Fixed keys (held, pressed) for attacks the rules can't name.
-    pub keys: Option<(u32, u32)>,
+    pub keys: Option<Keys>,
 }
 
 const fn atk(anim: &'static str, from: MeleeState, to: MeleeState, dir: Dir) -> AttackMove {
@@ -312,7 +319,10 @@ pub const ATTACKS: [AttackMove; 84] = {
             from: S::Running,
             to: st,
             dir: Forward,
-            keys: Some((k::FORWARD, k::CROUCH)),
+            keys: Some(Keys {
+                hold: k::FORWARD,
+                press: k::CROUCH,
+            }),
         },
         atk("punch", S::Jumping, S::Jumping, Forward),
         atk("kick", S::Jumping, S::Jumping, Forward),
@@ -356,17 +366,35 @@ pub struct PositionMove {
     pub states: &'static [MeleeState],
 }
 
+/// A position move's flags (see [`PositionMove`]).
+#[derive(Clone, Copy)]
+struct Flags {
+    can_delay: bool,
+    can_wait_for_facing: bool,
+    ignore_end_distance: bool,
+}
+
+impl Flags {
+    const fn new(can_delay: bool, can_wait_for_facing: bool, ignore_end_distance: bool) -> Flags {
+        Flags {
+            can_delay,
+            can_wait_for_facing,
+            ignore_end_distance,
+        }
+    }
+}
+
 const fn pos(
     dir: Dir,
-    flags: (bool, bool, bool),
+    flags: Flags,
     jump: JumpKind,
     states: &'static [MeleeState],
 ) -> PositionMove {
     PositionMove {
         dir,
-        can_delay: flags.0,
-        can_wait_for_facing: flags.1,
-        ignore_end_distance: flags.2,
+        can_delay: flags.can_delay,
+        can_wait_for_facing: flags.can_wait_for_facing,
+        ignore_end_distance: flags.ignore_end_distance,
         jump,
         states,
     }
@@ -376,11 +404,11 @@ const fn pos(
 pub const POSITIONS: [PositionMove; 20] = {
     use Dir::*;
     use JumpKind as J;
-    const RUN: (bool, bool, bool) = (true, true, false);
-    const JUMP: (bool, bool, bool) = (false, false, false);
-    const HOLD: (bool, bool, bool) = (false, true, false);
-    const CLOSE: (bool, bool, bool) = (true, true, true);
-    const RUNJUMP: (bool, bool, bool) = (true, false, false);
+    const RUN: Flags = Flags::new(true, true, false);
+    const JUMP: Flags = Flags::new(false, false, false);
+    const HOLD: Flags = Flags::new(false, true, false);
+    const CLOSE: Flags = Flags::new(true, true, true);
+    const RUNJUMP: Flags = Flags::new(true, false, false);
     [
         pos(Forward, RUN, J::None, &[S::Running]),
         pos(Left, RUN, J::None, &[S::RunningLeft]),
@@ -508,8 +536,7 @@ pub struct Evade {
     pub from: MeleeState,
     pub to: MeleeState,
     pub anim: &'static str,
-    /// Keys held, keys pressed.
-    pub keys: (u32, u32),
+    pub keys: Keys,
 }
 
 const fn ev(from: MeleeState, to: MeleeState, anim: &'static str, hold: u32, press: u32) -> Evade {
@@ -517,7 +544,7 @@ const fn ev(from: MeleeState, to: MeleeState, anim: &'static str, hold: u32, pre
         from,
         to,
         anim,
-        keys: (hold, press),
+        keys: Keys { hold, press },
     }
 }
 

@@ -24,7 +24,7 @@ pub(super) fn line_of_fire(target_feet: Vec3, cx: &Ctx) -> bool {
     }
     let clear =
         |a: Vec3, d: Vec3| (cx.sight)(a, a + d, SHOOT) && no_friend_on(a, d, target_feet, cx);
-    let Some((speed, gravity)) = g.ai.aim.ballistic else {
+    let Some(ranged::Ballistic { speed, gravity }) = g.ai.aim.ballistic else {
         return clear(from, to - from);
     };
     match ranged::arc_segments(from, to, speed, gravity * 98.0) {

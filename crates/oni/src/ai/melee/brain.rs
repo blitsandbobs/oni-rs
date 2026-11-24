@@ -158,6 +158,14 @@ pub struct Output {
     pub throw_victim: u16,
 }
 
+/// Random rolls (`0..=0xFFFF`) kept for a decision: which technique, and
+/// which reaction.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Seeds {
+    pub(super) technique: u32,
+    pub(super) reaction: u32,
+}
+
 /// Facts about a technique fixed for a given animation set.
 #[derive(Clone, Debug, Default)]
 pub(super) struct TechInfo {
@@ -167,8 +175,8 @@ pub(super) struct TechInfo {
     /// Damages (an attack or throw).
     pub damaging: bool,
     pub broken: bool,
-    /// The first attack: its move index, animation type and clip.
-    pub attack: Option<(usize, u16, usize)>,
+    /// The first attack's clip.
+    pub attack: Option<usize>,
     pub high: bool,
     pub low: bool,
     pub unblockable: bool,
@@ -181,9 +189,9 @@ pub(super) struct TechInfo {
     pub needs_slot: bool,
     /// The first attack drops a super shield (`ONcAnimFlag_DisableShield`).
     pub disables_shield: bool,
-    /// A Barabbas wave: its animation type and clip (a kick from the
-    /// crouch's start; the maneuver strikes like an attack).
-    pub wave: Option<(u16, usize)>,
+    /// It has a Barabbas wave (a kick from the crouch's start; the
+    /// maneuver strikes like an attack).
+    pub has_wave: bool,
 }
 
 /// Block stun longer than this makes an attack worth landing on a block.
@@ -216,7 +224,7 @@ pub struct Melee {
     threshold: f32,
     adjust: Vec<f32>,
     pub(super) delay_until: Vec<i64>,
-    pub(super) seeds: (u32, u32),
+    pub(super) seeds: Seeds,
     rng: u32,
     pub(super) mv: super::moves::MoveState,
     /// A position move has brought the technique's strike in range.
@@ -268,7 +276,7 @@ impl Melee {
             threshold: 0.0,
             adjust: vec![0.0; n],
             delay_until: vec![0; n],
-            seeds: (0, 0),
+            seeds: Seeds::default(),
             rng: seed.max(1),
             mv: Default::default(),
             positioned: false,
@@ -305,7 +313,10 @@ impl Melee {
     }
 
     fn reroll(&mut self) {
-        self.seeds = (self.random() & 0xFFFF, self.random() & 0xFFFF);
+        self.seeds = Seeds {
+            technique: self.random() & 0xFFFF,
+            reaction: self.random() & 0xFFFF,
+        };
     }
 
     /// The animations its techniques were planned with (their clip
@@ -687,7 +698,7 @@ impl Melee {
             }
             let total: f32 = choices.iter().map(|c| c.1).sum();
             if total > 0.0 {
-                let mut r = total * (self.seeds.1 as f32 / 65535.0) - 0.01;
+                let mut r = total * (self.seeds.reaction as f32 / 65535.0) - 0.01;
                 for (i, w) in choices {
                     r -= w;
                     if r <= 0.0 {
@@ -807,7 +818,7 @@ impl Melee {
         if total <= 0.0 {
             return None;
         }
-        let r = total * (self.seeds.0 as f32 / 65535.0) - 0.01;
+        let r = total * (self.seeds.technique as f32 / 65535.0) - 0.01;
         let mut sum = 0.0;
         for (i, w) in weights {
             sum += w;
@@ -886,13 +897,20 @@ struct Weigh<'a, 'v> {
     target: &'a View<'v>,
 }
 
+/// A jump a position move makes: its kind and direction.
+#[derive(Clone, Copy)]
+struct Jump {
+    kind: tables::JumpKind,
+    dir: Dir,
+}
+
 /// What a technique's moves before its strike say: the run-in its
 /// positioning allows, whether that positioning can be skipped (already in
 /// its stance), and the jump it makes.
 struct Lead {
     run_in: Option<RunIn>,
     skippable: bool,
-    jump: Option<(tables::JumpKind, Dir)>,
+    jump: Option<Jump>,
 }
 
 impl Weigh<'_, '_> {
@@ -913,7 +931,7 @@ impl Weigh<'_, '_> {
             return Some(f);
         };
         let (mut f, offset) = self.run_in(f, &lead, reach)?;
-        if let Some((_, _, clip)) = info.attack {
+        if let Some(clip) = info.attack {
             f = self.attack_lands(f, &lead, offset, clip)?;
         }
         if info.throw.is_some() && info.attack.is_none() {
@@ -1012,7 +1030,10 @@ impl Weigh<'_, '_> {
                         return None; // a jump straight up only for a target well above
                     }
                     if p.jump != tables::JumpKind::None {
-                        lead.jump = Some((p.jump, p.dir));
+                        lead.jump = Some(Jump {
+                            kind: p.jump,
+                            dir: p.dir,
+                        });
                     }
                     let last = *p.states.last().unwrap_or(&MeleeState::Standing);
                     if me.state() == last && (!p.can_delay || run_in.is_none_or(|r| r.min < 1.0)) {
@@ -1074,7 +1095,7 @@ impl Weigh<'_, '_> {
             }
             // Within its reach only (and not while the shield it drops
             // charges: above).
-            tables::maneuver::BARABBAS_WAVE if self.info.wave.is_none() || dist > a => {
+            tables::maneuver::BARABBAS_WAVE if !self.info.has_wave || dist > a => {
                 return None;
             }
             _ => {}
@@ -1089,7 +1110,7 @@ impl Weigh<'_, '_> {
         let jumps = self.brain.jumps;
         match (self.info.attack, self.info.throw) {
             (Some(_), _) => Some(match lead.jump {
-                Some((kind, _)) => jumps.vel(kind) * 0.5 * (jumps.min + jumps.max),
+                Some(Jump { kind, .. }) => jumps.vel(kind) * 0.5 * (jumps.min + jumps.max),
                 None => self.info.ideal_range,
             }),
             (None, Some(ti)) => Some(match self.t.moves[ti] {
@@ -1136,7 +1157,7 @@ impl Weigh<'_, '_> {
             && target_dist > reach / THROW_DIST_SAFETY
         {
             return None;
-        } else if let Some((kind, _)) = lead.jump {
+        } else if let Some(Jump { kind, .. }) = lead.jump {
             // Too close to jump at.
             let jumps = b.jumps;
             if target_dist < 0.5 * jumps.vel(kind) * jumps.min + target.planning.radius {
@@ -1167,7 +1188,7 @@ impl Weigh<'_, '_> {
         let mut vel = Quat::from_rotation_y(-(me.facing + turn))
             * target.predicted(b.quirks.colliding_velocity_slip());
         let along = dir.map_or(Vec3::Z, |d| Vec3::new(d.sin(), 0.0, d.cos()));
-        let air = lead.jump.map(|(kind, jdir)| {
+        let air = lead.jump.map(|Jump { kind, dir: jdir }| {
             if matches!(
                 kind,
                 tables::JumpKind::Standing | tables::JumpKind::Vertical
@@ -1200,7 +1221,7 @@ impl Weigh<'_, '_> {
         {
             let carry = c.body.last().map_or(0.0, |b| b[1].abs().max(b[0].abs()));
             let dist = match lead.jump {
-                Some((kind, _)) => jumps.vel(kind) * 0.5 * (jumps.min + jumps.max),
+                Some(Jump { kind, .. }) => jumps.vel(kind) * 0.5 * (jumps.min + jumps.max),
                 None => offset + carry,
             };
             f *= safety(b.look_ahead(me, target), dist);
@@ -1701,12 +1722,11 @@ fn crowd(
 }
 
 impl TechInfo {
-    /// The first attack's clip: its move index, animation type and clip,
-    /// how it strikes (high, low, unblockable, stunning or staggering a
-    /// block), and its reach.
-    fn first_attack(&mut self, mi: usize, anim: u16, clip: usize, coll: &AnimCollection) {
+    /// The first attack: its clip, how it strikes (high, low,
+    /// unblockable, stunning or staggering a block), and its reach.
+    fn first_attack(&mut self, clip: usize, coll: &AnimCollection) {
         let c = &coll.entries[clip].clip;
-        self.attack = Some((mi, anim, clip));
+        self.attack = Some(clip);
         let flags = c.attacks.iter().fold(0, |f, a| f | a.flags);
         self.high = flags & strike::HIGH != 0;
         self.low = flags & strike::LOW != 0;
@@ -1728,7 +1748,7 @@ impl TechInfo {
         let anim = tables::ty(man.anim);
         match coll.lookup(anim, man.from.anim_state(), var::FIGHT) {
             Some(clip) => {
-                self.wave = Some((anim, clip));
+                self.has_wave = true;
                 self.damaging = true;
                 self.needs_slot = true;
                 self.disables_shield |= coll.entries[clip].clip.has_flag(flag::DISABLE_SHIELD);
@@ -1760,7 +1780,7 @@ fn tech_info(t: &Technique, coll: &AnimCollection) -> TechInfo {
                 }
                 if info.attack.is_none() {
                     match coll.lookup(anim, am.from.anim_state(), var::FIGHT) {
-                        Some(clip) => info.first_attack(mi, anim, clip, coll),
+                        Some(clip) => info.first_attack(clip, coll),
                         None => info.broken = true,
                     }
                 }
@@ -1781,7 +1801,7 @@ fn tech_info(t: &Technique, coll: &AnimCollection) -> TechInfo {
                 }
                 // (The wave needs no attack or throw to be a technique:
                 // `AI2cTechniqueComputedFlag_SpecialCaseMove`.)
-                if index == tables::maneuver::BARABBAS_WAVE && info.wave.is_none() {
+                if index == tables::maneuver::BARABBAS_WAVE && !info.has_wave {
                     info.wave(&MANEUVERS[index], coll);
                 }
             }

@@ -15,11 +15,17 @@ pub const SLOT_TICKS: i64 = 180;
 pub const PER_DAMAGE_DEALT: i64 = 10;
 pub const PER_DAMAGE_TAKEN: i64 = 6;
 
+/// An attack slot: who holds it, and the tick it runs out.
+#[derive(Clone, Copy, Debug)]
+struct Slot {
+    holder: usize,
+    until: i64,
+}
+
 #[derive(Default, Debug)]
 struct Fight {
     attackers: Vec<usize>,
-    /// Slot holders and when their slot runs out.
-    slots: Vec<(usize, i64)>,
+    slots: Vec<Slot>,
 }
 
 /// Every fight in the world, keyed by target.
@@ -46,7 +52,7 @@ impl Fights {
     pub fn leave(&mut self, me: usize) {
         for f in self.fights.values_mut() {
             f.attackers.retain(|&a| a != me);
-            f.slots.retain(|&(h, _)| h != me);
+            f.slots.retain(|s| s.holder != me);
         }
         self.fights.retain(|_, f| !f.attackers.is_empty());
     }
@@ -62,19 +68,22 @@ impl Fights {
             return true; // not in a fight: nothing to share
         };
         let waiting = f.attackers.len() > f.slots.len();
-        if let Some(i) = f.slots.iter().position(|&(h, _)| h == me) {
-            if f.slots[i].1 > now {
+        if let Some(i) = f.slots.iter().position(|s| s.holder == me) {
+            if f.slots[i].until > now {
                 return true;
             }
             if waiting {
                 f.slots.remove(i);
                 return false;
             }
-            f.slots[i].1 = now + SLOT_TICKS;
+            f.slots[i].until = now + SLOT_TICKS;
             return true;
         }
         if f.slots.len() < MAX_SLOTS {
-            f.slots.push((me, now + SLOT_TICKS));
+            f.slots.push(Slot {
+                holder: me,
+                until: now + SLOT_TICKS,
+            });
             return true;
         }
         false
@@ -83,7 +92,7 @@ impl Fights {
     /// Gives `me`'s slot up.
     pub fn release(&mut self, me: usize) {
         if let Some(f) = self.fight_of(me) {
-            f.slots.retain(|&(h, _)| h != me);
+            f.slots.retain(|s| s.holder != me);
         }
     }
 
@@ -97,8 +106,8 @@ impl Fights {
                 -PER_DAMAGE_TAKEN
             };
         if let Some(f) = self.fight_of(me) {
-            if let Some(s) = f.slots.iter_mut().find(|(h, _)| *h == me) {
-                s.1 += delta;
+            if let Some(s) = f.slots.iter_mut().find(|s| s.holder == me) {
+                s.until += delta;
             }
         }
     }
@@ -107,7 +116,7 @@ impl Fights {
     pub fn holds_slot(&self, me: usize) -> bool {
         self.fights
             .values()
-            .any(|f| f.slots.iter().any(|&(h, _)| h == me))
+            .any(|f| f.slots.iter().any(|s| s.holder == me))
     }
 
     /// Everyone fighting `target`.

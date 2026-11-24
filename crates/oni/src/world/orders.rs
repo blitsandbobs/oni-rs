@@ -31,7 +31,7 @@ impl World {
         f.facing.facing = film.facing;
         f.facing.desired_facing = film.desired_facing;
         f.facing.facing_modifier = 0.0;
-        (f.aim.lr, f.aim.ud) = film.aim;
+        (f.aim.lr, f.aim.ud) = (film.aim.lr, film.aim.ud);
         match mode {
             "fromhere" => {}
             "interp" => {

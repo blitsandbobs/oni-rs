@@ -2094,8 +2094,8 @@ impl FilmPlay {
         if self.frame >= self.film.length {
             return None;
         }
-        let k = self.film.keys.iter().rposition(|k| k.0 <= self.frame)?;
-        Some(input::from_original_buttons(self.film.keys[k].1))
+        let k = self.film.keys.iter().rposition(|k| k.tick <= self.frame)?;
+        Some(input::from_original_buttons(self.film.keys[k].buttons))
     }
 
     /// This tick's controls and turns (left/right, up/down; the original's
@@ -2107,13 +2107,13 @@ impl FilmPlay {
             return None;
         }
         let keys = &self.film.keys;
-        let k = keys.iter().rposition(|k| k.0 <= self.frame).unwrap_or(0);
-        let out = keys.get(k).map(|&(t, b, lr, ud)| {
-            let now = t == self.frame;
+        let k = keys.iter().rposition(|k| k.tick <= self.frame).unwrap_or(0);
+        let out = keys.get(k).map(|k| {
+            let now = k.tick == self.frame;
             (
-                input::from_original_buttons(b),
-                if now { lr } else { 0.0 },
-                if now { ud } else { 0.0 },
+                input::from_original_buttons(k.buttons),
+                if now { k.turn_lr } else { 0.0 },
+                if now { k.turn_ud } else { 0.0 },
             )
         });
         self.frame += 1;

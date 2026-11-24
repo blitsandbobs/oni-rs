@@ -220,6 +220,23 @@ impl Placed {
     }
 }
 
+/// An aim: look-mode turn (left/right) and pitch (up/down).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Aim {
+    pub lr: f32,
+    pub ud: f32,
+}
+
+/// A film's key: from tick `tick` on, these buttons (the original's button
+/// bits); on that tick only, these turns (mouse units).
+#[derive(Clone, Copy, Debug)]
+pub struct FilmKey {
+    pub tick: u32,
+    pub buttons: u64,
+    pub turn_lr: f32,
+    pub turn_ud: f32,
+}
+
 /// A recorded performance (`films.json`): where it starts, and the
 /// controls over time (keys from their tick on).
 #[derive(Clone, Debug)]
@@ -229,11 +246,9 @@ pub struct Film {
     /// The facing it wants (`initialDesiredFacing`), and its aim (look-mode
     /// turn, pitch: `initialAimingLR` / `UD`).
     pub desired_facing: f32,
-    pub aim: (f32, f32),
+    pub aim: Aim,
     pub length: u32,
-    /// Tick, buttons (the original's button bits), turn left/right and
-    /// up/down (mouse units).
-    pub keys: Vec<(u32, u64, f32, f32)>,
+    pub keys: Vec<FilmKey>,
 }
 
 /// Everything AI about a level.
@@ -403,12 +418,20 @@ impl From<&files::Film> for Film {
             start: Vec3::from(f.initial_location),
             facing: f.initial_facing,
             desired_facing: f.initial_desired_facing,
-            aim: (f.aiming[0], f.aiming[1]),
+            aim: Aim {
+                lr: f.aiming[0],
+                ud: f.aiming[1],
+            },
             length: f.length,
             keys: f
                 .keys
                 .iter()
-                .map(|k| (k.time, k.buttons, k.turn_lr, k.turn_ud))
+                .map(|k| FilmKey {
+                    tick: k.time,
+                    buttons: k.buttons,
+                    turn_lr: k.turn_lr,
+                    turn_ud: k.turn_ud,
+                })
                 .collect(),
         }
     }

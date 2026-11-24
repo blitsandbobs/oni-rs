@@ -97,9 +97,16 @@ pub struct Gun {
     pub shooter_inverse: Mat3,
     /// A lobbed shot (grenades, superballs): its launch speed (units/s) and
     /// gravity (× 98 units/s²).
-    pub ballistic: Option<(f32, f32)>,
+    pub ballistic: Option<Ballistic>,
     /// The barrel runs along gun-space +Z (turrets) rather than +X (guns).
     pub barrel_z: bool,
+}
+
+/// A lobbed shot's launch speed (units/s) and gravity (× 98 units/s²).
+#[derive(Clone, Copy, Debug)]
+pub struct Ballistic {
+    pub speed: f32,
+    pub gravity: f32,
 }
 
 /// The flatter of the two arcs that reach a point `to` away (horizontal
@@ -283,7 +290,7 @@ impl Targeting {
         let mut v = aim_pt - shoulder;
         let len = v.length();
         // A lobbed shot: up along its arc (none: straight at it).
-        if let Some((speed, g)) = self.gun.ballistic {
+        if let Some(Ballistic { speed, gravity: g }) = self.gun.ballistic {
             if let Some(dir) = lob(v, speed, g * 98.0) {
                 v = dir * len;
             }
