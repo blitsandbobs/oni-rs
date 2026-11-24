@@ -16,6 +16,7 @@ use crate::audio::{output, Audio};
 use crate::hud::menu::{self, Action, Data, Key, MainMenu, Window};
 use crate::quirks::Quirks;
 use crate::render::OverlayDraw;
+use crate::render::Viewpoint;
 
 /// The main menu's music (`OScMusicScore_Win`).
 const MUSIC: &str = "main_menu_win";
@@ -426,10 +427,12 @@ impl State {
                 &view,
                 config.width,
                 config.height,
-                Mat4::IDENTITY,
                 &[],
-                Vec3::X,
-                Vec3::Y,
+                Viewpoint {
+                    view_proj: Mat4::IDENTITY,
+                    right: Vec3::X,
+                    up: Vec3::Y,
+                },
             );
             frame.present();
         };

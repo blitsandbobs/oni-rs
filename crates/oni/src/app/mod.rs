@@ -27,6 +27,7 @@ use crate::render::billboard::Particle;
 use crate::render::camera::Camera;
 use crate::render::frame::{quad, WorldFrame};
 use crate::render::gltf::Scene;
+use crate::render::Viewpoint;
 use crate::render::{frame, gltf};
 use crate::render::{CharDraw, Gpu, OverlayDraw, Renderer};
 use crate::world::classes::Classes;
@@ -1626,10 +1627,12 @@ impl State {
             &view,
             self.config.width,
             self.config.height,
-            self.cam.view_proj(),
             &draws,
-            cam_right,
-            cam_up,
+            Viewpoint {
+                view_proj: self.cam.view_proj(),
+                right: cam_right,
+                up: cam_up,
+            },
         );
         frame.present();
     }

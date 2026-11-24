@@ -24,6 +24,7 @@ use pipelines::{Layouts, Pipelines};
 use texanim::TexAnim;
 
 pub use draw::*;
+pub use world_pass::Viewpoint;
 
 pub mod billboard;
 pub mod camera;
@@ -34,6 +35,7 @@ pub mod gltf;
 mod pipelines;
 mod shaders;
 pub mod texanim;
+mod world_pass;
 
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -202,7 +204,7 @@ pub struct Renderer {
     /// The movie playing's picture (`app/movie.rs`): its texture (rewritten each
     /// frame), its place in `tex_bgs`, its size. An overlay draws it by
     /// naming [`MOVIE_TEXTURE`].
-    movie: Option<(wgpu::Texture, usize, (u32, u32))>,
+    movie: Option<Movie>,
     overlay_white: wgpu::BindGroup,
     nearest: wgpu::Sampler,
     /// This frame's overlay, in screen pixels of a screen `overlay_size`
@@ -217,7 +219,7 @@ pub struct Renderer {
     tri_quads: Vec<Option<TriQuads>>,
     /// Index buffers for the jello last built: for it, per prim, the solid
     /// rest and the see-through part.
-    jello_cache: (Vec<u32>, HashMap<usize, JelloSplit>),
+    jello_cache: JelloCache,
     uniform_buf: wgpu::Buffer,
     uniform_bg: wgpu::BindGroup,
     tex_bgl: wgpu::BindGroupLayout,
@@ -237,7 +239,7 @@ pub struct Renderer {
     tex_anims: HashMap<String, TexAnim>,
     animated: HashMap<usize, (TexAnim, Vec<usize>)>,
     particles: Vec<ParticleGroup>,
-    depth: Option<(wgpu::TextureView, u32, u32)>,
+    depth: Option<DepthTarget>,
     /// The characters' depth alone, for the lens flares when characters hide
     /// them (`flares_behind_characters`).
     char_depth: Option<wgpu::TextureView>,
@@ -249,7 +251,7 @@ pub struct Renderer {
     /// The level's sky: its box's faces, each a quad round
     /// the eye with its texture (in `tex_bgs`), drawn first — no depth, no
     /// fog — and its pipeline.
-    sky: Vec<(GpuPrim, usize)>,
+    sky: Vec<SkyFace>,
 }
 
 impl Renderer {
@@ -511,14 +513,17 @@ impl Renderer {
                 glass: None,
                 one_sided: false,
             };
-            self.sky.push((upload_prim(&gpu.device, &prim), texture));
+            self.sky.push(SkyFace {
+                prim: upload_prim(&gpu.device, &prim),
+                texture,
+            });
         }
     }
 
     /// The movie's picture this frame (`w` × `h` RGBA, display values): its
     /// texture made the first time (or at a new size), then rewritten.
     pub fn movie_frame(&mut self, gpu: &Gpu, w: u32, h: u32, rgba: &[u8]) {
-        if self.movie.as_ref().is_none_or(|m| m.2 != (w, h)) {
+        if self.movie.as_ref().is_none_or(|m| m.size != (w, h)) {
             let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("movie"),
                 size: wgpu::Extent3d {
@@ -550,9 +555,13 @@ impl Renderer {
                 ],
             });
             self.tex_bgs.push(bg);
-            self.movie = Some((tex, self.tex_bgs.len() - 1, (w, h)));
+            self.movie = Some(Movie {
+                texture: tex,
+                index: self.tex_bgs.len() - 1,
+                size: (w, h),
+            });
         }
-        let Some((tex, _, _)) = &self.movie else {
+        let Some(Movie { texture: tex, .. }) = &self.movie else {
             return;
         };
         gpu.queue.write_texture(
@@ -629,7 +638,11 @@ impl Renderer {
     }
 
     fn ensure_depth(&mut self, device: &wgpu::Device, w: u32, h: u32) {
-        if matches!(self.depth, Some((_, dw, dh)) if dw == w && dh == h) {
+        if self
+            .depth
+            .as_ref()
+            .is_some_and(|d| d.width == w && d.height == h)
+        {
             return;
         }
         let tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -647,7 +660,11 @@ impl Renderer {
             view_formats: &[],
         });
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        self.depth = Some((view, w, h));
+        self.depth = Some(DepthTarget {
+            view,
+            width: w,
+            height: h,
+        });
         let chars = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("character depth"),
             size: wgpu::Extent3d {
@@ -664,447 +681,58 @@ impl Renderer {
         });
         self.char_depth = Some(chars.create_view(&wgpu::TextureViewDescriptor::default()));
     }
-
-    /// Renders the scene into `target` (`w`×`h`) from `view_proj`. `characters`
-    /// lists the character instances to draw this frame, each naming an uploaded
-    /// model and its posed bone world-matrices (empty for an environment-only
-    /// view).
-    #[allow(clippy::too_many_arguments)]
-    pub fn render(
-        &mut self,
-        gpu: &Gpu,
-        target: &wgpu::TextureView,
-        w: u32,
-        h: u32,
-        view_proj: Mat4,
-        characters: &[CharDraw],
-        cam_right: Vec3,
-        cam_up: Vec3,
-    ) {
-        self.ensure_depth(&gpu.device, w, h);
-        // (Gamma set: the frame drawn into a texture, then through the ramp.)
-        let power = gamma::power(self.gamma);
-        let ramp = (power - 1.0).abs() > 1e-3;
-        let screen = target;
-        let frame = ramp.then(|| self.gamma_pass.frame(&gpu.device, w, h));
-        let target = frame.as_ref().unwrap_or(screen);
-        let beams = self.beam_prim(&gpu.device, cam_right, cam_up);
-        let sprites = self.sprite_prims(gpu, cam_right, cam_up);
-        let decals = self.decal_batches(gpu);
-        // The magic effects, their textures loaded.
-        let magic: Vec<(MagicDraw, usize)> = std::mem::take(&mut self.scene.magic)
-            .into_iter()
-            .map(|m| {
-                let t = self.texture_index(gpu, &m.texture);
-                (m, t)
-            })
-            .collect();
-        self.jello_buffers(gpu);
-        gpu.queue.write_buffer(
-            &self.uniform_buf,
-            0,
-            bytemuck::bytes_of(&Uniforms {
-                view_proj: view_proj.to_cols_array_2d(),
-                fog_color: [
-                    self.scene.fog.color[0],
-                    self.scene.fog.color[1],
-                    self.scene.fog.color[2],
-                    1.0,
-                ],
-                fog: [self.scene.fog.start, self.scene.fog.end, 0.0, 0.0],
-            }),
-        );
-
-        let depth_view = &self.depth.as_ref().unwrap().0;
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("frame"),
-            });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("level"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.04,
-                            g: 0.05,
-                            b: 0.07,
-                            a: 1.0,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            pass.set_bind_group(0, &self.uniform_bg, &[]);
-
-            // Opaque (depth write), then alpha, then additive glow on top. Within
-            // each bucket: the baked world-space scene prims, then every character
-            // instance's parts posed by that instance's bones.
-            // (A level part shaded by its script reference.)
-            // (A door's quads, flat in its shade.)
-            let env_shade = |p: &GpuPrim| {
-                shade_extra(
-                    p.env_ref
-                        .and_then(|r| self.scene.env_shades.get(&r))
-                        .or_else(|| p.door.and_then(|(d, _)| self.scene.door_shades.get(&d)))
-                        .copied(),
-                )
-            };
-            let draw_shaded =
-                |pass: &mut wgpu::RenderPass, p: &GpuPrim, model: Mat4, extra: [f32; 4]| {
-                    pass.set_push_constants(
-                        wgpu::ShaderStages::VERTEX,
-                        0,
-                        bytemuck::cast_slice(&push_block(model, extra)),
-                    );
-                    let bg = self
-                        .tex_bgs
-                        .get(self.shown(p.texture))
-                        .unwrap_or(&self.default_tex);
-                    pass.set_bind_group(1, bg, &[]);
-                    pass.set_vertex_buffer(0, p.vbuf.slice(..));
-                    pass.set_index_buffer(p.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..p.count, 0, 0..1);
-                };
-            let draw_prim = |pass: &mut wgpu::RenderPass, p: &GpuPrim, model: Mat4| {
-                pass.set_push_constants(
-                    wgpu::ShaderStages::VERTEX,
-                    0,
-                    bytemuck::cast_slice(&push_block(model, env_shade(p))),
-                );
-                let bg = self
-                    .tex_bgs
-                    .get(self.shown(p.texture))
-                    .unwrap_or(&self.default_tex);
-                pass.set_bind_group(1, bg, &[]);
-                pass.set_vertex_buffer(0, p.vbuf.slice(..));
-                pass.set_index_buffer(p.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..p.count, 0, 0..1);
-            };
-            // The sky first, round the eye (`ONrSky_Draw`).
-            if !self.sky.is_empty() {
-                pass.set_pipeline(&self.pipes.sky);
-                let model = Mat4::from_translation(self.scene.eye);
-                for (p, t) in &self.sky {
-                    pass.set_push_constants(
-                        wgpu::ShaderStages::VERTEX,
-                        0,
-                        bytemuck::cast_slice(&push_block(model, [0.0; 4])),
-                    );
-                    pass.set_bind_group(1, self.tex_bgs.get(*t).unwrap_or(&self.default_tex), &[]);
-                    pass.set_vertex_buffer(0, p.vbuf.slice(..));
-                    pass.set_index_buffer(p.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..p.count, 0, 0..1);
-                }
-            }
-            for (bucket, pipeline, cull_pipeline) in [
-                (Bucket::Opaque, &self.pipes.opaque, &self.pipes.opaque_cull),
-                (Bucket::Alpha, &self.pipes.blend, &self.pipes.blend_cull),
-                (
-                    Bucket::Additive,
-                    &self.pipes.additive,
-                    &self.pipes.additive_cull,
-                ),
-                (Bucket::Flare, &self.pipes.flare, &self.pipes.flare),
-            ] {
-                // (The option: the flares in a pass of their own, below.)
-                if bucket == Bucket::Flare && self.flares_behind_characters {
-                    continue;
-                }
-                let shown = |p: &&GpuPrim| {
-                    p.env_ref
-                        .is_none_or(|r| !self.scene.hidden_refs.contains(&r))
-                        && p.glass
-                            .is_none_or(|g| !self.scene.broken_glass.contains(&g))
-                };
-                // (Its solid and see-through parts; what glows on it glows on.)
-                let door_seen_through = |p: &GpuPrim| {
-                    matches!(p.bucket, Bucket::Opaque | Bucket::Alpha)
-                        && p.door.is_some_and(|d| self.scene.jello_doors.contains(&d))
-                };
-                // (Each bucket starts on its pipeline: what follows the level's
-                // prims — beams, sprites, characters, objects — draws with it,
-                // unculled.)
-                pass.set_pipeline(pipeline);
-                let mut culling = false;
-                for (k, p) in self
-                    .prims
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, p)| p.bucket == bucket && shown(p) && !door_seen_through(p))
-                {
-                    if culling != p.cull {
-                        pass.set_pipeline(if p.cull { cull_pipeline } else { pipeline });
-                        culling = p.cull;
-                    }
-                    let model = p
-                        .door
-                        .and_then(|d| self.scene.door_motion.get(&d))
-                        .copied()
-                        .unwrap_or(Mat4::IDENTITY);
-                    match self.jello_cache.1.get(&k) {
-                        // (Partly see-through: the solid rest only, here.)
-                        Some((solid, n, _, _)) => {
-                            pass.set_push_constants(
-                                wgpu::ShaderStages::VERTEX,
-                                0,
-                                bytemuck::cast_slice(&push_block(model, env_shade(p))),
-                            );
-                            pass.set_bind_group(
-                                1,
-                                self.tex_bgs
-                                    .get(self.shown(p.texture))
-                                    .unwrap_or(&self.default_tex),
-                                &[],
-                            );
-                            pass.set_vertex_buffer(0, p.vbuf.slice(..));
-                            pass.set_index_buffer(solid.slice(..), wgpu::IndexFormat::Uint32);
-                            pass.draw_indexed(0..*n, 0, 0..1);
-                        }
-                        None => draw_prim(&mut pass, p, model),
-                    }
-                }
-                if culling {
-                    pass.set_pipeline(pipeline);
-                }
-                // The see-through walls, with what is seen through.
-                if bucket == Bucket::Alpha && !self.jello_cache.1.is_empty() {
-                    for (&k, (_, _, seen, n)) in &self.jello_cache.1 {
-                        let p = &self.prims[k];
-                        if *n == 0 || !shown(&p) {
-                            continue;
-                        }
-                        // (Both sides: the original counts a jello quad two-sided,
-                        // `AKcGQ_Flag_2Sided`, so from behind it is still faintly
-                        // there.)
-                        pass.set_pipeline(&self.pipes.jello);
-                        // (A door's leaf where it stands: a closed door's
-                        // quads go see-through as any wall's.)
-                        let model = p
-                            .door
-                            .and_then(|d| self.scene.door_motion.get(&d))
-                            .copied()
-                            .unwrap_or(Mat4::IDENTITY);
-                        pass.set_push_constants(
-                            wgpu::ShaderStages::VERTEX,
-                            0,
-                            bytemuck::cast_slice(&push_block(model, env_shade(p))),
-                        );
-                        pass.set_bind_group(
-                            1,
-                            self.tex_bgs
-                                .get(self.shown(p.texture))
-                                .unwrap_or(&self.default_tex),
-                            &[],
-                        );
-                        pass.set_vertex_buffer(0, p.vbuf.slice(..));
-                        pass.set_index_buffer(seen.slice(..), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..*n, 0, 0..1);
-                    }
-                    pass.set_pipeline(pipeline);
-                }
-                // The objects in the camera's way, faint (`OBrDraw`'s jello
-                // alpha, 31 of 255): all their parts, with what is seen
-                // through.
-                if bucket == Bucket::Alpha && !self.scene.jello_doors.is_empty() {
-                    pass.set_pipeline(&self.pipes.object_jello);
-                    for p in self
-                        .prims
-                        .iter()
-                        .filter(|p| door_seen_through(p) && shown(p))
-                    {
-                        let model = p
-                            .door
-                            .and_then(|d| self.scene.door_motion.get(&d))
-                            .copied()
-                            .unwrap_or(Mat4::IDENTITY);
-                        draw_prim(&mut pass, p, model);
-                    }
-                    pass.set_pipeline(pipeline);
-                }
-                if bucket == Bucket::Alpha && characters.iter().any(|d| d.see_through) {
-                    pass.set_pipeline(&self.pipes.object_jello);
-                    for d in characters.iter().filter(|d| d.see_through) {
-                        let Some(cm) = self.char_models.get(d.model) else {
-                            continue;
-                        };
-                        for p in &cm.prims {
-                            let model = p
-                                .bone
-                                .and_then(|i| d.bones.get(i).copied())
-                                .unwrap_or(Mat4::IDENTITY);
-                            draw_shaded(&mut pass, p, model, shade_extra(d.shade));
-                        }
-                    }
-                    pass.set_pipeline(pipeline);
-                }
-                if let Some(b) = beams.as_ref().filter(|b| b.bucket == bucket) {
-                    draw_prim(&mut pass, b, Mat4::IDENTITY);
-                }
-                for p in sprites.iter().filter(|p| p.bucket == bucket) {
-                    draw_prim(&mut pass, p, Mat4::IDENTITY);
-                }
-                for d in characters
-                    .iter()
-                    .filter(|d| !d.see_through && d.alpha >= 1.0)
-                {
-                    let Some(cm) = self.char_models.get(d.model) else {
-                        continue;
-                    };
-                    for p in cm.prims.iter().filter(|p| p.bucket == bucket) {
-                        let model = match p.bone {
-                            Some(i) => d.bones.get(i).copied().unwrap_or(Mat4::IDENTITY),
-                            None => Mat4::IDENTITY,
-                        };
-                        draw_shaded(&mut pass, p, model, shade_extra(d.shade));
-                    }
-                }
-                // (A part drawn with the push constants' extra vec4.)
-                let draw_with = |pass: &mut wgpu::RenderPass,
-                                 p: &GpuPrim,
-                                 model: Mat4,
-                                 extra: [f32; 4],
-                                 texture: usize| {
-                    pass.set_push_constants(
-                        wgpu::ShaderStages::VERTEX,
-                        0,
-                        bytemuck::cast_slice(&push_block(model, extra)),
-                    );
-                    pass.set_bind_group(
-                        1,
-                        self.tex_bgs.get(texture).unwrap_or(&self.default_tex),
-                        &[],
-                    );
-                    pass.set_vertex_buffer(0, p.vbuf.slice(..));
-                    pass.set_index_buffer(p.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..p.count, 0, 0..1);
-                };
-                // Bodies fading (invisibility): every part blended at the
-                // body's alpha, depth unwritten (`ONrCharacter_Draw`).
-                if bucket == Bucket::Alpha
-                    && characters.iter().any(|d| d.alpha < 1.0 && d.alpha > 0.0)
-                {
-                    pass.set_pipeline(&self.pipes.faded);
-                    for d in characters
-                        .iter()
-                        .filter(|d| !d.see_through && d.alpha < 1.0 && d.alpha > 0.0)
-                    {
-                        let Some(cm) = self.char_models.get(d.model) else {
-                            continue;
-                        };
-                        for p in &cm.prims {
-                            let model = p
-                                .bone
-                                .and_then(|i| d.bones.get(i).copied())
-                                .unwrap_or(Mat4::IDENTITY);
-                            draw_with(
-                                &mut pass,
-                                p,
-                                model,
-                                [d.alpha, 0.0, 0.0, 0.0],
-                                self.shown(p.texture),
-                            );
-                        }
-                    }
-                    pass.set_pipeline(pipeline);
-                }
-                // The magic effects over them, added on (`TRrBody_DrawMagic`).
-                if bucket == Bucket::Additive && !magic.is_empty() {
-                    pass.set_pipeline(&self.pipes.magic);
-                    for (m, texture) in &magic {
-                        let Some(cm) = self.char_models.get(m.model) else {
-                            continue;
-                        };
-                        let kind = match m.kind {
-                            MagicKind::Shield => 0.0,
-                            MagicKind::Daodan => 1.0,
-                            MagicKind::Invis => 2.0,
-                        };
-                        for p in &cm.prims {
-                            let Some(bone) = p.bone else { continue };
-                            let alpha = m.alpha.get(bone).copied().unwrap_or(0.0);
-                            if alpha <= 0.0 {
-                                continue;
-                            }
-                            let model = m.bones.get(bone).copied().unwrap_or(Mat4::IDENTITY);
-                            draw_with(
-                                &mut pass,
-                                p,
-                                model,
-                                [alpha, m.time as f32, kind, 0.0],
-                                *texture,
-                            );
-                        }
-                    }
-                    pass.set_pipeline(pipeline);
-                }
-                // The decals: after the solid scene, before what is seen
-                // through or glows (in order: the level's, then the rest,
-                // oldest first).
-                if bucket == Bucket::Opaque {
-                    for (vbuf, ibuf, count, texture, additive) in &decals {
-                        pass.set_pipeline(if *additive {
-                            &self.pipes.decal_additive
-                        } else {
-                            &self.pipes.decal
-                        });
-                        let bg = self.tex_bgs.get(*texture).unwrap_or(&self.default_tex);
-                        pass.set_bind_group(1, bg, &[]);
-                        pass.set_vertex_buffer(0, vbuf.slice(..));
-                        pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..*count, 0, 0..1);
-                    }
-                }
-            }
-
-            // Billboard particles last: additive glow on top of everything,
-            // oriented to the camera via the push-constant right/up basis.
-            if !self.particles.is_empty() {
-                pass.set_pipeline(&self.pipes.particle);
-                let push = BillboardPush {
-                    right: cam_right.to_array(),
-                    _pad0: 0.0,
-                    up: cam_up.to_array(),
-                    _pad1: 0.0,
-                };
-                pass.set_push_constants(wgpu::ShaderStages::VERTEX, 0, bytemuck::bytes_of(&push));
-                for g in &self.particles {
-                    let bg = self.tex_bgs.get(g.texture).unwrap_or(&self.default_tex);
-                    pass.set_bind_group(1, bg, &[]);
-                    pass.set_vertex_buffer(0, g.vbuf.slice(..));
-                    pass.set_index_buffer(g.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..g.count, 0, 0..1);
-                }
-            }
-        }
-        if self.flares_behind_characters {
-            self.flare_pass(&mut encoder, target, characters, &sprites);
-        }
-        self.overlay_pass(gpu, &mut encoder, target);
-        if ramp {
-            self.gamma_pass.apply(&mut encoder, screen, power);
-        }
-        gpu.queue.submit([encoder.finish()]);
-    }
 }
 
-/// A prim split for the jello: its solid rest and its see-through part
-/// (index buffers and counts).
-type JelloSplit = (wgpu::Buffer, u32, wgpu::Buffer, u32);
+/// Some of a prim's triangles: their index buffer and its length.
+struct Indices {
+    buf: wgpu::Buffer,
+    count: u32,
+}
+
+/// A prim split for the jello: its solid rest and its see-through part.
+struct JelloSplit {
+    solid: Indices,
+    seen: Indices,
+}
+
+/// The jello last built: for which quads (sorted), and each prim's split
+/// (by prim index).
+#[derive(Default)]
+struct JelloCache {
+    quads: Vec<u32>,
+    split: HashMap<usize, JelloSplit>,
+}
+
+/// A batch of decals sharing a texture and a blend: its vertex and index
+/// buffers, its index count.
+struct DecalBatch {
+    vbuf: wgpu::Buffer,
+    ibuf: wgpu::Buffer,
+    count: u32,
+    texture: usize,
+    additive: bool,
+}
+
+/// One face of the sky box, and its texture.
+struct SkyFace {
+    prim: GpuPrim,
+    texture: usize,
+}
+
+/// The depth buffer, and the size it was made for.
+struct DepthTarget {
+    view: wgpu::TextureView,
+    width: u32,
+    height: u32,
+}
+
+/// The movie playing's picture: its texture (rewritten each frame), its
+/// place in the texture table, its size.
+struct Movie {
+    texture: wgpu::Texture,
+    index: usize,
+    size: (u32, u32),
+}
 
 /// A level prim's triangles (its index list) and the quad each came from.
 struct TriQuads {
@@ -1163,16 +791,20 @@ impl Renderer {
 
     /// How many see-through (jello) triangles the last frame drew.
     pub fn jello_triangles(&self) -> u32 {
-        self.jello_cache.1.values().map(|(_, _, _, n)| n / 3).sum()
+        self.jello_cache
+            .split
+            .values()
+            .map(|s| s.seen.count / 3)
+            .sum()
     }
 
     /// How many of those were doors' (a closed door's own quads).
     pub fn jello_door_triangles(&self) -> u32 {
         self.jello_cache
-            .1
+            .split
             .iter()
             .filter(|(&k, _)| self.prims.get(k).is_some_and(|p| p.door.is_some()))
-            .map(|(_, (_, _, _, n))| n / 3)
+            .map(|(_, s)| s.seen.count / 3)
             .sum()
     }
 
@@ -1181,7 +813,7 @@ impl Renderer {
     fn jello_buffers(&mut self, gpu: &Gpu) {
         let mut want = self.scene.jello.clone();
         want.sort_unstable();
-        if want == self.jello_cache.0 {
+        if want == self.jello_cache.quads {
             return;
         }
         let set: HashSet<u32> = want.iter().copied().collect();
@@ -1200,8 +832,9 @@ impl Renderer {
                 }
                 .extend_from_slice(t);
             }
-            let buf = |v: &[u32]| {
-                gpu.device
+            let indices = |v: &[u32]| Indices {
+                buf: gpu
+                    .device
                     .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("jello ibuf"),
                         contents: bytemuck::cast_slice(if v.is_empty() {
@@ -1210,102 +843,18 @@ impl Renderer {
                             v
                         }),
                         usage: wgpu::BufferUsages::INDEX,
-                    })
+                    }),
+                count: v.len() as u32,
             };
             split.insert(
                 k,
-                (
-                    buf(&solid),
-                    solid.len() as u32,
-                    buf(&seen),
-                    seen.len() as u32,
-                ),
-            );
-        }
-        self.jello_cache = (want, split);
-    }
-
-    /// The lens flares when characters hide them (`flares_behind_characters`):
-    /// the solid bodies' depth laid down on its own (the colour kept), then
-    /// the flares added where no body is in front of them.
-    fn flare_pass(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        characters: &[CharDraw],
-        sprites: &[GpuPrim],
-    ) {
-        let Some(depth) = self.char_depth.as_ref() else {
-            return;
-        };
-        let flares = self
-            .prims
-            .iter()
-            .chain(sprites)
-            .filter(|p| p.bucket == Bucket::Flare);
-        if flares.clone().next().is_none() {
-            return;
-        }
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("flares behind characters"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
+                JelloSplit {
+                    solid: indices(&solid),
+                    seen: indices(&seen),
                 },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Discard,
-                }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-        pass.set_bind_group(0, &self.uniform_bg, &[]);
-        let draw = |pass: &mut wgpu::RenderPass, p: &GpuPrim, model: Mat4| {
-            pass.set_push_constants(
-                wgpu::ShaderStages::VERTEX,
-                0,
-                bytemuck::cast_slice(&push_block(model, [0.0; 4])),
             );
-            pass.set_bind_group(
-                1,
-                self.tex_bgs
-                    .get(self.shown(p.texture))
-                    .unwrap_or(&self.default_tex),
-                &[],
-            );
-            pass.set_vertex_buffer(0, p.vbuf.slice(..));
-            pass.set_index_buffer(p.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..p.count, 0, 0..1);
-        };
-        pass.set_pipeline(&self.pipes.char_depth);
-        for d in characters
-            .iter()
-            .filter(|d| !d.see_through && d.alpha >= 1.0)
-        {
-            let Some(cm) = self.char_models.get(d.model) else {
-                continue;
-            };
-            for p in cm.prims.iter().filter(|p| p.bucket == Bucket::Opaque) {
-                let model = p
-                    .bone
-                    .and_then(|i| d.bones.get(i).copied())
-                    .unwrap_or(Mat4::IDENTITY);
-                draw(&mut pass, p, model);
-            }
         }
-        pass.set_pipeline(&self.pipes.flare_depth);
-        for p in flares {
-            draw(&mut pass, p, Mat4::IDENTITY);
-        }
+        self.jello_cache = JelloCache { quads: want, split };
     }
 
     /// Draws this frame's overlay over the target, in order.
@@ -1324,10 +873,9 @@ impl Renderer {
         let mut batches: Vec<(Option<usize>, bool, Range<u32>)> = Vec::new();
         for d in &draws {
             let tex = d.texture.as_ref().map(|p| {
-                if let (true, Some((_, i, _))) =
-                    (p.as_path() == Path::new(MOVIE_TEXTURE), &self.movie)
+                if let (true, Some(movie)) = (p.as_path() == Path::new(MOVIE_TEXTURE), &self.movie)
                 {
-                    return *i;
+                    return movie.index;
                 }
                 if let Some(&i) = self.overlay_textures.get(p) {
                     return i;
@@ -1601,7 +1149,7 @@ impl Renderer {
 
     /// This frame's decals as meshes: consecutive ones sharing a texture
     /// and blend in one (so the drawing order holds).
-    fn decal_batches(&mut self, gpu: &Gpu) -> Vec<(wgpu::Buffer, wgpu::Buffer, u32, usize, bool)> {
+    fn decal_batches(&mut self, gpu: &Gpu) -> Vec<DecalBatch> {
         let decals = std::mem::take(&mut self.scene.decals);
         let mut batches: Vec<(usize, bool, Vec<DecalVertex>, Vec<u32>)> = Vec::new();
         for d in &decals {
@@ -1645,7 +1193,13 @@ impl Renderer {
                         contents: bytemuck::cast_slice(&i),
                         usage: wgpu::BufferUsages::INDEX,
                     });
-                (vbuf, ibuf, i.len() as u32, t, additive)
+                DecalBatch {
+                    vbuf,
+                    ibuf,
+                    count: i.len() as u32,
+                    texture: t,
+                    additive,
+                }
             })
             .collect()
     }

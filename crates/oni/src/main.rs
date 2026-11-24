@@ -45,6 +45,7 @@ use glam::{Mat4, Quat, Vec3};
 use crate::anim::skel::{self, Character, Clip};
 use crate::app::{display, game, install};
 use crate::render::camera::Camera;
+use crate::render::Viewpoint;
 use crate::render::{billboard, gltf, CharDraw, Gpu, Renderer};
 use crate::world::{classes, doors};
 
@@ -588,7 +589,12 @@ pub fn render_to_rgba(
         view_formats: &[],
     });
     let view = color.create_view(&wgpu::TextureViewDescriptor::default());
-    renderer.render(gpu, &view, w, h, view_proj, characters, cam_right, cam_up);
+    let cam = Viewpoint {
+        view_proj,
+        right: cam_right,
+        up: cam_up,
+    };
+    renderer.render(gpu, &view, w, h, characters, cam);
 
     // Copy to a readback buffer (bytes_per_row aligned to 256).
     let bpr = (4 * w).div_ceil(256) * 256;
