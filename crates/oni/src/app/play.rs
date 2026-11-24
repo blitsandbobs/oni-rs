@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use glam::Vec3;
-use oni_config::Action;
+use oni_config::{Action, InputTuning};
 use winit::keyboard::KeyCode;
 
 use super::game::{next_level, splash_texture, After, Continue, Splash};
@@ -50,6 +50,34 @@ pub(super) struct PlayWorld {
     /// Mission play's flow: which level, a splash up,
     /// a key pressed since the last frame.
     pub(super) flow: Option<Flow>,
+}
+
+impl PlayWorld {
+    /// This frame's mouse motion onto the player (none while frozen): X
+    /// turns the facing it wants (negated; at most ±π) — or, in look mode,
+    /// its aim off the facing — and Y its aim's pitch (±π/2). (As the game
+    /// ships, its "invert mouse" option on, the mouse moved down aims down;
+    /// with a gun the mouse moves at the gun's aiming speed × ½.)
+    fn steer(&mut self, tuning: InputTuning, controls: u32, frozen: bool) {
+        let dx = std::mem::take(&mut self.mouse_dx);
+        let dy = std::mem::take(&mut self.mouse_dy);
+        let (dx, dy) = if frozen { (0.0, 0.0) } else { (dx, dy) };
+        let dy = if tuning.invert_y { dy } else { -dy };
+        let sens = MOUSE_SENS * tuning.mouse_sensitivity;
+        let sens = sens * self.world.aiming_speed(0).map_or(1.0, |s| s * 0.5);
+        let look = controls & key::LOOK != 0;
+        if let Some(player) = self.world.player_mut() {
+            let turn = (-dx * sens).clamp(-std::f32::consts::PI, std::f32::consts::PI);
+            if look {
+                player.aim.lr = (player.aim.lr + turn)
+                    .clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+            } else {
+                player.facing.adjust_desired(turn);
+            }
+            player.aim.ud = (player.aim.ud + dy * sens)
+                .clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+        }
+    }
 }
 
 /// Where mission play is, and what it goes on to.
@@ -315,8 +343,51 @@ impl State {
     /// camera follows the player third-person. Stepped at a fixed 60 Hz, driving
     /// every fighter in the world (player from keys, dummies idle for now).
     fn update_play(&mut self, dt: f32) {
-        // Resolve held keys → actions through the bindings (Oni defaults: WASD =
-        // forward/back + strafe, Caps Lock = walk; rebindable later).
+        let controls = self.controls();
+        // A splash screen up: the game stands still until it is over, then
+        // goes on as the splash says (its sound still running).
+        if let Some(pw) = self
+            .play
+            .as_mut()
+            .filter(|p| p.flow.as_ref().is_some_and(|f| f.splash.is_some()))
+        {
+            audio_only(pw, dt);
+        }
+        if let Some(after) = self.splash_tick(dt) {
+            self.after_splash(after);
+            return;
+        }
+        if self
+            .play
+            .as_ref()
+            .and_then(|p| p.flow.as_ref())
+            .is_some_and(|f| f.splash.is_some())
+        {
+            return;
+        }
+        let menu_up = self.front.as_ref().is_some_and(|f| f.menu.is_some());
+        let tuning = self.tuning;
+        let Some(pw) = self.play.as_mut() else {
+            return;
+        };
+        // (A data console's text up, or the main menu: the game stands
+        // still.)
+        let frozen = pw.world.hud.modal() || menu_up;
+        pw.steer(tuning, controls, frozen);
+        self.run_ticks(dt, controls, frozen);
+        // The game camera (`world/camera.rs`).
+        let aspect = self.config.width as f32 / self.config.height as f32;
+        if let Some(pw) = self.play.as_mut() {
+            pw.world.camera.aspect = aspect;
+            self.cam = pw.world.camera.render_camera(aspect);
+        }
+        self.flow_check();
+    }
+
+    /// The controls held: the keys and mouse buttons down, through the
+    /// bindings (Oni defaults: WASD = forward/back + strafe, Caps Lock =
+    /// walk), as the game's control bits.
+    fn controls(&self) -> u32 {
         let held = |a: Action| {
             self.keys
                 .iter()
@@ -352,65 +423,19 @@ impl State {
                 controls |= bit;
             }
         }
-        let tuning = self.tuning;
-        let sens = MOUSE_SENS * tuning.mouse_sensitivity;
+        controls
+    }
 
-        // A splash screen up: the game stands still until it is over, then
-        // goes on as the splash says (its sound still running).
-        if let Some(pw) = self
-            .play
-            .as_mut()
-            .filter(|p| p.flow.as_ref().is_some_and(|f| f.splash.is_some()))
-        {
-            audio_only(pw, dt);
-        }
-        if let Some(after) = self.splash_tick(dt) {
-            self.after_splash(after);
-            return;
-        }
-        if self
-            .play
-            .as_ref()
-            .and_then(|p| p.flow.as_ref())
-            .is_some_and(|f| f.splash.is_some())
-        {
-            return;
-        }
+    /// The level's ticks this frame, each the mission's game tick (or the
+    /// world's step): a cutscene being skipped 32, whatever the clock; else
+    /// those passed on the clock (slow motion: at half the real one) — at
+    /// most 6 a frame (`iComputeDeltaTicks`; a cutscene owes the rest to
+    /// the next). None while frozen, the sound running on.
+    fn run_ticks(&mut self, dt: f32, controls: u32, frozen: bool) {
         let Some(pw) = self.play.as_mut() else {
             return;
         };
-
-        // Apply this frame's accumulated mouse motion to the player's facing
-        // target (Oni: mouse-X → desiredFacing, negated; clamped ±π) and aim
-        // pitch (mouse-Y → aimingUD, clamped ±π/2).
-        let dx = std::mem::take(&mut pw.mouse_dx);
-        let dy = std::mem::take(&mut pw.mouse_dy);
-        // (A data console's text up, or the main menu: the game stands
-        // still.)
-        let frozen = pw.world.hud.modal() || self.front.as_ref().is_some_and(|f| f.menu.is_some());
-        let (dx, dy) = if frozen { (0.0, 0.0) } else { (dx, dy) };
-        // (As the game ships — its "invert mouse" option on — the mouse
-        // moved down aims down.)
-        let dy = if tuning.invert_y { dy } else { -dy };
-        // (With a gun the mouse moves at the gun's aiming speed × ½.)
-        let sens = sens * pw.world.aiming_speed(0).map_or(1.0, |s| s * 0.5);
-        let look = controls & key::LOOK != 0;
-        if let Some(player) = pw.world.player_mut() {
-            let turn = (-dx * sens).clamp(-std::f32::consts::PI, std::f32::consts::PI);
-            if look {
-                // Look mode: the mouse turns the aim off the facing.
-                player.aim.lr = (player.aim.lr + turn)
-                    .clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
-            } else {
-                player.facing.adjust_desired(turn);
-            }
-            player.aim.ud = (player.aim.ud + dy * sens)
-                .clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
-        }
-
-        // (Slow motion: the game's clock runs at half the real one.)
         pw.accum += dt / pw.world.time_scale();
-        // A cutscene being skipped: 32 ticks this frame, whatever the clock.
         let mut fast = if frozen { None } else { pw.world.skip_frame() };
         if frozen {
             // (The sound runs on: loops, fades, the volume.)
@@ -420,8 +445,6 @@ impl State {
         if fast.is_some() {
             pw.accum = 0.0;
         }
-        // Else the ticks passed on the clock — at most 6 a frame
-        // (`iComputeDeltaTicks`; a cutscene owes the rest to the next).
         let mut ticks = 0;
         if fast.is_none() && !frozen {
             let available = (pw.accum / TICK) as u32;
@@ -451,12 +474,6 @@ impl State {
                 }
             }
         }
-
-        // The game camera (`world/camera.rs`).
-        let aspect = self.config.width as f32 / self.config.height as f32;
-        pw.world.camera.aspect = aspect;
-        self.cam = pw.world.camera.render_camera(aspect);
-        self.flow_check();
     }
 
     /// After the level's ticks (`Oni.c`'s loop): a splash a script asked

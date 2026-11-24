@@ -257,7 +257,7 @@ impl State {
     }
 
     /// The screen's size in the UI's pixels (what the in-game UI lays out on).
-    fn ui_screen(&self) -> (f32, f32) {
+    pub(super) fn ui_screen(&self) -> (f32, f32) {
         let scale = self.ui_scale();
         (
             self.config.width as f32 / scale,
