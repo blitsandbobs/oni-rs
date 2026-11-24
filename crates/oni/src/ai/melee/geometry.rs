@@ -7,7 +7,7 @@
 
 use glam::{Vec2, Vec3};
 
-use crate::anim::skel::Clip;
+use crate::anim::skel::{Clip, Strike};
 use crate::quirks::Quirks;
 
 /// A target as the attacker sees it.
@@ -195,37 +195,9 @@ pub fn intersect(attacker: &Attacker, target: &Target) -> Result<u16, Miss> {
         if reach.strikes[next].tick == tick {
             struck = true;
             let s = reach.strikes[next];
-            let (lo, hi) = (s.min_height + a.y - t.y, s.max_height + a.y - t.y);
-            let (feet, head) = body_of(target.clip, target_tick);
-            if hi < feet + HEIGHT_OVERLAP {
-                counts[1] += 1;
-            } else if lo > head - HEIGHT_OVERLAP {
-                counts[0] += 1;
-            } else {
-                // A ray from the attacker along the strike's bearing (the
-                // original quantises it to 256 sectors).
-                let step = std::f32::consts::TAU / 65535.0;
-                let sector = ((s.angle / step).round() as u32 >> 8) & 0xFF;
-                let ang = (sector * 256 + 128) as f32 * step;
-                let d = Vec2::new(ang.sin(), ang.cos());
-                let u = flat(a) - flat(t);
-                let c = u.length_squared() - r * r;
-                if c < 0.0 {
-                    return Ok(tick - attacker.tick);
-                }
-                let b = 2.0 * u.dot(d);
-                if b > 0.0 {
-                    counts[4] += 1;
-                } else {
-                    let disc = b * b - 4.0 * c;
-                    if disc < 0.0 {
-                        counts[2] += 1;
-                    } else if (-b - disc.sqrt()) / 2.0 < s.distance {
-                        return Ok(tick - attacker.tick);
-                    } else {
-                        counts[3] += 1;
-                    }
-                }
+            match judge_strike(&s, a, t, r, body_of(target.clip, target_tick)) {
+                None => return Ok(tick - attacker.tick),
+                Some(slot) => counts[slot] += 1,
             }
             next += 1;
             if next == reach.strikes.len() {
@@ -270,14 +242,59 @@ pub fn intersect(attacker: &Attacker, target: &Target) -> Result<u16, Miss> {
             let overlap =
                 a.y + my_feet < t.y + its_head + head_twice && t.y + its_feet < a.y + my_head;
             if d.length_squared() <= touch2 && overlap {
-                match dir {
-                    2 => a.z = t.z + (touch2 - d.x * d.x).max(0.0).sqrt(), // back
-                    3 => a.x = t.x - (touch2 - d.y * d.y).max(0.0).sqrt(), // left
-                    4 => a.x = t.x + (touch2 - d.y * d.y).max(0.0).sqrt(), // right
-                    _ => a.z = t.z - (touch2 - d.x * d.x).max(0.0).sqrt(), // forward
-                }
+                hold_back(&mut a, t, d, touch2, dir);
             }
         }
+    }
+}
+
+/// One strike against the target (`r` across, `body` its feet and head
+/// heights): None if it lands, else the miss's tally slot (above, below,
+/// angle, distance, behind). `a`, `t`: the attacker's and target's
+/// positions.
+fn judge_strike(s: &Strike, a: Vec3, t: Vec3, r: f32, body: (f32, f32)) -> Option<usize> {
+    let (lo, hi) = (s.min_height + a.y - t.y, s.max_height + a.y - t.y);
+    let (feet, head) = body;
+    if hi < feet + HEIGHT_OVERLAP {
+        return Some(1);
+    }
+    if lo > head - HEIGHT_OVERLAP {
+        return Some(0);
+    }
+    // A ray from the attacker along the strike's bearing (the original
+    // quantises it to 256 sectors).
+    let step = std::f32::consts::TAU / 65535.0;
+    let sector = ((s.angle / step).round() as u32 >> 8) & 0xFF;
+    let ang = (sector * 256 + 128) as f32 * step;
+    let d = Vec2::new(ang.sin(), ang.cos());
+    let u = flat(a) - flat(t);
+    let c = u.length_squared() - r * r;
+    if c < 0.0 {
+        return None;
+    }
+    let b = 2.0 * u.dot(d);
+    if b > 0.0 {
+        return Some(4);
+    }
+    let disc = b * b - 4.0 * c;
+    if disc < 0.0 {
+        Some(2)
+    } else if (-b - disc.sqrt()) / 2.0 < s.distance {
+        None
+    } else {
+        Some(3)
+    }
+}
+
+/// Bodies touching between strikes: the attacker is held back along its
+/// attack axis (`dir`: back, left, right, else forward), `d` the flat way
+/// from the target to it.
+fn hold_back(a: &mut Vec3, t: Vec3, d: Vec2, touch2: f32, dir: u16) {
+    match dir {
+        2 => a.z = t.z + (touch2 - d.x * d.x).max(0.0).sqrt(), // back
+        3 => a.x = t.x - (touch2 - d.y * d.y).max(0.0).sqrt(), // left
+        4 => a.x = t.x + (touch2 - d.y * d.y).max(0.0).sqrt(), // right
+        _ => a.z = t.z - (touch2 - d.x * d.x).max(0.0).sqrt(), // forward
     }
 }
 
