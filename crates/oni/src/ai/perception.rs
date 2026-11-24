@@ -428,6 +428,33 @@ pub struct Perception {
     alert_vocal_timer: u32,
 }
 
+/// Who hurt an AI: which fighter, its team, and where its feet were.
+pub struct Attacker {
+    pub who: usize,
+    pub team: Team,
+    pub feet: Vec3,
+}
+
+/// How an AI was hurt (`damage`, in melee or not), and what it judges the
+/// offense by: where it stands, its full hit points, and its neutral enemy
+/// range.
+pub struct Hurt {
+    pub damage: i32,
+    pub melee: bool,
+    pub at: Vec3,
+    pub max_hp: i32,
+    pub enemy_range: f32,
+}
+
+/// A contact just noted: which, and whether its strength rose or reached
+/// a new high.
+#[derive(Clone, Copy)]
+struct Noted {
+    idx: usize,
+    upgraded: bool,
+    first_sighting: bool,
+}
+
 /// A neutral that hurt us stays hostile this long.
 const HOSTILITY_TICKS: u64 = 900;
 /// The startle only follows the alert's first rise within this long.
@@ -542,6 +569,72 @@ impl Perception {
         damage: i32,
         now: u64,
     ) {
+        let seen = self.note(who, their_team, stimulus, strength, location, now);
+        self.announce(seen, stimulus, damage, now);
+    }
+
+    /// `AI2rKnowledge_HurtBy`: hurt (`hurt`) by `by`. A friend's hurt goes
+    /// unnoticed. A neutral takes offense — turning hostile for a while —
+    /// if it hurt us badly (over half our hit points in all), or if we
+    /// aren't already in danger (a hostile threat known strongly, within
+    /// our neutral enemy range); else it was a stray blow in a fight.
+    pub fn hurt_by(&mut self, by: Attacker, hurt: Hurt, now: u64) {
+        if self.team.regards(by.team) == Relation::Friend {
+            return;
+        }
+        let in_danger = self.in_danger(hurt.at, hurt.enemy_range);
+        let (stimulus, strength) = if hurt.melee {
+            (Stimulus::HitMelee, Strength::Definite)
+        } else {
+            (Stimulus::HitWeapon, Strength::Strong)
+        };
+        let seen = self.note(
+            Some(by.who),
+            Some(by.team),
+            stimulus,
+            strength,
+            by.feet,
+            now,
+        );
+        let c = &mut self.contacts[seen.idx];
+        c.hurt_me = true;
+        c.hurt_me_melee |= hurt.melee;
+        c.damage += hurt.damage;
+        if c.priority == Priority::Friendly {
+            if c.damage > hurt.max_hp / 2 || !in_danger {
+                c.been_hostile = true;
+                c.priority = Priority::HostileThreat;
+                c.hostile_until = now + HOSTILITY_TICKS;
+            }
+        } else {
+            c.been_hostile = true;
+            c.priority = c.priority.max(Priority::HostileThreat);
+            c.hostile_until = u64::MAX;
+        }
+        self.announce(seen, stimulus, hurt.damage, now);
+    }
+
+    /// Whether a hostile threat known at least strongly is within `range`
+    /// of `at`.
+    fn in_danger(&self, at: Vec3, range: f32) -> bool {
+        self.contacts.iter().any(|c| {
+            c.strength >= Strength::Strong
+                && c.priority == Priority::HostileThreat
+                && c.location.distance_squared(at) < range * range
+        })
+    }
+
+    /// Records a stimulus about `who` (or nobody) at `location` in its
+    /// contact (a new one if need be).
+    fn note(
+        &mut self,
+        who: Option<usize>,
+        their_team: Option<Team>,
+        stimulus: Stimulus,
+        strength: Strength,
+        location: Vec3,
+        now: u64,
+    ) -> Noted {
         let threat = |team: Option<Team>, me: Team| match team {
             None => Priority::HostileNoThreat,
             Some(t) if t.regards(me) == Relation::Hostile => Priority::HostileThreat,
@@ -589,19 +682,22 @@ impl Perception {
             c.strength = strength;
             c.degrade_at = now + u64::from(tuning.contact_decay(strength));
         }
-        if matches!(stimulus, Stimulus::HitWeapon | Stimulus::HitMelee) {
-            c.hurt_me = true;
-            c.hurt_me_melee |= stimulus == Stimulus::HitMelee;
-            c.damage += damage;
-            if c.priority == Priority::Friendly {
-                c.been_hostile = true;
-                c.priority = Priority::HostileThreat;
-                c.hostile_until = now + HOSTILITY_TICKS;
-            } else {
-                c.been_hostile = true;
-                c.priority = c.priority.max(Priority::HostileThreat);
-            }
+        Noted {
+            idx,
+            upgraded,
+            first_sighting,
         }
+    }
+
+    /// Ranks the contacts after `seen`'s change, alerts on it and tells
+    /// behaviour.
+    fn announce(&mut self, seen: Noted, stimulus: Stimulus, damage: i32, now: u64) {
+        let Noted {
+            idx,
+            upgraded,
+            first_sighting,
+        } = seen;
+        let c = &self.contacts[idx];
         let contact = c.clone();
         self.rank();
         if !self.non_combatant {
@@ -954,6 +1050,48 @@ mod tests {
         let up = Vec3::new(0.0, 1.0, 1.0).normalize() * 100.0;
         assert_eq!(t.sees(up, look, Vec3::Y, false, false), None);
         assert!(t.sees(up, look, Vec3::Y, false, true).is_some());
+    }
+
+    /// `AI2rKnowledge_HurtBy`: a friend's blow goes unnoticed; a neutral
+    /// hurt by us turns on us unless it is already in a fight — then only
+    /// once we have hurt it badly.
+    #[test]
+    fn a_stray_blow_in_a_fight_gives_no_offense() {
+        let by = |who| Attacker {
+            who,
+            team: Team::Konoko,
+            feet: Vec3::ZERO,
+        };
+        let hurt = |damage| Hurt {
+            damage,
+            melee: true,
+            at: Vec3::ZERO,
+            max_hp: 25,
+            enemy_range: 100.0,
+        };
+        let mut friend = Perception::new(Tuning::default(), Team::Tctf);
+        friend.hurt_by(by(0), hurt(4), 0);
+        assert!(friend.about(0).is_none(), "a friend ignores it");
+
+        let mut calm = Perception::new(Tuning::default(), Team::Neutral);
+        calm.hurt_by(by(0), hurt(4), 0);
+        assert_eq!(calm.about(0).unwrap().priority, Priority::HostileThreat);
+
+        let mut fighting = Perception::new(Tuning::default(), Team::Neutral);
+        fighting.perceive(
+            Some(1),
+            Some(Team::Syndicate),
+            Stimulus::SightDefinite,
+            Strength::Definite,
+            Vec3::new(30.0, 0.0, 0.0),
+            0,
+            0,
+        );
+        fighting.hurt_by(by(0), hurt(4), 1);
+        assert_eq!(fighting.about(0).unwrap().priority, Priority::Friendly);
+        // Over half its hit points in all: offense taken after all.
+        fighting.hurt_by(by(0), hurt(9), 2);
+        assert_eq!(fighting.about(0).unwrap().priority, Priority::HostileThreat);
     }
 
     #[test]

@@ -15,7 +15,7 @@ use oni_schema::files::{GameSettingsFile, ItemsFile, ObjectAnimationsFile, Textu
 
 use super::{World, PLAYER};
 use crate::ai::goals::{FreeGun, GunView, Projectile, Spread};
-use crate::ai::perception::{Relation, Stimulus, Strength, Team};
+use crate::ai::perception::{Attacker, Hurt, Relation, Stimulus, Team};
 use crate::ai::Brain;
 use crate::anim::input::key;
 use crate::anim::motion::Urge;
@@ -337,8 +337,13 @@ impl<'a> ShotHost<'a> {
     /// `InflictDamage`: a hit or a blast reaching character `who`. True
     /// when the particle already hit it (a duplicate).
     fn inflict(&mut self, who: usize, hit: WeaponHit) -> bool {
-        let attacker = particles::owner::character(hit.owner)
-            .and_then(|a| Some((a, self.fighters.get(a)?.feet(), self.teams.get(a).copied())));
+        let attacker = particles::owner::character(hit.owner).and_then(|a| {
+            Some(Attacker {
+                who: a,
+                team: *self.teams.get(a)?,
+                feet: self.fighters.get(a)?.feet(),
+            })
+        });
         let shield_mask = self.shield_mask(who, hit.at, hit.radius);
         let Some(f) = self.fighters.get_mut(who) else {
             return false;
@@ -378,23 +383,22 @@ impl<'a> ShotHost<'a> {
         }
         let physical = if kind == damage::PICK_UP { 0 } else { damage };
         if kind == damage::PICK_UP {
-            f.picked_up(damage, stun, attacker.map(|(a, _, _)| a));
+            f.picked_up(damage, stun, attacker.as_ref().map(|a| a.who));
         }
         f.last_impact = dir * (damage as f32).clamp(5.0, 15.0);
         f.take_damage(physical, dir * knockback);
         if !f.is_unstoppable() && f.alive() {
             f.react_to_shot(kind, stun.max(0) as u16, dir);
         }
-        if let (Some((a, feet, team)), Some(p)) = (attacker, f.ai.perception.as_mut()) {
-            p.perceive(
-                Some(a),
-                team,
-                Stimulus::HitWeapon,
-                Strength::Definite,
-                feet,
-                damage,
-                self.now,
-            );
+        let hurt = Hurt {
+            damage,
+            melee: false,
+            at: f.feet(),
+            max_hp: f.max_hp,
+            enemy_range: f.talk.settings.enemy_range,
+        };
+        if let (Some(by), Some(p)) = (attacker, f.ai.perception.as_mut()) {
+            p.hurt_by(by, hurt, self.now);
         }
         let f = &self.fighters[who];
         eprintln!(

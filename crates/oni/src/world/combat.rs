@@ -5,7 +5,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use glam::{Quat, Vec3};
 
 use crate::ai::avoid::With;
-use crate::ai::perception::{Relation, Stimulus, Strength};
+use crate::ai::perception::{Attacker, Hurt, Relation, Stimulus};
 use crate::ai::Brain;
 use crate::angle;
 use crate::angle::wrap_pi as wrap;
@@ -558,20 +558,22 @@ impl World {
 
     /// The victim `b` knows who hit it (`a`).
     fn tell_victim(&mut self, a: usize, b: usize, damage: i32) {
-        let (team, feet) = (self.fighters[a].team(), self.fighters[a].feet());
+        let by = Attacker {
+            who: a,
+            team: self.fighters[a].team(),
+            feet: self.fighters[a].feet(),
+        };
         let now = self.now as u64;
-        if let Some(p) = self.fighters[b].ai.perception.as_mut() {
-            if p.team.regards(team) != Relation::Friend || p.about(a).is_some() {
-                p.perceive(
-                    Some(a),
-                    Some(team),
-                    Stimulus::HitMelee,
-                    Strength::Definite,
-                    feet,
-                    damage,
-                    now,
-                );
-            }
+        let f = &mut self.fighters[b];
+        let hurt = Hurt {
+            damage,
+            melee: true,
+            at: f.feet(),
+            max_hp: f.max_hp,
+            enemy_range: f.talk.settings.enemy_range,
+        };
+        if let Some(p) = f.ai.perception.as_mut() {
+            p.hurt_by(by, hurt, now);
         }
     }
 }

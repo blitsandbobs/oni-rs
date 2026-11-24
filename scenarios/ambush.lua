@@ -26,7 +26,9 @@ local start = {}
 for _, s in ipairs(strikers) do local x, _, z = pos_of(s) start[s] = { x, z } end
 
 local melee, at_konoko = {}, false
-for _ = 1, 1500 do
+-- (About 1500 ticks till they reach her as shipped: a Striker thrown into
+-- the others no longer sets them on each other.)
+for _ = 1, 2000 do
   step(1)
   for _, id in ipairs(cops) do
     if goal_of(id):match("Melee") then melee[id] = true end
