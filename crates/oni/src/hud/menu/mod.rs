@@ -324,6 +324,15 @@ pub enum Key {
     PageDown,
 }
 
+/// A click on a list's row: the control, the row, when (for a double
+/// click).
+#[derive(Clone, Copy, Debug)]
+struct Click {
+    control: usize,
+    row: usize,
+    at: Instant,
+}
+
 /// One dialog up.
 #[derive(Clone, Debug)]
 pub struct Window {
@@ -332,7 +341,7 @@ pub struct Window {
     pub controls: Vec<Control>,
     focus: Option<usize>,
     /// The list row last clicked, and when (double clicks).
-    last_click: Option<(usize, usize, Instant)>,
+    last_click: Option<Click>,
     /// The line height of each list (by control index).
     line: HashMap<usize, f32>,
     /// When the sliders' timer fires next (`WMrTimer_Start` at their

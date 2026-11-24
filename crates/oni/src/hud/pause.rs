@@ -54,6 +54,19 @@ struct Item {
     shade: u32,
 }
 
+/// An item's page (by its powerup kind) and a weapon's (by its class).
+#[derive(Clone, Debug)]
+struct ItemPage {
+    kind: u32,
+    page: Page,
+}
+
+#[derive(Clone, Debug)]
+struct WeaponPage {
+    class: String,
+    page: Page,
+}
+
 #[derive(Clone, Debug)]
 struct Diary {
     level: i64,
@@ -69,8 +82,8 @@ pub struct Data {
     size: [f32; 2],
     items: Vec<Item>,
     help: Vec<Page>,
-    item_pages: Vec<(u32, Page)>,
-    weapons: Vec<(String, Page)>,
+    item_pages: Vec<ItemPage>,
+    weapons: Vec<WeaponPage>,
     diary: Vec<Diary>,
     objectives: Vec<Page>,
 }
@@ -86,7 +99,10 @@ impl Data {
                 item_pages: l
                     .items
                     .iter()
-                    .map(|i| (i.kind as u32, console::page(&i.page)))
+                    .map(|i| ItemPage {
+                        kind: i.kind as u32,
+                        page: console::page(&i.page),
+                    })
                     .collect(),
                 objectives: pages(&l.objectives),
                 ..Default::default()
@@ -116,7 +132,10 @@ impl Data {
             .items
             .iter()
             .chain(&l.items)
-            .map(|i| (i.kind as u32, console::page(&i.page)))
+            .map(|i| ItemPage {
+                kind: i.kind as u32,
+                page: console::page(&i.page),
+            })
             .collect();
         let mut diary: Vec<Diary> = c
             .diary
@@ -137,7 +156,10 @@ impl Data {
             weapons: c
                 .weapons
                 .iter()
-                .map(|w| (w.class.clone().unwrap_or_default(), console::page(&w.page)))
+                .map(|w| WeaponPage {
+                    class: w.class.clone().unwrap_or_default(),
+                    page: console::page(&w.page),
+                })
                 .collect(),
             diary,
             objectives: pages(&l.objectives),
@@ -214,7 +236,7 @@ impl Pause {
         let mut kinds = 0u32;
         let mut items = Vec::new();
         let mut item_page = 0;
-        for (k, (kind, _)) in data.item_pages.iter().enumerate() {
+        for (k, ItemPage { kind, .. }) in data.item_pages.iter().enumerate() {
             let bit = 1 << kind;
             if kinds & bit != 0 {
                 continue;
@@ -237,7 +259,7 @@ impl Pause {
             .filter(|&k| {
                 p.weapons_seen
                     .iter()
-                    .any(|w| w.eq_ignore_ascii_case(&data.weapons[k].0))
+                    .any(|w| w.eq_ignore_ascii_case(&data.weapons[k].class))
             })
             .collect();
         let want = p.new_weapon.or(p.weapon);
@@ -245,7 +267,7 @@ impl Pause {
             .and_then(|w| {
                 weapons
                     .iter()
-                    .position(|&k| data.weapons[k].0.eq_ignore_ascii_case(w))
+                    .position(|&k| data.weapons[k].class.eq_ignore_ascii_case(w))
             })
             .unwrap_or(0);
         // Diary: earlier levels' pages and this level's; on its first page.
@@ -340,11 +362,11 @@ impl Pause {
             Tab::Items => self
                 .items
                 .get(self.item_page)
-                .map(|&k| (&data.item_pages[k].1, ORANGE)),
+                .map(|&k| (&data.item_pages[k].page, ORANGE)),
             Tab::Weapons => self
                 .weapons
                 .get(self.weapon_page)
-                .map(|&k| (&data.weapons[k].1, ORANGE)),
+                .map(|&k| (&data.weapons[k].page, ORANGE)),
             Tab::Diary => self
                 .diary
                 .get(self.diary_page)

@@ -264,7 +264,7 @@ pub struct Hud {
     /// The autoprompt up now (a message name).
     autoprompt: Option<String>,
     /// The autoprompts: event, levels, message.
-    autoprompts: Vec<(String, [u16; 2], String)>,
+    autoprompts: Vec<Autoprompt>,
     /// Weapon classes the player has had (their message shows once).
     pub weapons_seen: Vec<String>,
     /// The tick (for flashing, prompts and fades).
@@ -327,6 +327,15 @@ impl Default for Hud {
     }
 }
 
+/// A prompt for what the player could do (`game_settings.json`): the
+/// event, the levels (first, last) it shows on, its message.
+#[derive(Clone, Debug)]
+struct Autoprompt {
+    event: String,
+    levels: [u16; 2],
+    message: String,
+}
+
 /// The dialogue subtitles (`SUBT subtitles`), in the table's order.
 #[derive(Clone, Debug, Default)]
 pub struct Subtitles(Vec<(String, String)>);
@@ -382,7 +391,11 @@ impl Hud {
         let autoprompts = settings
             .autoprompts
             .iter()
-            .map(|a| (a.event.clone(), a.levels, a.message.clone()))
+            .map(|a| Autoprompt {
+                event: a.event.clone(),
+                levels: a.levels,
+                message: a.message.clone(),
+            })
             .collect();
         let flags: TextureFlagsFile = json::read_file(common.join("texture_flags.json"));
         let additive = flags.additive.into_iter().collect();
@@ -669,10 +682,10 @@ impl Hud {
     pub fn autoprompt(&mut self, events: &[&str]) {
         let mut message = None;
         for e in events {
-            if let Some((_, _, m)) = self.autoprompts.iter().find(|(ev, l, _)| {
-                ev.eq_ignore_ascii_case(e) && (l[0]..=l[1]).contains(&self.level)
+            if let Some(a) = self.autoprompts.iter().find(|a| {
+                a.event.eq_ignore_ascii_case(e) && (a.levels[0]..=a.levels[1]).contains(&self.level)
             }) {
-                message = Some(m.clone());
+                message = Some(a.message.clone());
             }
         }
         if message == self.autoprompt {

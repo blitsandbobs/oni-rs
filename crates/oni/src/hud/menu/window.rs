@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use super::window_draw::{slider_press, slider_track};
 use super::{
-    Command, Control, Ctl, Data, DialogDef, Key, Look, Notify, Window, BOX, BUTTON, BUTTON_DEFAULT,
-    CANCEL, CHECKBOX, DOUBLE_CLICK, FLAG_DISABLED, FLAG_MOUSE_TRANSPARENT, FLAG_VISIBLE,
-    FULLSCREEN, HIDE_FLARES, LISTBOX, LIST_SCROLLBAR, MENU_LEFT, MENU_RIGHT, PICTURE, POPUP,
-    POPUP_RUNTIME, PROGRESSBAR, SLIDER, SLIDER_REPEAT, SUBTITLES, TEXT,
+    Click, Command, Control, Ctl, Data, DialogDef, Key, Look, Notify, Window, BOX, BUTTON,
+    BUTTON_DEFAULT, CANCEL, CHECKBOX, DOUBLE_CLICK, FLAG_DISABLED, FLAG_MOUSE_TRANSPARENT,
+    FLAG_VISIBLE, FULLSCREEN, HIDE_FLARES, LISTBOX, LIST_SCROLLBAR, MENU_LEFT, MENU_RIGHT, PICTURE,
+    POPUP, POPUP_RUNTIME, PROGRESSBAR, SLIDER, SLIDER_REPEAT, SUBTITLES, TEXT,
 };
 
 /// The options dialog with the port's rows on the Graphics panel: "Hide
@@ -373,10 +373,16 @@ impl Window {
                 let row = *start + (ly / lh).floor().max(0.0) as usize;
                 if row < rows.len() && row < *start + visible {
                     *selected = Some(row);
-                    let double = self.last_click.is_some_and(|(kk, r, t)| {
-                        kk == k && r == row && t.elapsed().as_secs_f32() < DOUBLE_CLICK
+                    let double = self.last_click.is_some_and(|c| {
+                        c.control == k
+                            && c.row == row
+                            && c.at.elapsed().as_secs_f32() < DOUBLE_CLICK
                     });
-                    self.last_click = Some((k, row, Instant::now()));
+                    self.last_click = Some(Click {
+                        control: k,
+                        row,
+                        at: Instant::now(),
+                    });
                     out.push(Command {
                         id: c.def.id,
                         notify: if double {
