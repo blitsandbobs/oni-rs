@@ -7,6 +7,8 @@
 //! level and characters, damage, attractor targets) it asks a [`Host`].
 
 mod actions;
+
+use actions::Event;
 pub mod class;
 pub mod effect;
 mod emit;
@@ -641,7 +643,7 @@ impl System {
         }
         let mut p = self.take(h)?;
         self.find_attractor(&mut p, 0, host);
-        let out = self.run(&mut p, h, event::CREATE, t, 0.0, None, false, host);
+        let out = self.run(&mut p, h, Event::at(event::CREATE, t), host);
         if out.dead {
             self.die(p, h, t, host);
             return None;
@@ -691,7 +693,7 @@ impl System {
     /// A particle's death: its Die list, then its slot is freed (every
     /// handle to it goes stale).
     fn die(&mut self, mut p: Particle, h: Handle, t: f64, host: &mut dyn Host) {
-        self.run(&mut p, h, event::DIE, t, 0.0, None, false, host);
+        self.run(&mut p, h, Event::at(event::DIE, t), host);
         self.drop_decal(&p, h);
         // (Its ambient sound stops with it.)
         if p.flags & pflag::PLAYING_SOUND != 0 {
@@ -746,7 +748,7 @@ impl System {
     /// Sends `event` to a particle at time `t`.
     pub fn send(&mut self, h: Handle, ev: usize, t: f64, host: &mut dyn Host) {
         let Some(mut p) = self.take(h) else { return };
-        let out = self.run(&mut p, h, ev, t, 0.0, None, false, host);
+        let out = self.run(&mut p, h, Event::at(ev, t), host);
         if out.dead {
             self.die(p, h, t, host);
         } else {
@@ -848,7 +850,7 @@ impl System {
                     p.link = None;
                     let t = p.time;
                     if self
-                        .run(&mut p, h, event::BROKEN_LINK, t, 0.0, None, false, host)
+                        .run(&mut p, h, Event::at(event::BROKEN_LINK, t), host)
                         .dead
                     {
                         self.die(p, h, t, host);
@@ -868,7 +870,7 @@ impl System {
                     p.link = None;
                     let t = p.time;
                     if self
-                        .run(&mut p, h, event::BROKEN_LINK, t, 0.0, None, false, host)
+                        .run(&mut p, h, Event::at(event::BROKEN_LINK, t), host)
                         .dead
                     {
                         self.die(p, h, t, host);
@@ -906,7 +908,18 @@ impl System {
             }
             let dt = (run_t - cur) as f32;
             // The update list.
-            let out = self.run(&mut p, h, event::UPDATE, cur, dt, hit, hit.is_some(), host);
+            let out = self.run(
+                &mut p,
+                h,
+                Event {
+                    ev: event::UPDATE,
+                    t: cur,
+                    dt,
+                    hit,
+                    expect_collision: hit.is_some(),
+                },
+                host,
+            );
             if out.dead {
                 self.die(p, h, run_t, host);
                 return;
@@ -923,7 +936,7 @@ impl System {
                         return;
                     }
                     if self
-                        .run(&mut p, h, event::LIFETIME, run_t, 0.0, None, false, host)
+                        .run(&mut p, h, Event::at(event::LIFETIME, run_t), host)
                         .dead
                     {
                         self.die(p, h, run_t, host);
@@ -966,7 +979,16 @@ impl System {
                     event::COLLIDE_CHAR
                 };
                 if self
-                    .run(&mut p, h, ev, run_t, 0.0, Some(k), true, host)
+                    .run(
+                        &mut p,
+                        h,
+                        Event {
+                            hit: Some(k),
+                            expect_collision: true,
+                            ..Event::at(ev, run_t)
+                        },
+                        host,
+                    )
                     .dead
                 {
                     self.die(p, h, run_t, host);
