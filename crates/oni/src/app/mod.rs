@@ -47,7 +47,7 @@ mod setup;
 mod view;
 
 use input::to_config_key;
-use play::{mission_level, MoviePlay, PlayWorld, Settings};
+use play::{MoviePlay, PlayWorld, Settings};
 use setup::open_surface;
 
 const TICK: f32 = 1.0 / 60.0;

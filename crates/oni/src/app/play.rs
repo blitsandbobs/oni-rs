@@ -100,22 +100,31 @@ pub(super) struct Settings {
     pub(super) volume: f32,
 }
 
-/// Builds level `level` for mission play (`ONrLevel_Load`): its scene
-/// drawn, its world set up, its scripts begun from `save_point` with the
-/// save kept (`saved`) for them to restore. The scene can be given when it
-/// is already loaded.
-#[allow(clippy::too_many_arguments)]
+/// Where a level starts: which level, its save point (0: its start), and
+/// the save kept there for its scripts to restore.
+pub(super) struct LevelStart {
+    pub(super) level: u16,
+    pub(super) save_point: i64,
+    pub(super) saved: Option<Continue>,
+}
+
+/// Builds a level for mission play (`ONrLevel_Load`): its scene drawn, its
+/// world set up, its scripts begun from the save point with the save kept
+/// for them to restore. The scene can be given when it is already loaded.
 pub(super) fn mission_level(
     gpu: &Gpu,
     format: wgpu::TextureFormat,
     oni_root: &Path,
-    level: u16,
+    start: LevelStart,
     scene: Option<Scene>,
     set: &Settings,
-    save_point: i64,
-    saved: Option<Continue>,
     progress: &mut dyn FnMut(u32),
 ) -> Result<(Renderer, PlayWorld), String> {
+    let LevelStart {
+        level,
+        save_point,
+        saved,
+    } = start;
     // (The level-load dialog's steps, `ONrLevel_Load`: the original's
     // percents at the matching points of this loading order.)
     progress(0);

@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use glam::{Mat4, Vec3};
 use winit::keyboard::KeyCode;
 
-use super::{mission_level, State};
+use super::play::{mission_level, LevelStart};
+use super::State;
 use crate::app::game::Continue;
 use crate::app::{display, game, settings};
 use crate::audio::{output, Audio};
@@ -436,15 +437,18 @@ impl State {
             );
             frame.present();
         };
+        let start = LevelStart {
+            level,
+            save_point,
+            saved,
+        };
         let (r, pw) = mission_level(
             gpu,
             format,
             root,
-            level,
+            start,
             None,
             &self.settings,
-            save_point,
-            saved,
             &mut progress,
         )?;
         self.renderer = r;

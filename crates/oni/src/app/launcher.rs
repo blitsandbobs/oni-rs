@@ -60,15 +60,37 @@ enum Phase {
     Working(Job),
 }
 
+/// A launcher frame being drawn: with what, at how many pixels a layout
+/// unit, and the draws so far.
+struct Paint<'a> {
+    renderer: &'a mut Renderer,
+    gpu: &'a Gpu,
+    ui: f32,
+    out: Vec<OverlayDraw>,
+}
+
+/// A button as drawn (layout units), and what it asks for.
+struct Button {
+    rect: [f32; 4],
+    ask: Ask,
+}
+
+/// A text rasterized: its texture's name and size in pixels.
+#[derive(Clone)]
+struct TextImage {
+    name: PathBuf,
+    width: u32,
+    height: u32,
+}
+
 pub struct Launcher {
     phase: Phase,
     font: Option<fontdue::Font>,
-    /// Text drawn so far: (text, size in pixels) → its texture's name and
-    /// size in pixels.
-    texts: HashMap<(String, u32), (PathBuf, u32, u32)>,
+    /// Text drawn so far, by (text, size in pixels).
+    texts: HashMap<(String, u32), TextImage>,
     background: Option<(u32, u32)>,
-    /// The buttons as last drawn (layout units).
-    buttons: Vec<([f32; 4], Ask)>,
+    /// The buttons as last drawn.
+    buttons: Vec<Button>,
     hover: Option<Ask>,
 }
 
@@ -165,12 +187,16 @@ impl Launcher {
     fn at(&self, x: f32, y: f32) -> Option<Ask> {
         self.buttons
             .iter()
-            .find(|(r, _)| x >= r[0] && x < r[2] && y >= r[1] && y < r[3])
-            .map(|b| b.1)
+            .find(|b| {
+                let r = b.rect;
+                x >= r[0] && x < r[2] && y >= r[1] && y < r[3]
+            })
+            .map(|b| b.ask)
     }
 
     /// The launcher over a `w` × `h` (layout units) window drawn `ui`
-    /// pixels a unit.
+    /// pixels a unit: its picture, the panel (choosing a source, or the
+    /// install going), and in the corner where to find the game.
     pub fn draw(
         &mut self,
         renderer: &mut Renderer,
@@ -179,36 +205,27 @@ impl Launcher {
         h: f32,
         ui: f32,
     ) -> Vec<OverlayDraw> {
-        let mut out = vec![rect([0.0, 0.0, w, h], [0.0, 0.0, 0.0, 1.0])];
-        // The picture, covering the window.
-        if self.background.is_none() {
-            self.background = upload_background(renderer, gpu);
-        }
-        if let Some((bw, bh)) = self.background {
-            let s = (w / bw as f32).max(h / bh as f32);
-            let (dw, dh) = (bw as f32 * s, bh as f32 * s);
-            let (x, y) = ((w - dw) * 0.5, (h - dh) * 0.5);
-            out.push(OverlayDraw {
-                texture: Some(PathBuf::from(BACKGROUND_NAME)),
-                tris: crate::render::frame::quad([x, y, x + dw, y + dh]),
-                color: [1.0; 4],
-                additive: false,
-            });
-        }
+        let mut p = Paint {
+            renderer,
+            gpu,
+            ui,
+            out: Vec::new(),
+        };
+        self.draw_backdrop(&mut p, w, h);
         // The panel.
         let (pw, ph) = (PANEL.0.min(w - 32.0), PANEL.1);
         let (px, py) = ((w - pw) * 0.5, (h - ph - MARGIN).max(16.0));
-        out.push(rect([px, py, px + pw, py + ph], [0.02, 0.04, 0.08, 0.82]));
-        out.extend(frame(
+        p.out
+            .push(rect([px, py, px + pw, py + ph], [0.02, 0.04, 0.08, 0.82]));
+        p.out.extend(frame(
             [px, py, px + pw, py + ph],
             [ACCENT[0], ACCENT[1], ACCENT[2], 0.55],
         ));
-        let (left, right) = (px + PAD, px + pw - PAD);
-        let mut y = py + PAD - 4.0;
+        let panel = [px, py, pw, ph];
         self.buttons.clear();
         // In the corner: where to find the Anniversary Edition.
         let corner = [w - SEARCH.0 - 16.0, h - SEARCH.1 - 16.0];
-        out.push(rect(
+        p.out.push(rect(
             [
                 corner[0],
                 corner[1],
@@ -218,109 +235,124 @@ impl Launcher {
             [0.02, 0.04, 0.08, 0.7],
         ));
         let label = "Find the Anniversary Edition »";
-        out.extend(self.button_sized(renderer, gpu, label, Ask::Search, corner, SEARCH, ui));
+        self.button_sized(&mut p, label, Ask::Search, corner, SEARCH);
         match &self.phase {
             Phase::Choose { error } => {
                 let error = error.clone();
-                out.extend(self.text(renderer, gpu, "INSTALL ONI", TITLE, ui, left, y, ACCENT));
-                y += TITLE + 8.0;
-                let (msg, color) = match &error {
-                    Some(e) => (e.clone(), ERROR),
-                    None => (
-                        "Oni needs the game files from your copy of the Anniversary Edition. Choose its .7z archive or its folder.".to_string(),
-                        TEXT,
-                    ),
-                };
-                for line in self.wrap(&msg, BODY, right - left).into_iter().take(3) {
-                    out.extend(self.text(renderer, gpu, &line, BODY, ui, left, y, color));
-                    y += BODY + 3.0;
-                }
-                let by = py + ph - PAD - BUTTON.1;
-                let gap = (pw - 2.0 * PAD - 2.0 * BUTTON.0).max(8.0);
-                for (k, (label, ask)) in [
-                    ("Choose archive…", Ask::PickArchive),
-                    ("Choose folder…", Ask::PickFolder),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let bx = left + k as f32 * (BUTTON.0 + gap);
-                    out.extend(self.button(renderer, gpu, label, ask, [bx, by], ui));
-                }
+                self.draw_choose(&mut p, panel, error);
             }
             Phase::Working(job) => {
                 let step = job.step.lock().map(|s| s.clone()).unwrap_or(install::Step {
                     what: String::new(),
                     done: 0.0,
                 });
-                out.extend(self.text(renderer, gpu, "INSTALLING ONI", TITLE, ui, left, y, ACCENT));
-                y += TITLE + 12.0;
-                out.extend(self.text(renderer, gpu, &step.what, BODY, ui, left, y, TEXT));
-                y += BODY + 12.0;
-                let done = step.done.clamp(0.0, 1.0);
-                let bar = [left, y, right, y + 12.0];
-                out.push(rect(bar, [1.0, 1.0, 1.0, 0.12]));
-                out.push(rect(
-                    [bar[0], bar[1], bar[0] + (bar[2] - bar[0]) * done, bar[3]],
-                    ACCENT,
-                ));
-                let pct = format!("{}%", (done * 100.0) as u32);
-                out.extend(self.text(renderer, gpu, &pct, BODY, ui, left, y + 18.0, DIM));
-                let by = py + ph - PAD - BUTTON.1;
-                out.extend(self.button(
-                    renderer,
-                    gpu,
-                    "Cancel",
-                    Ask::Cancel,
-                    [right - BUTTON.0, by],
-                    ui,
-                ));
+                self.draw_working(&mut p, panel, step);
             }
         }
-        out
+        p.out
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn button(
-        &mut self,
-        renderer: &mut Renderer,
-        gpu: &Gpu,
-        label: &str,
-        ask: Ask,
-        [x, y]: [f32; 2],
-        ui: f32,
-    ) -> Vec<OverlayDraw> {
-        self.button_sized(renderer, gpu, label, ask, [x, y], BUTTON, ui)
+    /// Black, and the picture covering the window.
+    fn draw_backdrop(&mut self, p: &mut Paint, w: f32, h: f32) {
+        p.out.push(rect([0.0, 0.0, w, h], [0.0, 0.0, 0.0, 1.0]));
+        if self.background.is_none() {
+            self.background = upload_background(p.renderer, p.gpu);
+        }
+        if let Some((bw, bh)) = self.background {
+            let s = (w / bw as f32).max(h / bh as f32);
+            let (dw, dh) = (bw as f32 * s, bh as f32 * s);
+            let (x, y) = ((w - dw) * 0.5, (h - dh) * 0.5);
+            p.out.push(OverlayDraw {
+                texture: Some(PathBuf::from(BACKGROUND_NAME)),
+                tris: crate::render::frame::quad([x, y, x + dw, y + dh]),
+                color: [1.0; 4],
+                additive: false,
+            });
+        }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Choosing a source: the title, what is needed (or why the last
+    /// didn't do), the two Choose buttons. `panel`: x, y, width, height.
+    fn draw_choose(&mut self, p: &mut Paint, panel: [f32; 4], error: Option<String>) {
+        let [px, py, pw, ph] = panel;
+        let (left, right) = (px + PAD, px + pw - PAD);
+        let mut y = py + PAD - 4.0;
+        self.text(p, "INSTALL ONI", TITLE, [left, y], ACCENT);
+        y += TITLE + 8.0;
+        let (msg, color) = match &error {
+            Some(e) => (e.clone(), ERROR),
+            None => (
+                "Oni needs the game files from your copy of the Anniversary Edition. Choose its .7z archive or its folder.".to_string(),
+                TEXT,
+            ),
+        };
+        for line in self.wrap(&msg, BODY, right - left).into_iter().take(3) {
+            self.text(p, &line, BODY, [left, y], color);
+            y += BODY + 3.0;
+        }
+        let by = py + ph - PAD - BUTTON.1;
+        let gap = (pw - 2.0 * PAD - 2.0 * BUTTON.0).max(8.0);
+        for (k, (label, ask)) in [
+            ("Choose archive…", Ask::PickArchive),
+            ("Choose folder…", Ask::PickFolder),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let bx = left + k as f32 * (BUTTON.0 + gap);
+            self.button_sized(p, label, ask, [bx, by], BUTTON);
+        }
+    }
+
+    /// The install going: the title, the step, its bar and percent, Cancel.
+    fn draw_working(&mut self, p: &mut Paint, panel: [f32; 4], step: install::Step) {
+        let [px, py, pw, ph] = panel;
+        let (left, right) = (px + PAD, px + pw - PAD);
+        let mut y = py + PAD - 4.0;
+        self.text(p, "INSTALLING ONI", TITLE, [left, y], ACCENT);
+        y += TITLE + 12.0;
+        self.text(p, &step.what, BODY, [left, y], TEXT);
+        y += BODY + 12.0;
+        let done = step.done.clamp(0.0, 1.0);
+        let bar = [left, y, right, y + 12.0];
+        p.out.push(rect(bar, [1.0, 1.0, 1.0, 0.12]));
+        p.out.push(rect(
+            [bar[0], bar[1], bar[0] + (bar[2] - bar[0]) * done, bar[3]],
+            ACCENT,
+        ));
+        let pct = format!("{}%", (done * 100.0) as u32);
+        self.text(p, &pct, BODY, [left, y + 18.0], DIM);
+        let by = py + ph - PAD - BUTTON.1;
+        self.button_sized(p, "Cancel", Ask::Cancel, [right - BUTTON.0, by], BUTTON);
+    }
+
+    /// A button `size` big at `at` (kept for clicks): lit under the
+    /// pointer, its label centred.
     fn button_sized(
         &mut self,
-        renderer: &mut Renderer,
-        gpu: &Gpu,
+        p: &mut Paint,
         label: &str,
         ask: Ask,
-        [x, y]: [f32; 2],
+        at: [f32; 2],
         size: (f32, f32),
-        ui: f32,
-    ) -> Vec<OverlayDraw> {
+    ) {
+        let [x, y] = at;
         let r = [x, y, x + size.0, y + size.1];
-        self.buttons.push((r, ask));
+        self.buttons.push(Button { rect: r, ask });
         let lit = self.hover == Some(ask);
         let fill = if lit {
             [ACCENT[0], ACCENT[1], ACCENT[2], 0.30]
         } else {
             [ACCENT[0], ACCENT[1], ACCENT[2], 0.12]
         };
-        let mut out = vec![rect(r, fill)];
-        out.extend(frame(
+        p.out.push(rect(r, fill));
+        p.out.extend(frame(
             r,
             [ACCENT[0], ACCENT[1], ACCENT[2], if lit { 1.0 } else { 0.7 }],
         ));
         let tw = self.measure(label, BODY);
         let (tx, ty) = (x + (size.0 - tw) * 0.5, y + (size.1 - BODY) * 0.5 - 1.0);
-        out.extend(self.text(renderer, gpu, label, BODY, ui, tx, ty, TEXT));
-        out
+        self.text(p, label, BODY, [tx, ty], TEXT);
     }
 
     /// `s`'s width at `size` (layout units).
@@ -351,39 +383,38 @@ impl Launcher {
         lines
     }
 
-    /// `s` at (`x`, `y`) (its top), `size` units high, in `color`:
+    /// `s` at `at` (its top left), `size` units high, in `color`:
     /// rasterized at the window's pixels and kept.
-    #[allow(clippy::too_many_arguments)]
-    fn text(
-        &mut self,
-        renderer: &mut Renderer,
-        gpu: &Gpu,
-        s: &str,
-        size: f32,
-        ui: f32,
-        x: f32,
-        y: f32,
-        color: [f32; 4],
-    ) -> Vec<OverlayDraw> {
+    fn text(&mut self, p: &mut Paint, s: &str, size: f32, at: [f32; 2], color: [f32; 4]) {
+        let (ui, [x, y]) = (p.ui, at);
         let px = (size * ui).round().max(1.0) as u32;
         let key = (s.to_string(), px);
         if !self.texts.contains_key(&key) {
             let Some(font) = &self.font else {
-                return Vec::new();
+                return;
             };
-            let (w, h, rgba) = rasterize(font, s, px as f32);
+            let (width, height, rgba) = rasterize(font, s, px as f32);
             let name = PathBuf::from(format!("<launcher text {} {px}>", self.texts.len()));
-            renderer.overlay_texture(gpu, &name, w, h, &rgba, false);
-            self.texts.insert(key.clone(), (name, w, h));
+            p.renderer
+                .overlay_texture(p.gpu, &name, width, height, &rgba, false);
+            self.texts.insert(
+                key.clone(),
+                TextImage {
+                    name,
+                    width,
+                    height,
+                },
+            );
         }
-        let (name, w, h) = self.texts[&key].clone();
+        let t = self.texts[&key].clone();
         let (x, y) = ((x * ui).round() / ui, (y * ui).round() / ui);
-        vec![OverlayDraw {
-            texture: Some(name),
-            tris: crate::render::frame::quad([x, y, x + w as f32 / ui, y + h as f32 / ui]),
+        let (w, h) = (t.width as f32 / ui, t.height as f32 / ui);
+        p.out.push(OverlayDraw {
+            texture: Some(t.name),
+            tris: crate::render::frame::quad([x, y, x + w, y + h]),
             color,
             additive: false,
-        }]
+        });
     }
 }
 

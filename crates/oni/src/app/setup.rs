@@ -13,7 +13,9 @@ use winit::window::Window;
 use super::display::Display;
 use super::movie::Movie;
 use super::opening::Opening;
-use super::play::{exec_file, mission_level, open_audio, PlayHost, PlayWorld, Settings};
+use super::play::{
+    exec_file, mission_level, open_audio, LevelStart, PlayHost, PlayWorld, Settings,
+};
 use super::{display, front, game, opening, settings, App};
 use crate::mission::Mission;
 use crate::render::camera::Camera;
@@ -125,15 +127,18 @@ impl App {
         }
         // (The game's mode kept with it, for its continues.)
         game::set_game_faithful(settings.faithful);
+        let start = LevelStart {
+            level,
+            save_point: self.setup.save_point,
+            saved,
+        };
         match mission_level(
             gpu,
             format,
             &oni_root,
-            level,
+            start,
             Some(scene.clone()),
             settings,
-            self.setup.save_point,
-            saved,
             &mut |_| {},
         ) {
             Ok((r, mut pw)) => {
