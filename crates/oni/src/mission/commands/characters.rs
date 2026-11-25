@@ -165,11 +165,8 @@ pub(super) fn dispatch(
                 state.warn(format!("chr_changeteam: no team {wanted:?}"));
                 return nil();
             };
-            if let Some(p) = fighter(host, a(0))
-                .and_then(|id| host.world().fighters.get_mut(id))
-                .and_then(|f| f.ai.perception.as_mut())
-            {
-                p.team = Team::from_name(ours);
+            if let Some(f) = fighter(host, a(0)).and_then(|id| host.world().fighters.get_mut(id)) {
+                f.set_team(Team::from_name(ours));
             }
             nil()
         }

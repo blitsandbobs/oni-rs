@@ -242,6 +242,9 @@ pub struct Fighter {
     /// The player (always fighter [`world::PLAYER`]); every other fighter is
     /// an AI character.
     pub player: bool,
+    /// The player's team (it has no perception to hold one): Konoko,
+    /// unless its placement or a script (`chr_changeteam`) says otherwise.
+    pub player_team: Team,
     /// World placement matrix (rotation + pelvis origin), rebuilt each tick.
     pub placement: Mat4,
     /// Each body part's bounding sphere in its bone's space (bone index,
@@ -557,6 +560,7 @@ impl Fighter {
             buttons: Buttons::default(),
             quirks,
             player,
+            player_team: Team::Konoko,
             placement,
             part_spheres,
             hp: tuning.max_hit_points,
@@ -877,8 +881,18 @@ impl Fighter {
     pub fn team(&self) -> Team {
         match &self.ai.perception {
             Some(p) => p.team,
-            None if self.player => Team::Konoko,
+            None if self.player => self.player_team,
             None => Team::Syndicate,
+        }
+    }
+
+    /// Puts it on team `team` (its perception's, or the player's).
+    pub fn set_team(&mut self, team: Team) {
+        if self.player {
+            self.player_team = team;
+        }
+        if let Some(p) = self.ai.perception.as_mut() {
+            p.team = team;
         }
     }
 

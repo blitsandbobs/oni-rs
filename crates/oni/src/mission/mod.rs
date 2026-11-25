@@ -272,6 +272,8 @@ impl Mission {
             if let Some(f) = world.player_mut() {
                 f.max_hp = ((f.max_hp + p.hp_offset) as f32 * scale) as i32;
                 f.hp = f.max_hp;
+                // (Its team: Konoko, or on some levels rogue Konoko.)
+                f.set_team(p.team);
             }
             world.arm(0, p);
             // (Its event scripts: the player's die script loses the level.)

@@ -425,13 +425,8 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // Sets fighter `id`'s team: "konoko", "tctf", "syndicate", "securityGuard",
     // "rogueKonoko", "switzerland", "syndicateAccessory" (else neutral).
     r.def("team", |_, host, (id, name): (usize, String)| {
-        if let Some(p) = host
-            .world
-            .fighters
-            .get_mut(id)
-            .and_then(|f| f.ai.perception.as_mut())
-        {
-            p.team = Team::from_name(&name);
+        if let Some(f) = host.world.fighters.get_mut(id) {
+            f.set_team(Team::from_name(&name));
         }
         Ok(())
     })?;
