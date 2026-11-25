@@ -142,6 +142,7 @@ written from our own reading. The patches are not taken from the mod.
 | S3 | 18 tctf_ii | Past door 14, a volume (`t45`) locks the door behind Konoko whether or not it is closed. If it is still open, she can walk back out and be locked out. | The door closes, then locks. | `fix_door14_lock.lua` |
 | S4 | 02 manplant | Restoring save point 4 calls `brain_counter` once, taking one console off the count, so the brain's next round ends after 3 of its 4 consoles. | All 4 are needed again. | `fix_brain_consoles.lua` |
 | S5 | 12 roof | Mukade, knocked off the roof's open north end, lands on a lower roof that is still above the height (550) at which his AI brings him back. He can't climb back up. His teleport in behind his enemy needs a roll that is kept until he next reaches melee, so if the roll goes against him, or Konoko stays within 80, he never comes back. The fight never ends, and it is the level's end. The community's mods add a volume that teleports him back. | Stranded off the roof for 3 seconds, he teleports back to its centre (flag 96), with his teleport clips. | `fix_mukade_stranded.lua` |
+| S6 | 02 manplant | The intro spawns the receptionist at her placement in the lobby and seats her (`chr_envanim IntroSecBox01`) only when the camera cuts inside, 240 ticks later. From the outside shot she is seen standing, then jumps to her chair. | Seated as she spawns, as the Anniversary Edition's own script does. | `manplant_intro_spawns.lua` |
 
 ### Checked, not fixed
 

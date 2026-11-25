@@ -32,3 +32,24 @@ FIX("S4", "func_start", function(start)
         end
     end
 end)
+
+-- S6: the intro spawns the receptionist at her placement and seats her
+-- (`chr_envanim IntroSecBox01`) only when the camera cuts inside, 240 ticks
+-- on: from the outside shot she is seen standing in the lobby, then jumps to
+-- her chair. Fixed as the Anniversary Edition's own script does: seated as
+-- she spawns.
+FIX("S6", "intro", function(intro)
+    return function(...)
+        local spawn = C.ai2_spawn
+        rawset(C, "ai2_spawn", function(name, ...)
+            local out = spawn(name, ...)
+            if name == "Recep" then
+                rawset(C, "ai2_spawn", spawn)
+                C.chr_envanim("Recep", "IntroSecBox01", "norotation")
+                C.chr_animate("Recep", "SECRETsit_prehello", 300)
+            end
+            return out
+        end)
+        return intro(...)
+    end
+end)

@@ -91,9 +91,8 @@ pub(super) fn dispatch(
             }
             match world.object_anim(&clip) {
                 Some(anim) => {
-                    let f = &mut world.fighters[id];
-                    f.env_anim = Some((anim, 1));
-                    f.env_anim_no_rotation = a(2).and_then(text).is_some_and(|t| t == "norotation");
+                    let no_rotation = a(2).and_then(text).is_some_and(|t| t == "norotation");
+                    world.fighters[id].start_env_anim(anim, no_rotation);
                 }
                 None => state.warn(format!("{name}: no animation {clip}")),
             }

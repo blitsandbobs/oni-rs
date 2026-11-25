@@ -402,7 +402,24 @@ impl World {
         passive: bool,
     ) -> usize {
         let player = self.fighters.is_empty();
-        let mut f = Fighter::new(class.clone(), pos, facing_yaw, passive, player, self.quirks);
+        let f = Fighter::new(class.clone(), pos, facing_yaw, passive, player, self.quirks);
+        self.add_spawned(f, class)
+    }
+
+    /// Spawns a fighter of `kind` standing at `feet`, as a level's
+    /// placements and flags put characters (`ONrGameState_NewCharacter`:
+    /// its location is the feet, then snapped to the floor).
+    pub fn spawn_standing(&mut self, class: &Rc<CharClass>, feet: Vec3, facing_yaw: f32) -> usize {
+        let player = self.fighters.is_empty();
+        let mut f = Fighter::new(class.clone(), feet, facing_yaw, false, player, self.quirks);
+        f.teleport(feet);
+        self.add_spawned(f, class)
+    }
+
+    /// A new fighter joins: on the floor under it, sized, its perception
+    /// and movement started.
+    fn add_spawned(&mut self, mut f: Fighter, class: &Rc<CharClass>) -> usize {
+        let player = f.player;
         // Placed on the floor under it.
         if !self.quads.quads.is_empty() {
             f.snap_to_floor(&self.quads);

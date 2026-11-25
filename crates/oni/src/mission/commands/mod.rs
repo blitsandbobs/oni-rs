@@ -540,7 +540,7 @@ pub fn create(state: &mut State, host: &mut dyn Host, sid: i64) -> Option<(Strin
         }
     };
     let world = host.world();
-    let id = world.spawn(&kind, flag.at + Vec3::Y * 10.0, flag.facing, false);
+    let id = world.spawn_standing(&kind, flag.at, flag.facing);
     world.give_goals(id, None, None);
     let f = &mut world.fighters[id];
     f.script_id = Some(setup.script_id);
@@ -637,9 +637,7 @@ pub fn spawn_placed(host: &mut dyn Host, placed: &level::Placed) -> Result<usize
         placed.melee_id.and_then(|m| host.melee(m))
     };
     let world = host.world();
-    // (A placement is the feet; spawning takes the pelvis: start a little
-    // above and let it settle.)
-    let id = world.spawn(&kind, placed.at + Vec3::Y * 10.0, placed.facing, false);
+    let id = world.spawn_standing(&kind, placed.at, placed.facing);
     world.give_goals(id, Some(placed), melee);
     if world.ai.all_passive {
         world.set_passive(id, true);

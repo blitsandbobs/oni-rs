@@ -1069,8 +1069,25 @@ impl Fighter {
             return None;
         }
         self.env_anim = Some((anim.clone(), frame + 1));
+        Some(self.env_anim_feet(&anim, frame))
+    }
+
+    /// Where environment animation `anim` puts its feet at `frame`: the
+    /// clip's translation less the pelvis height.
+    fn env_anim_feet(&self, anim: &ObjectAnimation, frame: i32) -> Vec3 {
         let m = anim.matrix(frame);
-        Some(Vec3::new(m[9], m[10], m[11]) - Vec3::Y * self.motion.height())
+        Vec3::new(m[9], m[10], m[11]) - Vec3::Y * self.motion.height()
+    }
+
+    /// Starts environment animation `anim` (`chr_envanim`), put at its
+    /// first frame at once: what a script starts is in place when the tick
+    /// is drawn (the original's scripts run before its characters move).
+    pub fn start_env_anim(&mut self, anim: Rc<ObjectAnimation>, no_rotation: bool) {
+        let feet = self.env_anim_feet(&anim, 0);
+        self.env_anim = Some((anim, 1));
+        self.env_anim_no_rotation = no_rotation;
+        self.physics.feet = feet;
+        self.replace();
     }
 
     /// The move against the level: the spheres, then the floor pass.
