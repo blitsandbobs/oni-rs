@@ -213,6 +213,21 @@ pub enum SoundEvent {
     Flyby { particle: Handle },
 }
 
+/// A projectile of a class with an alert radius (`ONiParticle3_CreationCallback`
+/// / `_DeletionCallback`): out (where, whose), or gone (where it ended).
+#[derive(Clone, Copy, Debug)]
+pub enum Alerting {
+    Out {
+        particle: Handle,
+        at: Vec3,
+        owner: u32,
+    },
+    Gone {
+        particle: Handle,
+        at: Vec3,
+    },
+}
+
 /// A particle's impact effect: by name and weight, where, how fast, what
 /// it hit, whose — with the particle's orientation and flags, for the
 /// effect's particles.
@@ -345,6 +360,8 @@ pub struct System {
     pub tick: u32,
     /// Sounds the particles want heard, for the world to play.
     pub sounds: Vec<SoundEvent>,
+    /// Projectiles that may alert AIs, out or gone, for the world.
+    pub alerts: Vec<Alerting>,
     /// The colour new particles of global-tint classes take (melee flashes
     /// by the victim's health), while set.
     pub global_tint: Option<u32>,
@@ -442,6 +459,7 @@ impl System {
             rng: 0x2545_F491,
             tick: 0,
             sounds: Vec::new(),
+            alerts: Vec::new(),
             global_tint: None,
             decals: effect::Decals::default(),
             serial: 0,
@@ -683,6 +701,14 @@ impl System {
             self.die(p, h, t, host);
             return None;
         }
+        if self.classes.list[p.class].alert_radius > 0.0 {
+            let at = self.world_position(&p);
+            self.alerts.push(Alerting::Out {
+                particle: h,
+                at,
+                owner: p.owner,
+            });
+        }
         self.put(h, p);
         Some(h)
     }
@@ -730,6 +756,10 @@ impl System {
     fn die(&mut self, mut p: Particle, h: Handle, t: f64, host: &mut dyn Host) {
         self.run(&mut p, h, Event::at(event::DIE, t), host);
         self.drop_decal(&p, h);
+        if self.classes.list[p.class].alert_radius > 0.0 {
+            let at = self.world_position(&p);
+            self.alerts.push(Alerting::Gone { particle: h, at });
+        }
         // (Its ambient sound stops with it.)
         if p.flags & pflag::PLAYING_SOUND != 0 {
             self.sounds.push(SoundEvent::AmbientStop { particle: h });

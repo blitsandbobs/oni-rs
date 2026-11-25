@@ -111,9 +111,10 @@ impl World {
         });
     }
 
-    /// Perception: deaths, noises, sight, memory fading and alert easing
+    /// Perception: shots passing by, deaths, noises, sight, memory fading and alert easing
     /// for every perceiving character; then each acts on what it noticed.
     pub(super) fn perceive(&mut self) {
+        self.projectile_alerts();
         let g = Glimpse::of(self);
         self.note_deaths(&g);
         for s in std::mem::take(&mut self.ai.sounds) {

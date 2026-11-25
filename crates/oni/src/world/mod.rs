@@ -91,6 +91,7 @@ mod obstructions;
 mod orders;
 mod particle_sounds;
 mod perceive;
+mod projectile_alerts;
 pub mod quads;
 pub mod skip;
 pub mod timer;
@@ -266,6 +267,8 @@ pub struct World {
     pub(crate) env_particles: env_particles::EnvParticles,
     /// The particles' own sounds.
     particle_audio: particle_sounds::ParticleAudio,
+    /// The shots followed for the alerts they give AIs they pass.
+    projectile_alerts: projectile_alerts::ProjectileAlerts,
     /// The lens flares' fades (`world/lens.rs`).
     pub lens: HashMap<Handle, lens::LensFade>,
 }
@@ -352,6 +355,7 @@ impl World {
             lasers: Default::default(),
             env_particles: Default::default(),
             particle_audio: Default::default(),
+            projectile_alerts: Default::default(),
             lens: Default::default(),
             quirks: Quirks::FIXED,
             nav: None,
