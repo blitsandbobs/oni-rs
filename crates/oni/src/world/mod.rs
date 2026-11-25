@@ -60,6 +60,7 @@ pub use weapons::{Armory, Item, SightTarget, POWERUPS};
 mod agents;
 pub mod anim_particles;
 mod body_point;
+pub mod bot;
 pub mod camera;
 pub mod cheats;
 pub mod chrphys;
@@ -197,6 +198,9 @@ pub struct World {
     pub nav: Option<Rc<Navigation>>,
     /// Whether the cheat codes may work (told by whoever opens a level).
     pub cheats_permitted: bool,
+    /// The playthrough bot playing her, when a route has started it
+    /// (`world/bot.rs`).
+    pub bot: Option<bot::Bot>,
     /// The level's folder (`levels/NN`), if known.
     pub level_dir: PathBuf,
     /// The level's consoles.
@@ -394,6 +398,7 @@ impl World {
             cutscene: Default::default(),
             turrets: Vec::new(),
             audio: Audio::empty(),
+            bot: None,
             quads: Default::default(),
         }
     }
@@ -773,6 +778,7 @@ impl World {
             self.cutscene.ticks += 1;
         }
         self.fog.tick();
+        let controls = controls | self.bot_keys();
         let mut controls = self.player_input(controls);
         for i in 0..self.fighters.len() {
             self.console_tick(i);
@@ -783,6 +789,7 @@ impl World {
         self.perceive();
         self.run_agents();
         self.neutral_tick();
+        self.bot_tick();
         self.plan_paths();
         self.lift_places();
         self.track_looks();
@@ -981,7 +988,15 @@ impl World {
                 continue;
             }
             let (held, pressed) = if i == PLAYER && ai_control {
-                (f.npc_controls(), 0)
+                // (The AI driving the player: its melee AI's keys when it
+                // fights, else where its movement takes it.)
+                match decisions[i] {
+                    Some(d) => {
+                        f.follow(&d);
+                        (d.held | d.pressed, d.pressed)
+                    }
+                    None => (f.npc_controls(), 0),
+                }
             } else if i == PLAYER {
                 (anim::input::fire_as_melee(controls, armed, alternate), 0)
             } else if let Some(d) = decisions[i] {

@@ -5,6 +5,7 @@
 //! [`State::stubbed`].
 
 mod ai;
+mod bot;
 mod characters;
 mod effects;
 mod flow;

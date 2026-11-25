@@ -443,3 +443,15 @@ are logged once and do nothing.
 | `trigvolume_count` | `trigvolume_count id` → how many living characters of the volume's teams are inside trigger volume `id`. |
 | `trigvolume_kill`, `trigvolume_corpse` | `trigvolume_kill id`: removes every non-player character inside trigger volume `id`; `trigvolume_corpse`: only the dead ones, and the corpses there (`ONrGameState_KillCorpsesInsideTrigger`). |
 | `corpse_reset` | Clears the dead of play, leaving the level's own corpses. |
+
+### The playthrough bot (`world/bot.rs`), for a route run with `--exec`
+
+| Command | Description |
+|---|---|
+| `bot_on` | `bot_on`: the bot plays her from now on: walks where the route says and fights whoever comes at her (the melee AI, its reflexes at their best). |
+| `bot_off` | `bot_off`: the bot lets her go. |
+| `bot_goto` | `bot_goto x y z [near]`: waits while the bot takes her to the point (within `near`, default 8), fighting on the way. |
+| `bot_fight` | `bot_fight [radius]`: waits while any foe of hers lives within `radius` (default 150), the bot going after each. |
+| `bot_use` | `bot_use console`: the bot takes her to the console's marker and presses Action; waits until she has used it. |
+| `bot_press` | `bot_press key [ticks]`: the bot presses a key ("action", "jump", "punch", "kick", "crouch", "forward", "swap", "fire", …) for her for `ticks` (default 1). |
+| `bot_log` | `bot_log text`: a line in the bot's log. |

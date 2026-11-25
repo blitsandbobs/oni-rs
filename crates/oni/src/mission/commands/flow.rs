@@ -325,6 +325,6 @@ pub(super) fn dispatch(
         }
 
         // (Not this area's: the next's.)
-        _ => super::stubbed(state, name),
+        _ => super::bot::dispatch(state, host, _lua, name, args),
     }
 }
