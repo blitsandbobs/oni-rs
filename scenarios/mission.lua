@@ -432,8 +432,9 @@ assert(took, "picked up the rifle")
 -- chest and fire the rifle until it falls (cells come out, and she
 -- reloads, when it runs dry); the second's fall ends the lesson.
 local function refill_cells()
-    -- Dry: the training puts out cells at two spots; collect, reload.
-    if select(2, weapon(0)) > 0 then return end
+    -- Dry (or unarmed): the training puts out cells at two spots; collect
+    -- (the swap key picks up), reload.
+    if weapon(0) == "w3_phr" and select(2, weapon(0)) > 0 then return end
     for _ = 1, 4 do
         for _, at in ipairs({{-652, -458}, {-660, -452}}) do
             visit(at[1], at[2], -297)
@@ -447,6 +448,13 @@ local function refill_cells()
         end
         if select(2, inventory(0)) > 0 then break end
         step(120)
+    end
+    -- (Swapping by the pistol lying there can take it for the rifle: the
+    -- rifle back in hand.)
+    for _ = 1, 40 do
+        if weapon(0) == "w3_phr" then break end
+        swap()
+        step(10)
     end
     step(60)
     reload(0)

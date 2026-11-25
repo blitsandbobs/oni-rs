@@ -296,6 +296,13 @@ pub struct SharedAi {
     pub(crate) neutral_runs: HashMap<usize, neutral::Run>,
 }
 
+/// What a tick's first half leaves its second ([`World::step_minds`]):
+/// the player's controls, and the melee AIs' decisions.
+pub struct Minds {
+    controls: u32,
+    decisions: Vec<Option<brain::Output>>,
+}
+
 /// The data loaded once for effects and sound.
 #[derive(Default)]
 pub(crate) struct Assets {
@@ -747,15 +754,26 @@ impl World {
     /// else idle; then melee hits between them are resolved and the chosen
     /// reactions played.
     pub fn step(&mut self, controls: u32) {
+        let minds = self.step_minds(controls);
+        self.step_bodies(minds);
+    }
+
+    /// A tick's first half: the clocks and consoles, then what everyone
+    /// notices and decides (`AI2rUpdateAI`). The level's
+    /// scripts run before the second half, as in the original's heartbeat.
+    pub fn step_minds(&mut self, controls: u32) -> Minds {
+        // The level's environmental particles come at its start, before its
+        // scripts first run (`EPrLevelStart`).
+        if !self.env_particles.started {
+            self.env_particles.started = true;
+            self.env_particles_start();
+        }
         self.now += 1;
         if self.cutscene.on {
             self.cutscene.ticks += 1;
         }
         self.fog.tick();
         let mut controls = self.player_input(controls);
-        self.doors_tick();
-        self.objects_tick();
-        self.lasers_tick();
         for i in 0..self.fighters.len() {
             self.console_tick(i);
         }
@@ -770,16 +788,31 @@ impl World {
         self.track_looks();
         let decisions = self.melee_decisions();
         self.melee_throw_orders(&decisions);
+        Minds {
+            controls,
+            decisions,
+        }
+    }
+
+    /// A tick's second half: everyone moves, fights and shoots
+    /// (`ONrGameState_UpdateCharacters`), then the rest of the world.
+    pub fn step_bodies(&mut self, minds: Minds) {
+        let Minds {
+            controls,
+            mut decisions,
+        } = minds;
+        // (Those the scripts spawned between the halves decided nothing.)
+        decisions.resize(self.fighters.len(), None);
+        // The doors, then the characters, then the objects and lasers, as
+        // in the original's heartbeat.
+        self.doors_tick();
         let moves = self.plan_moves(controls, &decisions);
         self.commit_moves(moves);
+        self.objects_tick();
+        self.lasers_tick();
         self.start_throws();
         for f in &mut self.fighters {
             f.apply_reaction();
-        }
-        // The level's environmental particles come at its start.
-        if !self.env_particles.started {
-            self.env_particles.started = true;
-            self.env_particles_start();
         }
         // Turrets, then guns and shots: the player's buttons, the AIs' triggers.
         self.turrets_tick();

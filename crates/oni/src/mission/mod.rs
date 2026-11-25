@@ -32,10 +32,11 @@ mod fixes;
 /// One game tick, as the play app and the scenario host both run it: the
 /// world steps with the player's `controls`, then the level's scripts run.
 pub fn game_tick(host: &mut dyn Host, mission: Option<&mut Mission>, controls: u32) {
-    host.world().step(controls);
+    let minds = host.world().step_minds(controls);
     if let Some(m) = mission {
         m.tick(host);
     }
+    host.world().step_bodies(minds);
     // (What the tick asked to keep between runs, written.)
     game::persist(std::mem::take(&mut host.world().outbox.persist));
 }
