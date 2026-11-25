@@ -390,6 +390,10 @@ impl State {
         };
         // (A data console's text up, or the main menu: the game stands
         // still.)
+        // (The bot turns a console text's pages.)
+        if !menu_up {
+            pw.world.bot_reads();
+        }
         let frozen = pw.world.hud.modal() || menu_up;
         pw.steer(tuning, controls, frozen);
         self.run_ticks(dt, controls, frozen);

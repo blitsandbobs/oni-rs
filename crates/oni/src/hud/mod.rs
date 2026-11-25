@@ -140,6 +140,13 @@ pub struct Target {
     min_d2: f32,
 }
 
+impl Target {
+    /// How near counts as there (the script's distance).
+    pub fn reach(&self) -> f32 {
+        self.min_d2.sqrt()
+    }
+}
+
 /// A screen fade (`fade_out` / `fade_in`): from one colour and opacity to
 /// another over a span of ticks.
 #[derive(Clone, Copy, Debug)]

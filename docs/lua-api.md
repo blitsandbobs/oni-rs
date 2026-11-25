@@ -453,5 +453,8 @@ are logged once and do nothing.
 | `bot_goto` | `bot_goto x y z [near]`: waits while the bot takes her to the point (within `near`, default 8), fighting on the way. |
 | `bot_fight` | `bot_fight [radius]`: waits while any foe of hers lives within `radius` (default 150), the bot going after each. |
 | `bot_use` | `bot_use console`: the bot takes her to the console's marker and presses Action; waits until she has used it. |
+| `bot_use_near` | `bot_use_near [radius]`: uses the nearest console within `radius` (default 60) that is on and not yet used, as `bot_use`; nothing to do without one. |
+| `bot_follow` | `bot_follow`: waits while the bot takes her to the objective arrow's point (`target_set`), fighting on the way; at once without one. |
+| `bot_explore` | `bot_explore [radius]`: with no arrow to follow, the bot takes her into the nearest trigger volume within `radius` (default 600) that is on, runs a script on entry, and she hasn't been in; waits until she is in it. At once when there is none. |
 | `bot_press` | `bot_press key [ticks]`: the bot presses a key ("action", "jump", "punch", "kick", "crouch", "forward", "swap", "fire", …) for her for `ticks` (default 1). |
 | `bot_log` | `bot_log text`: a line in the bot's log. |

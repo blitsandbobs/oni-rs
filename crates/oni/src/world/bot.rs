@@ -4,6 +4,7 @@
 //! the melee AI at its sharpest, and when she makes no headway it puts her
 //! there and says so (a stuck spot is usually a bug worth seeing).
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use glam::Vec3;
@@ -28,6 +29,9 @@ const APART: f32 = 45.0;
 /// put there.
 const STUCK_TICKS: u64 = 300;
 const HEADWAY: f32 = 5.0;
+/// Frames each page of a console's text stays up before the bot turns it
+/// (long enough to read along).
+const READ_FRAMES: u32 = 90;
 
 /// The bot's state between ticks.
 pub struct Bot {
@@ -46,6 +50,10 @@ pub struct Bot {
     since: u64,
     /// Times she was put on because stuck.
     pub stuck: u32,
+    /// The trigger volumes she has been in (`bot_explore` seeks others).
+    pub visited: HashSet<i64>,
+    /// Frames a console's text has been up (turned a page at a time).
+    reading: u32,
 }
 
 impl Bot {
@@ -59,6 +67,8 @@ impl Bot {
             best: f32::INFINITY,
             since: 0,
             stuck: 0,
+            visited: HashSet::new(),
+            reading: 0,
         }
     }
 
@@ -110,6 +120,24 @@ impl World {
             self.bot_release();
         }
         self.bot = Some(bot);
+    }
+
+    /// A frame with the game standing still: a console's text up, the bot
+    /// turns its pages (the game's Next), one every `READ_FRAMES`. The hosts
+    /// call it while the game is held.
+    pub fn bot_reads(&mut self) {
+        let Some(bot) = self.bot.as_mut() else {
+            return;
+        };
+        if self.hud.text_console.is_none() {
+            bot.reading = 0;
+            return;
+        }
+        bot.reading += 1;
+        if bot.reading >= READ_FRAMES {
+            bot.reading = 0;
+            self.hud.text_console_next();
+        }
     }
 
     /// The keys the bot presses for her this tick (taken).

@@ -89,30 +89,113 @@ pub(super) fn dispatch(
                 state.warn("bot_use: console id".into());
                 return nil();
             };
+            match use_console(host.world(), id) {
+                None => {
+                    state.warn(format!("bot_use: no console {id}"));
+                    nil()
+                }
+                Some(true) => nil(),
+                Some(false) => Ok(Reply::again()),
+            }
+        }
+        // `bot_use_near [radius]`: uses the nearest console within `radius`
+        // (default 60) that is on and not yet used, as `bot_use`; nothing to
+        // do without one.
+        "bot_use_near" => {
+            let radius = float(a(0)).unwrap_or(60.0);
             let world = host.world();
-            let Some(k) = world.consoles.iter().find(|k| k.id as i64 == id) else {
-                state.warn(format!("bot_use: no console {id}"));
+            let Some(me) = world.player().map(|p| p.feet()) else {
                 return nil();
             };
-            let (marker, facing, used) = (k.marker, k.facing, k.triggered);
-            if used {
-                eprintln!("bot: console {id} used");
+            let near = world
+                .consoles
+                .iter()
+                .filter(|k| k.active && !k.triggered && k.marker.distance(me) <= radius)
+                .min_by(|a, b| a.marker.distance(me).total_cmp(&b.marker.distance(me)))
+                .map(|k| k.id as i64);
+            match near.and_then(|id| use_console(world, id)) {
+                Some(false) => Ok(Reply::again()),
+                _ => nil(),
+            }
+        }
+        // `bot_follow`: waits while the bot takes her to the objective arrow's
+        // point (`target_set`), fighting on the way; at once without one.
+        "bot_follow" => {
+            let world = host.world();
+            let Some((at, reach)) = world.hud.target.map(|t| (t.at, t.reach())) else {
                 if let Some(b) = world.bot.as_mut() {
                     b.goal = None;
                 }
                 return nil();
-            }
-            let close = world
+            };
+            let near = reach.clamp(8.0, 30.0);
+            let there = world
                 .player()
-                .is_some_and(|p| p.sight_points().pelvis.distance(marker) <= 6.0);
-            let busy = world.player().is_some_and(|p| p.console.is_some());
-            if close && !busy {
-                world.teleport(PLAYER, world.fighters[PLAYER].feet(), Some(facing));
-                world.bot_press(key::ACTION);
+                .is_some_and(|p| p.feet().distance(at) <= near);
+            let Some(bot) = world.bot.as_mut() else {
+                state.warn("bot_follow: no bot (bot_on first)".into());
+                return nil();
+            };
+            if there && !bot.fighting() {
+                bot.goal = None;
+                eprintln!("bot: at the arrow ({:.0} {:.0} {:.0})", at.x, at.y, at.z);
+                return nil();
             }
-            if let Some(b) = world.bot.as_mut() {
-                b.goal = (!close).then_some((marker, 3.0));
+            bot.goal = Some((at, near));
+            Ok(Reply::again())
+        }
+        // `bot_explore [radius]`: with no arrow to follow, the bot takes her into
+        // the nearest trigger volume within `radius` (default 600) that is on,
+        // runs a script on entry, and she hasn't been in; waits until she is
+        // in it. At once when there is none.
+        "bot_explore" => {
+            let radius = float(a(0)).unwrap_or(600.0);
+            let inside = state
+                .triggers
+                .inside
+                .get(&PLAYER)
+                .cloned()
+                .unwrap_or_default();
+            let world = host.world();
+            let Some(me) = world.player().map(|p| p.feet()) else {
+                return nil();
+            };
+            let Some(bot) = world.bot.as_mut() else {
+                state.warn("bot_explore: no bot (bot_on first)".into());
+                return nil();
+            };
+            bot.visited.extend(inside.iter().copied());
+            let next = state
+                .triggers
+                .volumes
+                .iter()
+                .filter(|v| v.flags & (tv::DISABLED | tv::ENTRY_OFF) == 0)
+                .filter(|v| !v.scripts[0].is_empty() && !bot.visited.contains(&v.id))
+                .map(|v| {
+                    let mid = v.corner
+                        + v.axes[0] * v.size.x / 2.0
+                        + v.axes[2] * v.size.z / 2.0
+                        + v.axes[1] * (v.size.y / 2.0).min(12.0);
+                    (v.id, v.name.clone(), mid)
+                })
+                .filter(|(_, _, mid)| mid.distance(me) <= radius)
+                .min_by(|a, b| a.2.distance(me).total_cmp(&b.2.distance(me)));
+            let Some((id, vname, mid)) = next else {
+                bot.goal = None;
+                eprintln!("bot: nothing left to explore within {radius:.0}");
+                return nil();
+            };
+            if bot.goal.is_none_or(|(g, _)| g.distance(mid) > 1.0) {
+                eprintln!(
+                    "bot: explores volume {id} {vname} ({:.0} {:.0} {:.0})",
+                    mid.x, mid.y, mid.z
+                );
             }
+            if inside.contains(&id) {
+                bot.goal = None;
+                return nil();
+            }
+            bot.goal = Some((mid, 4.0));
             Ok(Reply::again())
         }
         // `bot_press key [ticks]`: the bot presses a key ("action", "jump",
@@ -141,4 +224,30 @@ pub(super) fn dispatch(
         // (Not this area's: the next's.)
         _ => super::stubbed(state, name),
     }
+}
+
+/// One tick of the bot using console `id`: to its marker, then Action.
+/// Some(true): used; Some(false): not yet; None: no such console.
+fn use_console(world: &mut crate::world::World, id: i64) -> Option<bool> {
+    let k = world.consoles.iter().find(|k| k.id as i64 == id)?;
+    let (marker, facing, used) = (k.marker, k.facing, k.triggered);
+    if used {
+        eprintln!("bot: console {id} used");
+        if let Some(b) = world.bot.as_mut() {
+            b.goal = None;
+        }
+        return Some(true);
+    }
+    let close = world
+        .player()
+        .is_some_and(|p| p.sight_points().pelvis.distance(marker) <= 6.0);
+    let busy = world.player().is_some_and(|p| p.console.is_some());
+    if close && !busy {
+        world.teleport(PLAYER, world.fighters[PLAYER].feet(), Some(facing));
+        world.bot_press(key::ACTION);
+    }
+    if let Some(b) = world.bot.as_mut() {
+        b.goal = (!close).then_some((marker, 3.0));
+    }
+    Some(false)
 }

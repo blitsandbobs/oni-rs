@@ -120,3 +120,19 @@ give feet positions, for fixes only.
   (stops from `scripting/tour_stops.py`).
 - `scripting/script_commands.py` lists the commands the scripts use that the
   engine doesn't handle.
+
+## The playthrough bot
+
+`world/bot.rs` plays Konoko through a level for a route: a script run with
+`--exec`, calling the `bot_*` commands (`docs/lua-api.md`). The AI drives
+her: it walks by the level's paths, fights foes in sight with her melee
+profile at its sharpest (notice, dodge and block at 100), turns console texts'
+pages, and where she makes no headway for 5 s it puts her at the point and logs
+`bot: STUCK` (often a pathfinding or collision bug worth a look).
+
+    oni ../generated/oni/levels/01/environment.glb --play --mission \
+      --save-point 2 --exec scripting/bot/autopilot.lua
+
+`scripting/bot/autopilot.lua` follows the objective arrow (`target_set`),
+uses the console there, and with no arrow walks into the nearest trigger
+volume not yet entered. Per-level routes go in `scripting/bot/NN.lua`.
