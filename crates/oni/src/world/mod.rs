@@ -98,6 +98,7 @@ pub mod timer;
 mod turrets;
 mod voices;
 pub mod weapons;
+pub mod wounds;
 
 /// A noise: its kind, where,
 /// how far it carries for a hearer of acuity 1, who made it and whom it

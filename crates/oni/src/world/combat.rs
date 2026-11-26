@@ -18,6 +18,7 @@ use crate::quirks::Quirks;
 
 use super::chrphys::Env;
 use super::fighter::{Fighter, Thrown};
+use super::wounds::How;
 use super::{decal, impacts, quads, World};
 
 /// Characters further apart than this are never tested for touching.
@@ -465,8 +466,14 @@ impl World {
             eprintln!("hit: fighter {a} → {b}: invulnerable");
             return;
         }
+        let from = Some(self.fighters[a].feet());
+        let mut how = How::Blow;
         if self.blocks(blow, &s) {
             let fb = &mut self.fighters[b];
+            how = How::Blocked;
+            if attack.flags & strike::SPECIAL == 0 {
+                fb.note_wound(Some(a), from, 0, how);
+            }
             fb.facing.facing = s.to_attacker.rem_euclid(TAU);
             if attack.flags & strike::SPECIAL == 0 {
                 fb.block_blow(&attack, s.dir);
@@ -479,7 +486,11 @@ impl World {
             s.damage = (s.damage / 2).max(1);
             s.shove *= 0.5;
         }
+        let why = (how == How::Blow).then(|| self.unblocked(blow, &s));
         let fb = &mut self.fighters[b];
+        if let Some(w) = fb.note_wound(Some(a), from, s.damage, how) {
+            w.why = why;
+        }
         let stun = fb.reel(&attack, &s);
         fb.take_damage(s.damage, s.dir * s.shove);
         self.tell_victim(a, b, s.damage);
@@ -554,6 +565,31 @@ impl World {
                 (attack.flags & strike::HIGH == 0 || clip.has_flag(flag::BLOCK_HIGH))
                     && (attack.flags & strike::LOW == 0 || clip.has_flag(flag::BLOCK_LOW))
             })
+    }
+
+    /// Why a blow wasn't blocked (as `blocks` tells; for the wound log).
+    fn unblocked(&self, blow: &Blow, s: &Strike) -> &'static str {
+        let (attack, fb) = (&blow.attack, &self.fighters[blow.victim]);
+        let m = &fb.motion;
+        let block_clip = m.coll.peek(ty::BLOCK, m.state, m.varient | var::FIGHT);
+        let fits = |c: usize| {
+            let clip = fb.motion.clip_of(c);
+            (attack.flags & strike::HIGH == 0 || clip.has_flag(flag::BLOCK_HIGH))
+                && (attack.flags & strike::LOW == 0 || clip.has_flag(flag::BLOCK_LOW))
+        };
+        if s.omnipotent || attack.flags & strike::UNBLOCKABLE != 0 {
+            "unblockable"
+        } else if fb.motion.stun.hit != 0 {
+            "stunned"
+        } else if !fb.motion.defensive() {
+            "busy"
+        } else if wrap(s.to_attacker - fb.facing.aim()).abs() > BLOCK_ANGLE {
+            "facing"
+        } else if !block_clip.is_some_and(fits) {
+            "height"
+        } else {
+            "skill"
+        }
     }
 
     /// The victim `b` knows who hit it (`a`).

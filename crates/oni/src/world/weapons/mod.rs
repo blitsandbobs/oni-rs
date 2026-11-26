@@ -386,6 +386,9 @@ impl<'a> ShotHost<'a> {
             f.picked_up(damage, stun, attacker.as_ref().map(|a| a.who));
         }
         f.last_impact = dir * (damage as f32).clamp(5.0, 15.0);
+        let by = attacker.as_ref().map(|a| a.who);
+        let from = attacker.as_ref().map(|a| a.feet);
+        f.note_wound(by, from, physical, super::wounds::How::Shot);
         f.take_damage(physical, dir * knockback);
         if !f.is_unstoppable() && f.alive() {
             f.react_to_shot(kind, stun.max(0) as u16, dir);

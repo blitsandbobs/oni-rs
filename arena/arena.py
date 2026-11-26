@@ -148,6 +148,66 @@ def table(results: dict[str, dict[str, dict]]) -> str:
     return "\n".join(rows)
 
 
+HOW = ["blow", "shot", "throw", "fall"]
+SIDES = ["front", "flank", "back"]
+DOING = ["standing", "running", "striking", "reeling", "throwing", "air", "floored"]
+WHY = ["busy", "stunned", "facing", "height", "unblockable"]
+
+
+def wounds(rounds: list[dict]) -> str:
+    """Where her damage came from, per arena: shares of all she took — how,
+    from which side, what she was doing, and (blows) why she didn't block."""
+    tables = [
+        ("how / side", [f"how:{k}" for k in HOW] + [f"side:{k}" for k in SIDES]),
+        ("doing when hit", [f"doing:{k}" for k in DOING]),
+        ("blows unblocked, why", [f"why:{k}" for k in WHY]),
+    ]
+    totals = {}
+    for name in dict.fromkeys(r["arena"] for r in rounds):
+        mine = [r for r in rounds if r["arena"] == name]
+        tot: dict[str, int] = {}
+        for r in mine:
+            for k, v in r.get("hurt", {}).items():
+                tot[k] = tot.get(k, 0) + v
+        totals[name] = (len(mine), tot)
+    out = ["(shares of the damage she took; taken: hp a round; blocks a round)"]
+    for title, cols in tables:
+        names = [c.split(":")[1][:7] for c in cols]
+        out += ["", f"{title:<20}{'taken':>6}" + "".join(f"{n:>8}" for n in names)]
+        for name, (n, tot) in totals.items():
+            taken = sum(tot.get(f"how:{k}", 0) for k in HOW)
+            row = f"{name:<20}{taken / n:>6.0f}"
+            row += "".join(f"{tot.get(c, 0) / max(taken, 1):>8.0%}" for c in cols)
+            if title.startswith("how"):
+                row += f"  blocks {tot.get('n:blocked', 0) / n:.1f}"
+            out.append(row)
+    out += [
+        "",
+        f"{'her blows':<20}{'landed':>8}{'blocked':>8}{'dmg/hit':>8}{'throws':>8}",
+    ]
+    for name, (n, tot) in totals.items():
+        hits = tot.get("dealt:n:blow", 0)
+        blocked = tot.get("dealt:blocked", 0)
+        out.append(
+            f"{name:<20}{hits / n:>8.1f}{blocked / n:>8.1f}"
+            f"{tot.get('dealt:blow', 0) / max(hits, 1):>8.1f}"
+            f"{tot.get('dealt:n:throw', 0) / n:>8.1f}"
+        )
+    out += ["", "by foe (0: none; as in arenas.toml):"]
+    for name, (_, tot) in totals.items():
+        taken = sum(tot.get(f"how:{k}", 0) for k in HOW)
+        foes = sorted({k.split(":")[1] for k in tot if k.startswith("foe:")})
+        part = []
+        for f in foes:
+            hurt = {
+                k.split(":")[2]: v for k, v in tot.items() if k.startswith(f"foe:{f}:")
+            }
+            what = ", ".join(f"{k} {v / max(taken, 1):.0%}" for k, v in hurt.items())
+            part.append(f"foe {f}: {what}")
+        out.append(f"{name:<20}" + "; ".join(part))
+    return "\n".join(out)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--fighter", default="stock")
@@ -159,6 +219,7 @@ def main() -> None:
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--data", type=Path, default=ROOT.parent / "generated" / "oni")
     ap.add_argument("--out", type=Path, help="write every round here (JSON lines)")
+    ap.add_argument("--wounds", action="store_true", help="where her damage came from")
     args = ap.parse_args()
 
     fighters = args.compare or [args.fighter]
@@ -178,6 +239,9 @@ def main() -> None:
         for n in chosen
     }
     print(table(results))
+    if args.wounds:
+        print()
+        print(wounds(rounds))
     for f in fighters:
         mine = [r for r in rounds if r["fighter"] == f]
         print(f"{f}: mean score {sum(map(score, mine)) / len(mine):.3f}")

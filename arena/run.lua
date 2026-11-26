@@ -30,6 +30,12 @@ for _, f in ipairs(A.foes) do
 end
 seed(A.seed)
 local hp0 = hp(0)
+log_wounds(0)
+local foe_of = {}
+for k, d in ipairs(foes) do
+    foe_of[d] = k
+    log_wounds(d)
+end
 mission_exec("F.start = function() " .. string.format(route, A.reach) .. " end")
 mission_call("start")
 
@@ -46,8 +52,51 @@ end
 -- (Damage done to foes lying on the floor.)
 local FALLEN_BACK, FALLEN_FRONT = 18, 50
 local floored = 0
--- (Ticks foes held a gun; her disarms: a pistol or rifle throw.)
-local armed, disarms, last = 0, 0, ""
+-- (Ticks foes held a gun; her disarms: a pistol or rifle throw; foes
+-- arming again, picking up a gun.)
+local armed, disarms, last, rearmed = 0, 0, "", 0
+local held = {}
+
+-- (Her wounds, summed by kind: "how:blow", "side:back", "foe:2:shot", …;
+-- "n:blocked" counts the blows she blocked; "dealt:blow", "dealt:throw":
+-- the damage she dealt so, "dealt:n:blow" how many, "dealt:blocked" her
+-- blows blocked.)
+local hurt = {}
+local had_gun = false
+local function add(key, n)
+    hurt[key] = (hurt[key] or 0) + n
+end
+local function side(b)
+    if not b then
+        return "none"
+    end
+    b = math.abs(b)
+    return b <= 45 and "front" or b >= 135 and "back" or "flank"
+end
+local function note_wounds()
+    for _, w in ipairs(wounds(0)) do
+        if w.how == "blocked" then
+            add("n:blocked", 1)
+        end
+        local n = w.damage
+        if n > 0 then
+            local k = w.by and foe_of[w.by] or 0
+            add("how:" .. w.how, n)
+            add("side:" .. side(w.bearing), n)
+            add("foe:" .. k .. ":" .. w.how, n)
+            add("doing:" .. w.doing, n)
+            if w.why then
+                add("why:" .. w.why, n)
+            end
+            if w.striking then
+                add("striking", n)
+            end
+            if w.floored then
+                add("floored", n)
+            end
+        end
+    end
+end
 
 local outcome, t = "time", 0
 while t < A.ticks do
@@ -63,10 +112,36 @@ while t < A.ticks do
         disarms = disarms + 1
     end
     last = a
-    for k, d in ipairs(foes) do
-        if hp(d) > 0 and weapon(d) then
-            armed = armed + 1
+    note_wounds()
+    -- (Her own gun: ticks held, rounds in it when she got it.)
+    local _, ammo = weapon(0)
+    if ammo then
+        add("gun:ticks", 1)
+        if not had_gun then
+            add("gun:got", 1)
+            add("gun:ammo", ammo)
         end
+    end
+    had_gun = ammo ~= nil
+    for _, d in ipairs(foes) do
+        for _, w in ipairs(wounds(d)) do
+            if w.by == 0 then
+                add("dealt:" .. w.how, w.how == "blocked" and 1 or w.damage)
+                if w.how ~= "blocked" then
+                    add("dealt:n:" .. w.how, 1)
+                end
+            end
+        end
+    end
+    for k, d in ipairs(foes) do
+        local has = hp(d) > 0 and weapon(d)
+        if has then
+            armed = armed + 1
+            if held[k] == false then
+                rearmed = rearmed + 1
+            end
+        end
+        held[k] = has and true or false
         if before[k] then
             floored = floored + math.max(before[k] - math.max(hp(d), 0), 0)
         end
@@ -81,9 +156,15 @@ while t < A.ticks do
     end
 end
 local n, sum = left()
+local parts = {}
+for key, v in pairs(hurt) do
+    parts[#parts + 1] = string.format('"%s": %d', key, v)
+end
+table.sort(parts)
 print(string.format(
     'ARENA {"outcome": "%s", "ticks": %d, "hp": %d, "hp0": %d, '
         .. '"foes_left": %d, "foe_hp_left": %d, "foe_hp": %d, "floored": %d, '
-        .. '"armed": %d, "disarms": %d}',
-    outcome, t, math.max(hp(0), 0), hp0, n, sum, full, floored, armed, disarms
+        .. '"armed": %d, "disarms": %d, "rearmed": %d, "hurt": {%s}}',
+    outcome, t, math.max(hp(0), 0), hp0, n, sum, full, floored, armed, disarms, rearmed,
+    table.concat(parts, ", ")
 ))

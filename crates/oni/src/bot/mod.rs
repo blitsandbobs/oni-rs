@@ -204,8 +204,16 @@ pub fn decide(w: &World, decisions: &mut [Option<crate::ai::melee::brain::Output
         return;
     };
     if w.input.ai_control && foe < w.fighters.len() {
+        // (Her thinking looks clips up — hers and her foes' — without
+        // rolling the game's random picks: the foes play as they would
+        // without her judging them.)
+        let streams: Vec<u32> = w.fighters.iter().map(|f| f.motion.coll.stream()).collect();
+        let out = brawl::decide(w, foe);
+        for (f, s) in w.fighters.iter().zip(streams) {
+            f.motion.coll.seed(s);
+        }
         if let Some(d) = decisions.get_mut(PLAYER) {
-            *d = Some(brawl::decide(w, foe));
+            *d = Some(out);
         }
     }
 }

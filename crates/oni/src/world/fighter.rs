@@ -367,6 +367,8 @@ pub struct Fighter {
     pub env_anim_no_rotation: bool,
     /// What happened to it this tick, for the world to play out.
     pub events: TickEvents,
+    /// Its wound log, if a scenario keeps one (`wounds.rs`).
+    pub wounds: Option<Vec<super::wounds::Wound>>,
     /// The level quad it last stood on (the floor's material).
     pub last_floor: Option<u32>,
     /// What it is saying, and how it cries out.
@@ -603,6 +605,7 @@ impl Fighter {
             throwing: None,
             thrown_by: None,
             thrown_potency: 1.0,
+            wounds: None,
             velocity: Vec3::ZERO,
             collisions: Collisions::default(),
             lift: Lift::default(),
@@ -872,6 +875,7 @@ impl Fighter {
             wound
         };
         if wound > 0 {
+            self.note_wound(self.thrown_by, None, wound, super::wounds::How::Throw);
             self.take_damage(wound, Vec3::ZERO);
             eprintln!("thrown: {wound} damage (hp {})", self.hp);
         }
@@ -1364,6 +1368,7 @@ impl Fighter {
             if self.is_invincible() {
                 return;
             }
+            self.note_wound(None, None, damage, super::wounds::How::Fall);
             let damage = self.survive(damage);
             self.hp = (self.hp - damage).max(0);
             // A hurt eats into the hypo still to come, two and a half times over

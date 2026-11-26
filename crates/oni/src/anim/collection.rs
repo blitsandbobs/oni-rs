@@ -115,6 +115,11 @@ impl AnimCollection {
         self.rng.set(seed.max(1));
     }
 
+    /// Where the weighted-pick generator stands (to `seed` back to).
+    pub fn stream(&self) -> u32 {
+        self.rng.get()
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -188,6 +193,15 @@ impl AnimCollection {
             return None;
         }
         self.lookup_from(0, anim_type, from_state, varient)
+    }
+
+    /// As [`Self::lookup`], leaving the random stream as it was: what would
+    /// be looked up, without a roll counting (for watching, not playing).
+    pub fn peek(&self, anim_type: u16, from_state: u16, varient: u16) -> Option<usize> {
+        let rng = self.rng.get();
+        let found = self.lookup(anim_type, from_state, varient);
+        self.rng.set(rng);
+        found
     }
 
     /// Lookup starting at chain link `l`: the requested state, then `Anything`.

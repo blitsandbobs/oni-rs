@@ -9,6 +9,7 @@ scenario (`run.lua`) and the bot's `bot_*` commands.
     python3 arena/arena.py                          # stock, 20 seeds a training arena
     python3 arena/arena.py --compare stock tactics  # the same seeds, side by side
     python3 arena/arena.py --reserve --seeds 50     # the reserve arenas too
+    python3 arena/arena.py --fighter brawl --wounds # where her damage came from
 
 A round is one engine process (~0.5 s, every core busy). The seed shifts every
 start by up to the arena's `jitter` and reseeds every roll (`seed()`), so a
@@ -22,6 +23,11 @@ round with the same seed plays the same.
   and her share of health left.
 - **floor**: the damage foes took lying on the floor, a round; **gun s**:
   seconds foes held a gun; **disarm**: her disarm throws.
+- **--wounds**: the damage she took, by how (blow, shot, throw, fall),
+  from which side, what she was doing, and, for a blow she didn't block,
+  why not (`busy`: neither still nor backing off; `facing` away; …); her
+  blows landed and blocked; and by foe. From the engine's wound log
+  (`log_wounds`, `wounds`), which watches without changing play.
 - **Reserve** arenas (`reserve = true`) are kept out of tuning and breeding:
   run them now and then to see whether what helps holds elsewhere.
 - **Results** worth keeping go in `results/`, dated.

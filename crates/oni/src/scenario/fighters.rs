@@ -25,6 +25,48 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         },
     )?;
 
+    // Keeps a wound log for fighter `id` from now on (read with `wounds`).
+    r.def("log_wounds", |_, host, id: usize| {
+        if let Some(f) = host.world.fighters.get_mut(id) {
+            f.wounds.get_or_insert_with(Vec::new);
+        }
+        Ok(())
+    })?;
+
+    // The wounds fighter `id` took since last asked (its log kept by
+    // `log_wounds`) → {{how, damage, by, bearing, striking, floored, doing,
+    // why}, …}:
+    // how "blow", "blocked", "shot", "throw" or "fall"; by the attacker
+    // (nil: none); bearing where it stood, degrees from where `id` faced (0
+    // ahead, ±180 behind, positive to its left; nil: none); striking: `id`
+    // was in an attack; floored: on the floor; doing: what it was doing
+    // ("floored", "reeling", "throwing", "striking", "air", "running",
+    // "crouching", "standing", "other"); why: a blow it didn't block, why
+    // not ("unblockable", "stunned", "busy", "facing", "height", "skill").
+    r.def("wounds", |lua, host, id: usize| {
+        let t = lua.create_table()?;
+        let log = host
+            .world
+            .fighters
+            .get_mut(id)
+            .and_then(|f| f.wounds.as_mut())
+            .map(std::mem::take)
+            .unwrap_or_default();
+        for (i, w) in log.iter().enumerate() {
+            let e = lua.create_table()?;
+            e.set("how", w.how.name())?;
+            e.set("damage", w.damage)?;
+            e.set("by", w.by)?;
+            e.set("bearing", w.bearing)?;
+            e.set("striking", w.striking)?;
+            e.set("floored", w.floored)?;
+            e.set("doing", w.doing)?;
+            e.set("why", w.why)?;
+            t.set(i + 1, e)?;
+        }
+        Ok(t)
+    })?;
+
     // lift(id, by, ticks): fighter `id` is lifted toward `by` as a weapon's
     // "picked up" damage does, for `ticks` (at most 60).
     r.def("lift", |_, host, (id, by, ticks): (usize, usize, u16)| {
