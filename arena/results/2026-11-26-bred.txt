@@ -1,0 +1,40 @@
+# 2026-11-26: the net bred (arena/breed.py) from imitation.txt: 20 generations,
+# 8 pairs, sigma 0.02, 6 rounds an arena a variant, 2 waves; judged on seeds 1-30 (training arenas):
+{"generation": 0, "judged": 2.1928395038522246}
+{"generation": 0, "center": 2.2674407894736843, "variants": 2.240047856576091, "best variant": 2.293227058029689}
+{"generation": 1, "center": 2.114893182029147, "variants": 2.1606058038168783, "best variant": 2.265180242272348}
+{"generation": 2, "center": 2.229491228070175, "variants": 2.2055575533496308, "best variant": 2.323074561403508}
+{"generation": 3, "center": 2.268671052631579, "variants": 2.2236793560869765, "best variant": 2.285733500417711}
+{"generation": 4, "center": 2.16875633528265, "variants": 2.2182784239243944, "best variant": 2.302478070175438, "judged": 2.2530452079272267}
+{"generation": 5, "center": 2.27385588972431, "variants": 2.2608746081170694, "best variant": 2.3577412280701746}
+{"generation": 6, "center": 2.281790042235218, "variants": 2.270753773177156, "best variant": 2.361988304093568}
+{"generation": 7, "center": 2.3309366471734885, "variants": 2.265816369516205, "best variant": 2.4211614452798655}
+{"generation": 8, "center": 2.268237573099415, "variants": 2.275853632701769, "best variant": 2.3599780701754387}
+{"generation": 9, "center": 2.336306286549709, "variants": 2.3312772934606816, "best variant": 2.434763157894736, "judged": 2.3387291237352654}
+{"generation": 10, "center": 2.282834133945976, "variants": 2.301166217047248, "best variant": 2.3510703378817412}
+{"generation": 11, "center": 2.336964912280702, "variants": 2.2937162227037504, "best variant": 2.3533022254710856}
+{"generation": 12, "center": 2.306659565580618, "variants": 2.320401334644482, "best variant": 2.3923276478232625}
+{"generation": 13, "center": 2.2615957602339174, "variants": 2.3125110381009497, "best variant": 2.3774451754385963}
+{"generation": 14, "center": 2.300758771929824, "variants": 2.305834750750184, "best variant": 2.3778355263157893, "judged": 2.351892318759863}
+{"generation": 15, "center": 2.2963985042735042, "variants": 2.3142509402401124, "best variant": 2.371690789473684}
+{"generation": 16, "center": 2.410572368421053, "variants": 2.3465677024760083, "best variant": 2.409940789473683}
+{"generation": 17, "center": 2.336860797827903, "variants": 2.3201528253057857, "best variant": 2.410587719298246}
+{"generation": 18, "center": 2.335494476933073, "variants": 2.290835634536841, "best variant": 2.359335807467386}
+{"generation": 19, "center": 2.350519899285251, "variants": 2.3187314933076997, "best variant": 2.4009480994152046, "judged": 2.322734412419939}
+
+# fresh seeds 101-150, all arenas, 2 waves: imitation -> bred (gen 14, judged best)
+warehouse_1v1         2.93 ->  2.93  (-0.00)   won 100% -> 100%
+warehouse_1v3         2.42 ->  2.50  (+0.08)   won  98% -> 100%
+crates_1v2            2.64 ->  2.69  (+0.05)   won 100% -> 100%
+crates_gunner         2.05 ->  2.30  (+0.25)   won  84% ->  96%
+plaza_ninja           2.83 ->  2.84  (+0.01)   won 100% -> 100%
+plaza_1v4             2.48 ->  2.57  (+0.09)   won 100% -> 100%
+hall_elite            2.16 ->  2.12  (-0.04)   won  84% ->  84%
+hall_1v5              1.35 ->  1.76  (+0.41)   won  42% ->  68%
+gunman_1v1            2.61 ->  2.71  (+0.10)   won 100% -> 100%
+gunman_far            0.71 ->  0.82  (+0.12)   won   8% ->  14%
+atrium_red            2.01 ->  2.16  (+0.15)   won  80% ->  86%
+factory_ninja_pack    0.86 ->  1.32  (+0.46)   won  12% ->  38%
+yard_elites           0.39 ->  0.43  (+0.03)   won   0% ->   0%
+yard_mixed            2.44 ->  2.50  (+0.06)   won 100% -> 100%
+mean                 1.992 -> 2.118

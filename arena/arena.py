@@ -76,10 +76,17 @@ def round_of(name: str, a: dict, seed: int) -> tuple[list[float], dict]:
 
 
 def run(
-    name: str, a: dict, seed: int, fighter: str, data: Path, record: Path | None
+    name: str,
+    a: dict,
+    seed: int,
+    fighter: str,
+    data: Path,
+    record: Path | None,
+    env: dict | None = None,
 ) -> dict:
     """One round → its outcome (run.lua's ARENA line), named; with `record`
-    a directory, her brawl's choices written there (`bot_record`)."""
+    a directory, her brawl's choices written there (`bot_record`); `env`
+    added to the engine's environment (NET: the net fighter's file)."""
     me, r = round_of(name, a, seed)
     level = data / "levels" / a["level"] / "environment.glb"
     chars = data / "common" / "characters"
@@ -95,7 +102,7 @@ def run(
         "--script",
         str(HERE / "run.lua"),
     ]
-    env = os.environ | {"ARENA": "return " + lua(r), "FIGHTER": fighter}
+    env = os.environ | (env or {}) | {"ARENA": "return " + lua(r), "FIGHTER": fighter}
     if record:
         env["RECORD"] = str(record / f"{name}-{seed}-{fighter}.txt")
     p = subprocess.run(
