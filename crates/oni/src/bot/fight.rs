@@ -67,9 +67,10 @@ pub(super) fn candidates(w: &World, bot: &Bot) -> Vec<(usize, f32)> {
         .collect()
 }
 
-/// Whether fighter `j` has a gun in hand.
+/// Whether fighter `j` has a gun in hand it can shoot (one emptied, with
+/// no clips to reload it, is no threat).
 pub(super) fn armed(w: &World, j: usize) -> bool {
-    w.fighters[j].hand.is_some()
+    w.can_shoot(j)
 }
 
 /// The foe she fights: with her tactics on, as they choose

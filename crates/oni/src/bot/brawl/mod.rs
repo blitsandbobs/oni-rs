@@ -117,7 +117,7 @@ pub(super) fn decide(w: &World, foe: usize) -> Output {
         out.pressed = k::JUMP;
     } else if MeleeState::from_anim_state(mo.state) == MeleeState::Prone {
         out.pressed = k::FORWARD; // up
-    } else if w.fighters[foe].hand.is_some() && me.feet.distance(them.feet) > JUMP_FAR {
+    } else if super::fight::armed(w, foe) && me.feet.distance(them.feet) > JUMP_FAR {
         (out.held, out.pressed) = dodge(w, foe);
     } else if me.feet.distance(them.feet) > STAND {
         out.held = k::FORWARD;

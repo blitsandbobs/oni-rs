@@ -18,11 +18,13 @@ const STANDING: f32 = 60.0;
 /// Ticks she keeps to a foe she turned to, unless it goes down (no
 /// flitting between two).
 const KEEP: i64 = 20;
+/// Brawling, with an unarmed foe this near she fights it before a gunman.
+const PRESSED: f32 = 45.0;
 /// How square a foe must face her to strike her (the cosine).
 const FACING: f32 = 0.5;
 
 /// The foe she fights among `foes` (with how far each is): a shooter
-/// first; then one about to hit her; then, hers down, one standing; else
+/// first (brawling, unless an unarmed foe is near her); then one about to hit her; then, hers down, one standing; else
 /// hers, or the nearest standing.
 pub(super) fn choose(w: &World, bot: &Bot, foes: &[(usize, f32)]) -> Option<usize> {
     let cur = bot
@@ -35,8 +37,10 @@ pub(super) fn choose(w: &World, bot: &Bot, foes: &[(usize, f32)]) -> Option<usiz
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|&(j, _)| j)
     };
+    // (Brawling, not past a foe at her elbow: it would hit her running.)
+    let pressed = bot.brawl && foes.iter().any(|&(j, d)| d <= PRESSED && !armed(w, j));
     if let Some(s) = nearest(&|j, _| armed(w, j)) {
-        if cur.is_none_or(|c| !armed(w, c)) {
+        if cur.is_none_or(|c| !armed(w, c)) && !pressed {
             return Some(s);
         }
     }

@@ -1,0 +1,126 @@
+# 2026-11-26: an empty gun is no gun; an unarmed foe within 45 before a gunman (brawl)
+# 50 seeds, all arenas: before (54faf53) -> after, paired by seed
+warehouse_1v1         2.97 ->  2.97  (+0.00)   won 100% -> 100%
+warehouse_1v3         2.65 ->  2.65  (+0.00)   won 100% -> 100%
+crates_1v2            2.78 ->  2.78  (+0.00)   won 100% -> 100%
+crates_gunner         2.54 ->  2.60  (+0.06)   won 100% -> 100%
+plaza_ninja           2.89 ->  2.89  (+0.00)   won 100% -> 100%
+plaza_1v4             2.64 ->  2.64  (+0.00)   won 100% -> 100%
+hall_elite            2.60 ->  2.60  (+0.00)   won  98% ->  98%
+hall_1v5              2.25 ->  2.25  (+0.00)   won  92% ->  92%
+gunman_1v1            2.86 ->  2.86  (+0.00)   won 100% -> 100%
+gunman_far            1.71 ->  2.06  (+0.34)   won  64% ->  84%
+atrium_red            2.51 ->  2.51  (+0.00)   won  94% ->  94%
+factory_ninja_pack    2.10 ->  2.10  (+0.00)   won  84% ->  84%
+yard_elites           0.75 ->  0.84  (+0.09)   won  10% ->  10%
+yard_mixed            2.75 ->  2.76  (+0.00)   won 100% -> 100%
+mean                 2.429 -> 2.465
+
+# 150 seeds, gun arenas: unarmed-foe-first off -> 45 (both with the empty-gun rule)
+crates_gunner         2.52 ->  2.61  (+0.09)   won  99% -> 100%
+gunman_far            1.92 ->  2.00  (+0.08)   won  76% ->  81%
+yard_elites           0.82 ->  0.98  (+0.17)   won  11% ->  19%
+yard_mixed            2.75 ->  2.75  (+0.01)   won 100% -> 100%
+mean                 2.000 -> 2.086
+
+# get-up key while down (forward kept): backward 2.465, step left 2.463, forward 2.465
+# she already gets up the first frame she can: the floor time is the knockdown clip itself
+
+arena               fighter      won  lost    hp  secs floor gun s disarm  score
+warehouse_1v1       brawl       100%    0%   97%   9.3  23.4   0.0   0.00   2.97
+warehouse_1v3       brawl       100%    0%   65%  27.5  30.1   0.0   0.00   2.65
+crates_1v2          brawl       100%    0%   78%  18.2  29.5   0.0   0.00   2.78
+crates_gunner       brawl       100%    0%   60%  22.8  22.4   8.4   0.00   2.60
+plaza_ninja         brawl       100%    0%   89%  16.7  24.5   0.0   0.00   2.89
+plaza_1v4           brawl       100%    0%   64%  27.6  33.7   0.0   0.00   2.64
+hall_elite          brawl        98%    2%   62%  31.9  47.7   0.0   0.00   2.60
+hall_1v5            brawl        94%    6%   34%  38.6  34.5   0.0   0.00   2.28
+gunman_1v1          brawl       100%    0%   86%   5.8  14.8   2.9   0.00   2.86
+gunman_far          brawl        84%   16%   27%  40.1  56.0  11.5   0.00   2.06
+atrium_red          brawl        94%    6%   58%  26.4  30.4   0.0   0.00   2.51
+factory_ninja_pack  brawl        80%   20%   29%  39.6  31.7   0.0   0.00   2.04
+yard_elites         brawl        10%   42%    2%  49.5  59.5  10.4   0.00   0.84
+yard_mixed          brawl       100%    0%   76%  24.4  33.2   9.1   0.00   2.76
+
+(shares of the damage she took; taken: hp a round; blocks a round)
+
+how / side           taken    blow    shot   throw    fall   front   flank    back
+warehouse_1v1            6     93%      0%      7%      0%     88%      6%      0%  blocks 0.4
+warehouse_1v3           70     98%      0%      2%      0%     25%     45%     28%  blocks 0.9
+crates_1v2              44     76%      0%     24%      0%     54%     16%      6%  blocks 0.5
+crates_gunner           81     78%     21%      0%      0%     54%     29%     17%  blocks 0.6
+plaza_ninja             21     94%      0%      6%      0%     57%     23%     14%  blocks 0.4
+plaza_1v4               73     99%      0%      1%      0%     30%     48%     21%  blocks 0.7
+hall_elite              76     87%      0%     13%      0%     32%     38%     17%  blocks 0.9
+hall_1v5               132     98%      0%      2%      0%     25%     54%     19%  blocks 1.1
+gunman_1v1              27      0%    100%      0%      0%    100%      0%      0%  blocks 0.0
+gunman_far             146     66%     22%     11%      0%     43%     34%     12%  blocks 1.3
+atrium_red              84     82%      0%     18%      0%     27%     30%     25%  blocks 0.3
+factory_ninja_pack     144     81%      0%     19%      0%     27%     39%     14%  blocks 1.2
+yard_elites            161     70%     24%      6%      0%     46%     30%     18%  blocks 2.2
+yard_mixed              47     83%      6%     11%      0%     44%     26%     19%  blocks 0.5
+
+doing when hit       taken standin running strikin reeling throwin     air floored
+warehouse_1v1            6      3%      7%     72%      9%      0%      0%      7%
+warehouse_1v3           70     29%      9%     35%     21%      0%      0%      4%
+crates_1v2              44      9%     24%     13%      3%      0%      0%     50%
+crates_gunner           81     23%     24%     36%     11%      0%      0%      3%
+plaza_ninja             21     26%      8%     46%      9%      0%      3%      8%
+plaza_1v4               73     36%      6%     35%     20%      0%      0%      2%
+hall_elite              76     24%     15%     19%     10%      0%      1%     24%
+hall_1v5               132     34%      4%     30%     25%      0%      0%      4%
+gunman_1v1              27      0%     73%     27%      0%      0%      0%      0%
+gunman_far             146     20%     20%     25%      7%      1%      0%     21%
+atrium_red              84     17%      1%     46%      9%      0%      4%     18%
+factory_ninja_pack     144     23%      7%     25%     10%      0%      0%     28%
+yard_elites            161     32%     14%     24%      9%      0%      0%      9%
+yard_mixed              47     35%     17%     30%      5%      0%      0%     11%
+
+blows unblocked, why taken    busy stunned  facing  height unblock
+warehouse_1v1            6     90%      0%      3%      0%      0%
+warehouse_1v3           70     84%      0%     14%      0%      0%
+crates_1v2              44     71%      0%      4%      0%      0%
+crates_gunner           81     69%      0%      9%      0%      0%
+plaza_ninja             21     85%      0%      3%      0%      6%
+plaza_1v4               73     79%      0%     20%      0%      0%
+hall_elite              76     66%      1%     12%      0%      9%
+hall_1v5               132     79%      1%     18%      0%      0%
+gunman_1v1              27      0%      0%      0%      0%      0%
+gunman_far             146     53%      0%      9%      0%      4%
+atrium_red              84     72%      1%     10%      0%      0%
+factory_ninja_pack     144     66%      1%     10%      0%      4%
+yard_elites            161     43%      1%     12%      0%     13%
+yard_mixed              47     64%      1%     10%      0%      8%
+
+her blows             landed blocked dmg/hit  throws
+warehouse_1v1            4.4     1.1     8.2     0.6
+warehouse_1v3           12.6     2.1     9.1     0.7
+crates_1v2               8.8     0.7     8.8     0.3
+crates_gunner           11.5     1.7     9.2     0.4
+plaza_ninja              6.4     0.2     8.5     0.2
+plaza_1v4               14.4     2.1     8.9     0.7
+hall_elite              14.2     2.4     8.8     0.8
+hall_1v5                21.4     1.7     9.2     0.7
+gunman_1v1               3.0     0.8     7.3     0.2
+gunman_far              18.6     2.3     8.7     0.8
+atrium_red               9.8     2.3     8.7     1.0
+factory_ninja_pack      17.7     1.2     9.5     0.4
+yard_elites             18.5     4.1     9.1     0.7
+yard_mixed               9.9     1.0     8.2     0.5
+
+by foe (0: none; as in arenas.toml):
+warehouse_1v1       foe 1: blow 93%, throw 7%, blocked 2%
+warehouse_1v3       foe 1: blow 28%; foe 2: blow 36%, throw 1%; foe 3: blow 34%, throw 1%
+crates_1v2          foe 1: blow 6%; foe 2: blow 70%, throw 24%
+crates_gunner       foe 1: blow 19%, shot 21%; foe 2: blow 24%, throw 0%; foe 3: blow 36%
+plaza_ninja         foe 1: blow 94%, throw 6%
+plaza_1v4           foe 1: blow 11%; foe 2: blow 17%; foe 3: blow 37%, throw 1%; foe 4: blow 34%
+hall_elite          foe 1: blow 43%, throw 7%; foe 2: blow 44%, throw 5%
+hall_1v5            foe 1: blow 16%, throw 1%; foe 2: blow 19%, throw 0%, blocked 0%; foe 3: blow 19%, throw 1%; foe 4: blow 24%, throw 0%; foe 5: blow 20%, throw 0%
+gunman_1v1          foe 1: shot 100%
+gunman_far          foe 1: blow 22%, shot 22%, throw 3%; foe 2: blow 23%, throw 5%; foe 3: blow 21%, throw 4%
+atrium_red          foe 1: blow 40%, throw 12%; foe 2: blow 43%, throw 6%
+factory_ninja_pack  foe 1: blow 38%, throw 9%; foe 2: blow 22%, throw 6%; foe 3: blow 21%, throw 4%
+yard_elites         foe 1: blow 20%, throw 1%; foe 2: blow 28%, throw 4%; foe 3: blow 22%, shot 24%, throw 1%
+yard_mixed          foe 1: blow 64%, throw 11%; foe 2: blow 19%, shot 6%
+brawl: mean score 2.463

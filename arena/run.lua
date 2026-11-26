@@ -62,7 +62,7 @@ local held = {}
 -- the damage she dealt so, "dealt:n:blow" how many, "dealt:blocked" her
 -- blows blocked.)
 local hurt = {}
-local had_gun = false
+local had_gun, was_lying = false, false
 local function add(key, n)
     hurt[key] = (hurt[key] or 0) + n
 end
@@ -123,6 +123,16 @@ while t < A.ticks do
         end
     end
     had_gun = ammo ~= nil
+    -- (Her time lying on the floor, and how many times she went down.)
+    local st = state_of(0)
+    local lying = st == FALLEN_BACK or st == FALLEN_FRONT
+    if lying then
+        add("down:ticks", 1)
+        if not was_lying then
+            add("down:n", 1)
+        end
+    end
+    was_lying = lying
     for _, d in ipairs(foes) do
         for _, w in ipairs(wounds(d)) do
             if w.by == 0 then

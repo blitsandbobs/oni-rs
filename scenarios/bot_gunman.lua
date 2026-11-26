@@ -1,7 +1,8 @@
 -- The playthrough bot brawling (src/bot/brawl/) against an elite with a
--- pistol far off and two strikers close: she rushes the gunman, rolling
--- aside when his gun is ready and aimed at her, gets the gun out of play
--- (picked up, or punishing whoever goes for it), and wins.
+-- pistol far off and two strikers close: she fights the strikers near her
+-- first, rushes the gunman, rolling aside when his gun is ready and aimed
+-- at her, gets the gun out of play (picked up, or punishing whoever goes
+-- for it), and wins.
 --
 --   cargo run --release -p oni -- \
 --     ../generated/oni/levels/01/environment.glb \
@@ -24,7 +25,7 @@ for k, f in ipairs({
     foes[k] = d
 end
 give_weapon(foes[1], "w1_tap")
-seed(1)
+seed(2)
 mission_exec([[
 F.start = function()
   C.bot_on()

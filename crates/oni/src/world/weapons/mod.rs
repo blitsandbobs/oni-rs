@@ -2050,6 +2050,15 @@ impl World {
     }
 
     /// Fighter `who` has spare ammo for gun `w`.
+    /// Whether fighter `who` can shoot the gun in its hand: loaded, or with
+    /// something to reload it (an empty gun and no clips: none).
+    pub fn can_shoot(&self, who: usize) -> bool {
+        let f = &self.fighters[who];
+        f.hand.is_some_and(|w| {
+            self.armory.weapons[w].ammo > 0 || self.has_reload(who, w) || f.reloading()
+        })
+    }
+
     fn has_reload(&self, who: usize, w: usize) -> bool {
         let f = &self.fighters[who];
         if f.infinite_ammo {

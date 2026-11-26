@@ -157,8 +157,10 @@ blow about to land, else strike with whichever of all her moves would land
 for the most damage a tick (a foe on the floor included, a jump kick in the
 air), else jump in from a run, flipping over a foe set to block her, else
 close in. Against guns she
-rushes a gunman in sight, rolling aside when his gun is ready and aimed at
+fights an unarmed foe within 45 first (running past it she can't block),
+then rushes a gunman in sight, rolling aside when his gun is ready and aimed at
 her, picks up a gun lying loose, makes one going for it her foe, and takes a
 gun with a disarm throw when one is in reach (a standing throw: a running
 one takes no gun). Keeping to a gunman to disarm him did worse (while she can't
-shoot what she takes, `arena/results/`).
+shoot what she takes, `arena/results/`). A gun emptied, its holder with no
+clips to reload it, is no gun to her.
