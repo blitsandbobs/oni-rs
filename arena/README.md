@@ -50,6 +50,9 @@ round with the same seed plays the same.
   Resumable (`--state DIR`). `nets/bred.txt` is the imitation net after 20
   generations (~1 h); `nets/bred2.txt` that bred on 20 more at 15 rounds a
   variant (~1 h): fewer rounds made noise the breeding chose.
+- **grow.py**: gives a net new outputs (actions), each taken now and then
+  (its bias set from recorded decisions), for `breed.py --rows` to breed a
+  use for: only those rows nudged, a few hundred numbers.
 - **Reserve** arenas (`reserve = true`) are kept out of tuning and breeding:
   run them now and then to see whether what helps holds elsewhere.
 - **Results** worth keeping go in `results/`, dated.

@@ -10,6 +10,10 @@ weights toward the nudges that did better (their ranks, not their scores:
 the arenas are noisy). Every `--judge-every` generations the net is judged
 on fixed rounds (seeds 1 on, `--judge-seeds` an arena), and the best judged
 is kept (`best.txt` in the state directory, with `log.jsonl`).
+
+`--rows 16,28,29` nudges only those outputs' numbers in the last layer (an
+action's weights and bias): fewer numbers, the search is sharper — the way
+to breed a use for actions a net is given (`grow.py`).
 """
 
 import argparse
@@ -72,6 +76,20 @@ def fight(
     return [t / max(c, 1) for t, c in zip(totals, counts)]
 
 
+def free(sizes: list[int], rows: list[int] | None) -> list[int]:
+    """The numbers bred: all, or those of the last layer's `rows`."""
+    total = sum(a * b + b for a, b in itertools.pairwise(sizes))
+    if not rows:
+        return list(range(total))
+    inp, out = sizes[-2], sizes[-1]
+    last = total - (inp * out + out)
+    picked = []
+    for o in rows:
+        picked.extend(range(last + o * inp, last + (o + 1) * inp))
+        picked.append(last + inp * out + o)
+    return picked
+
+
 def ranks(xs: list[float]) -> list[float]:
     """Centred ranks: -0.5 (worst) to 0.5 (best)."""
     order = sorted(range(len(xs)), key=lambda i: xs[i])
@@ -86,22 +104,26 @@ def generation(state: dict, args, work: Path) -> dict:
     sizes, theta = state["sizes"], state["theta"]
     g = state["generation"]
     rng = random.Random(f"breed/{g}")
-    eps = [[rng.gauss(0.0, 1.0) for _ in theta] for _ in range(args.pairs)]
+    bred = free(sizes, args.rows)
+    eps = [[rng.gauss(0.0, 1.0) for _ in bred] for _ in range(args.pairs)]
     sigma = args.sigma
     nets = []
     for k, e in enumerate(eps):
         for sign in (1, -1):
             p = work / f"g{g}-{k}{'+' if sign > 0 else '-'}.txt"
-            write_net(p, sizes, [t + sign * sigma * x for t, x in zip(theta, e)])
+            nudged = list(theta)
+            for j, x in zip(bred, e):
+                nudged[j] += sign * sigma * x
+            write_net(p, sizes, nudged)
             nets.append(p)
     center = work / f"g{g}-center.txt"
     write_net(center, sizes, theta)
     nets.append(center)
-    first = BREED_SEEDS + g * args.seeds
+    first = args.first_seed + g * args.seeds
     scores = fight(nets, range(first, first + args.seeds), args.waves, args.jobs)
     r = ranks(scores[:-1])
     # (The step: the rank-weighted nudges, each pair's two ways.)
-    grad = [0.0] * len(theta)
+    grad = [0.0] * len(bred)
     for k, e in enumerate(eps):
         w = r[2 * k] - r[2 * k + 1]
         if w:
@@ -110,7 +132,10 @@ def generation(state: dict, args, work: Path) -> dict:
     n = 2 * args.pairs
     rms = math.sqrt(sum(v * v for v in grad) / len(grad)) or 1.0
     step = args.lr * sigma
-    state["theta"] = [t + step * v / rms for t, v in zip(theta, grad)]
+    theta = list(theta)
+    for j, v in zip(bred, grad):
+        theta[j] += step * v / rms
+    state["theta"] = theta
     for p in nets:
         p.unlink(missing_ok=True)
     state["generation"] = g + 1
@@ -143,6 +168,10 @@ def main() -> None:
     ap.add_argument("--judge-every", type=int, default=5)
     ap.add_argument("--judge-seeds", type=int, default=30)
     ap.add_argument("--jobs", type=int, default=18)
+    ap.add_argument(
+        "--rows", type=lambda v: [int(x) for x in v.split(",")], help="outputs bred"
+    )
+    ap.add_argument("--first-seed", type=int, default=BREED_SEEDS)
     args = ap.parse_args()
 
     args.state.mkdir(parents=True, exist_ok=True)

@@ -31,7 +31,7 @@ pub mod actions;
 pub mod observe;
 mod strikes;
 
-use crate::ai::melee::brain::{view, Output, View};
+use crate::ai::melee::brain::{movement_safety, view, Output, View};
 use crate::ai::melee::tables::MeleeState;
 use crate::ai::perception::Relation;
 use crate::ai::yaw_toward;
@@ -147,10 +147,45 @@ pub(super) fn decide(w: &World, foe: usize, bot: &Bot) -> Output {
         }
         let _ = writeln!(r.borrow_mut(), "{line}");
     }
-    action.output(
-        yaw_toward(me.feet, them.feet),
-        threat.map(|(at, _)| yaw_toward(me.feet, at)),
-    )
+    let foe_yaw = yaw_toward(me.feet, them.feet);
+    action.output(actions::Aim {
+        foe: foe_yaw,
+        threat: threat.map(|(at, _)| yaw_toward(me.feet, at)),
+        away: if action.evades() {
+            away(w, &me)
+        } else {
+            foe_yaw
+        },
+    })
+}
+
+/// The way off from the foes near her (each pushing her the harder the
+/// nearer), turned to open floor: of 16 ways, the one most that way whose
+/// floor runs on clear.
+fn away(w: &World, me: &View) -> f32 {
+    const AHEAD: f32 = 30.0;
+    let team = w.fighters[PLAYER].team();
+    let push: glam::Vec3 = w
+        .fighters
+        .iter()
+        .enumerate()
+        .filter(|&(j, f)| j != PLAYER && f.alive() && f.team().regards(team) == Relation::Hostile)
+        .map(|(_, f)| {
+            let off = (me.feet - f.feet()) * glam::Vec3::new(1.0, 0.0, 1.0);
+            off / off.length_squared().max(1.0)
+        })
+        .sum();
+    let want = yaw_toward(me.feet, me.feet + push);
+    (0..16)
+        .map(|i| want + i as f32 * std::f32::consts::TAU / 16.0)
+        .max_by(|&a, &b| {
+            let score = |y: f32| {
+                let dir = glam::Vec3::new(y.sin(), 0.0, y.cos());
+                (y - want).cos() + 2.0 * movement_safety(me, dir, AHEAD)
+            };
+            score(a).total_cmp(&score(b))
+        })
+        .unwrap_or(want)
 }
 
 /// The action she takes, fighting `them`, with the first foe's blow coming
@@ -191,14 +226,6 @@ fn choose(
         }
     }
     let d = me.feet.distance(them.feet);
-    if (15.0..40.0).contains(&d) {
-        eprintln!(
-            "DBG d {d:.1} state {:?} best {:?} jump {}",
-            MeleeState::from_anim_state(mo.state),
-            best.map(|b| (Action::of_rule(&b.rule), b.ticks)),
-            jump_in(me, them)
-        );
-    }
     if let Some(b) = best {
         Action::of_rule(&b.rule)
     } else if mo.air.frames > 0 {

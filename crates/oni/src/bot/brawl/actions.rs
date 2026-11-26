@@ -47,12 +47,18 @@ pub enum Action {
     GetUp,
     /// Nothing: in a move she can't leave, let it play.
     Wait,
+    // Footwork (no rule takes it: for a net to find a use for): aside,
+    // facing her foe (lining the others up behind it); running off, away
+    // from them to open floor.
+    StepLeft,
+    StepRight,
+    Evade,
 }
 
 use Action::*;
 
 /// Every action, in the order a net's outputs are.
-pub const ALL: [Action; 28] = [
+pub const ALL: [Action; 31] = [
     PunchCombo,
     Punch,
     KickCombo,
@@ -81,6 +87,9 @@ pub const ALL: [Action; 28] = [
     Flip,
     GetUp,
     Wait,
+    StepLeft,
+    StepRight,
+    Evade,
 ];
 
 /// Where she faces for an action.
@@ -92,6 +101,17 @@ enum Face {
     Threat,
     /// As she is.
     Keep,
+    /// Away from the foes (`Aim::away`).
+    Away,
+}
+
+/// Where she may face: to her foe, to the one whose blow is coming, and
+/// the way off from them.
+#[derive(Clone, Copy, Debug)]
+pub struct Aim {
+    pub foe: f32,
+    pub threat: Option<f32>,
+    pub away: f32,
 }
 
 impl Action {
@@ -163,21 +183,29 @@ impl Action {
             Flip => (0, k::CROUCH, false, Face::Keep),
             GetUp => (0, k::FORWARD, false, Face::Foe),
             Wait => (0, 0, false, Face::Keep),
+            StepLeft => (k::STEP_LEFT, 0, false, Face::Foe),
+            StepRight => (k::STEP_RIGHT, 0, false, Face::Foe),
+            Evade => (k::FORWARD, 0, false, Face::Away),
         }
     }
 
-    /// Her decision for it: `foe` the yaw to her foe, `threat` to the one
-    /// whose blow is coming.
-    pub fn output(self, foe: f32, threat: Option<f32>) -> Output {
+    /// Whether it needs the way off (`Aim::away`).
+    pub fn evades(self) -> bool {
+        self.keys().3 == Face::Away
+    }
+
+    /// Her decision for it, facing as `aim` says.
+    pub fn output(self, aim: Aim) -> Output {
         let (held, pressed, fresh, face) = self.keys();
         Output {
             held,
             pressed,
             fresh_attack: fresh,
             face: match face {
-                Face::Foe => Some(foe),
-                Face::Threat => Some(threat.unwrap_or(foe)),
+                Face::Foe => Some(aim.foe),
+                Face::Threat => Some(aim.threat.unwrap_or(aim.foe)),
                 Face::Keep => None,
+                Face::Away => Some(aim.away),
             },
             ..Default::default()
         }
