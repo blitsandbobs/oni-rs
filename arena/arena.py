@@ -1,0 +1,185 @@
+"""Runs arena rounds (arena/run.lua) in parallel and scores the fighters.
+
+    python3 arena/arena.py                         # stock, 20 seeds a training arena
+    python3 arena/arena.py --fighter tactics --seeds 50
+    python3 arena/arena.py --compare stock tactics # the same seeds, side by side
+    python3 arena/arena.py --reserve               # the reserve arenas too
+
+Each round is one engine process. A round's score is the share of the foes'
+health she took (0-1), plus 1 for a win and her share of health left (0-1):
+0 to 3.
+"""
+
+import argparse
+import json
+import math
+import os
+import random
+import subprocess
+import sys
+import tomllib
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+HERE = ROOT / "arena"
+
+
+def arenas(reserve: bool, only: list[str] | None) -> dict[str, dict]:
+    """The arenas to run, defaults filled in."""
+    doc = tomllib.loads((HERE / "arenas.toml").read_text())
+    base = doc.pop("defaults")
+    out = {}
+    for name, a in doc.items():
+        if only and name not in only:
+            continue
+        if not only and a.get("reserve", False) and not reserve:
+            continue
+        out[name] = base | a
+    return out
+
+
+def lua(v) -> str:
+    """A value as a Lua literal."""
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{k} = {lua(x)}" for k, x in v.items()) + "}"
+    if isinstance(v, list):
+        return "{" + ", ".join(lua(x) for x in v) + "}"
+    if isinstance(v, str):
+        return json.dumps(v)
+    return str(v)
+
+
+def round_of(name: str, a: dict, seed: int) -> tuple[list[float], dict]:
+    """Her start and the round run.lua reads, both shifted by the seed."""
+    rng = random.Random(f"{name}/{seed}")
+    j = a["jitter"]
+
+    def shift() -> float:
+        return rng.uniform(-j, j)
+
+    x, y, z = a["at"]
+    me = [x + shift(), y, z + shift()]
+    foes = []
+    for f in a["foes"]:
+        fx, fz = x + f["at"][0] + shift(), z + f["at"][1] + shift()
+        facing = math.degrees(math.atan2(me[0] - fx, me[2] - fz)) % 360
+        foe = {"class": f["class"], "at": [round(fx, 1), round(fz, 1)]}
+        foe["facing"] = round(facing, 1)
+        if "gun" in f:
+            foe["gun"] = f["gun"]
+        foes.append(foe)
+    r = {"seed": seed, "ticks": a["ticks"], "reach": a["reach"], "foes": foes}
+    return me, r
+
+
+def run(name: str, a: dict, seed: int, fighter: str, data: Path) -> dict:
+    """One round → its outcome (run.lua's ARENA line), named."""
+    me, r = round_of(name, a, seed)
+    level = data / "levels" / a["level"] / "environment.glb"
+    chars = data / "common" / "characters"
+    cmd = [
+        str(ROOT / "target" / "release" / "oni"),
+        str(level),
+        "--character",
+        str(chars / "konoko_body_high" / "model.glb"),
+        "--anim",
+        str(data / "common" / "animations" / "KONOKOrun_lt.glb"),
+        "--char-pos",
+        f"{me[0]:.1f},{me[1] + 8:.1f},{me[2]:.1f}",
+        "--script",
+        str(HERE / "run.lua"),
+    ]
+    env = os.environ | {"ARENA": "return " + lua(r), "FIGHTER": fighter}
+    p = subprocess.run(
+        cmd, env=env, cwd=ROOT, capture_output=True, text=True, timeout=600, check=False
+    )
+    line = next((x for x in p.stdout.splitlines() if x.startswith("ARENA ")), None)
+    if line is None:
+        tail = (p.stderr or p.stdout).strip().splitlines()[-3:]
+        out = {"outcome": "error", "why": " / ".join(tail)}
+    else:
+        out = json.loads(line[6:])
+    return {"arena": name, "seed": seed, "fighter": fighter} | out
+
+
+def score(r: dict) -> float:
+    """A round's score: 0 (nothing done) to 3 (won untouched)."""
+    if r["outcome"] == "error":
+        return 0.0
+    s = 1.0 - r["foe_hp_left"] / max(r["foe_hp"], 1)
+    if r["outcome"] == "won":
+        s += 1.0 + r["hp"] / max(r["hp0"], 1)
+    return s
+
+
+def summary(rounds: list[dict]) -> dict:
+    """An arena's rounds summed up."""
+    n = len(rounds)
+    won = [r for r in rounds if r["outcome"] == "won"]
+    count = {k: sum(r["outcome"] == k for r in rounds) for k in ("won", "lost")}
+    return {
+        "rounds": n,
+        "won": count["won"] / n,
+        "lost": count["lost"] / n,
+        "errors": sum(r["outcome"] == "error" for r in rounds),
+        "hp_left": sum(r.get("hp", 0) / max(r.get("hp0", 1), 1) for r in won) / n,
+        "win_secs": sum(r["ticks"] for r in won) / max(len(won), 1) / 60,
+        "score": sum(map(score, rounds)) / n,
+    }
+
+
+def table(results: dict[str, dict[str, dict]]) -> str:
+    """Per arena and fighter: win and loss rates, health left, time, score."""
+    head = f"{'arena':<20}{'fighter':<10}{'won':>6}{'lost':>6}{'hp':>6}"
+    rows = [head + f"{'secs':>6}{'score':>7}"]
+    for name, by in results.items():
+        for fighter, s in by.items():
+            rows.append(
+                f"{name:<20}{fighter:<10}{s['won']:>6.0%}{s['lost']:>6.0%}"
+                f"{s['hp_left']:>6.0%}{s['win_secs']:>6.1f}{s['score']:>7.2f}"
+                + (f"  ({s['errors']} errors)" if s["errors"] else "")
+            )
+    return "\n".join(rows)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--fighter", default="stock")
+    ap.add_argument("--compare", nargs="+", metavar="FIGHTER")
+    ap.add_argument("--seeds", type=int, default=20)
+    ap.add_argument("--first-seed", type=int, default=1)
+    ap.add_argument("--arena", action="append", help="only these (repeatable)")
+    ap.add_argument("--reserve", action="store_true", help="the reserve arenas too")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count())
+    ap.add_argument("--data", type=Path, default=ROOT.parent / "generated" / "oni")
+    ap.add_argument("--out", type=Path, help="write every round here (JSON lines)")
+    args = ap.parse_args()
+
+    fighters = args.compare or [args.fighter]
+    chosen = arenas(args.reserve, args.arena)
+    seeds = range(args.first_seed, args.first_seed + args.seeds)
+    jobs = [(n, a, s, f) for n, a in chosen.items() for f in fighters for s in seeds]
+    with ThreadPoolExecutor(args.jobs) as pool:
+        rounds = list(pool.map(lambda j: run(*j, args.data), jobs))
+
+    if args.out:
+        args.out.write_text("".join(json.dumps(r) + "\n" for r in rounds))
+    results = {
+        n: {
+            f: summary([r for r in rounds if r["arena"] == n and r["fighter"] == f])
+            for f in fighters
+        }
+        for n in chosen
+    }
+    print(table(results))
+    for f in fighters:
+        mine = [r for r in rounds if r["fighter"] == f]
+        print(f"{f}: mean score {sum(map(score, mine)) / len(mine):.3f}")
+    errors = [r for r in rounds if r["outcome"] == "error"]
+    for r in errors[:5]:
+        print(f"error {r['arena']} seed {r['seed']}: {r['why']}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

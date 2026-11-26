@@ -558,6 +558,11 @@ impl World {
         self.random()
     }
 
+    /// Reseeds the world's rolls (0: as a new world starts).
+    pub fn reseed(&mut self, n: u32) {
+        self.rng = (0x9E37_79B9 ^ n.wrapping_mul(0x85EB_CA6B)).max(1);
+    }
+
     /// A roll in `[0, 1)`.
     fn random(&mut self) -> f32 {
         self.percent() / 100.0 + (self.percent() / 10_000.0)

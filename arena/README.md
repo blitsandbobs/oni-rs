@@ -1,0 +1,26 @@
+# Arenas
+
+Konoko's fights measured: spots on the levels' own floors (`arenas.toml`)
+where the playthrough bot (`src/bot/`) fights a set of foes, many rounds at
+once, scored. Kept apart from the game: the engine sees only an ordinary
+scenario (`run.lua`) and the bot's `bot_*` commands.
+
+    cargo build --release -p oni
+    python3 arena/arena.py                          # stock, 20 seeds a training arena
+    python3 arena/arena.py --compare stock tactics  # the same seeds, side by side
+    python3 arena/arena.py --reserve --seeds 50     # the reserve arenas too
+
+A round is one engine process (~0.5 s, every core busy). The seed shifts every
+start by up to the arena's `jitter` and reseeds every roll (`seed()`), so a
+round with the same seed plays the same.
+
+- **Fighters** are named in `run.lua`: `stock` (the melee AI on one foe till
+  it is gone), `tactics` (`bot_tactics`: whom she fights among several).
+- **Score**, 0 to 3: the share of the foes' health she took, plus 1 for a win
+  and her share of health left.
+- **Reserve** arenas (`reserve = true`) are kept out of tuning and breeding:
+  run them now and then to see whether what helps holds elsewhere.
+- **Results** worth keeping go in `results/`, dated.
+
+An arena needs open floor the level's paths cover (the level 8 roof has none:
+nobody moves). Spots were found by casting rays out from the biggest rooms.

@@ -261,8 +261,20 @@ pub(super) struct BlockHold {
     pub keys: u32,
 }
 
+thread_local! {
+    /// Mixed into every melee AI's seed (0: as the game seeds them): a
+    /// scenario's `seed()`, so repeated fights differ (`arena/`).
+    static SALT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Mixes `salt` into the seed of every melee AI made from now on.
+pub fn salt(salt: u32) {
+    SALT.with(|s| s.set(salt));
+}
+
 impl Melee {
     pub fn new(profile: Rc<Profile>, target: usize, daze_range: Span<u32>, seed: u32) -> Melee {
+        let seed = seed ^ SALT.with(|s| s.get()).wrapping_mul(0x9E37_79B9);
         let n = profile.techniques.len();
         Melee {
             profile,

@@ -20,11 +20,15 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // The world's tick now (what `ONI_TRACE_SHOTS` and other traces print).
     r.def("tick", |_, host, ()| Ok(host.world.tick()))?;
 
-    // Reseeds every fighter's weighted animation pick, for repeatable runs.
+    // Reseeds for repeatable runs that differ by seed: every fighter's
+    // weighted animation pick, the world's rolls, and the melee AIs made
+    // from now on.
     r.def("seed", |_, host, n: u32| {
         for f in &host.world.fighters {
             f.motion.coll.seed(n);
         }
+        host.world.reseed(n);
+        crate::ai::melee::brain::salt(n);
         Ok(())
     })?;
 

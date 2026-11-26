@@ -26,6 +26,16 @@ pub(super) fn dispatch(
             }
             nil()
         }
+        // `bot_tactics [0|1]`: her tactics choose whom she fights among
+        // several (default on; `bot/tactics.rs`): the foe about to hit her,
+        // a standing one while hers is down; else she keeps to one foe.
+        "bot_tactics" => {
+            let on = float(a(0)).is_none_or(|x| x != 0.0);
+            if let Some(b) = host.world().bot.as_mut() {
+                b.tactics = on;
+            }
+            nil()
+        }
         // `bot_off`: the bot lets her go.
         "bot_off" => {
             let world = host.world();

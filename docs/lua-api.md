@@ -251,7 +251,7 @@ Globals a scenario (`--script file.lua`) can call. Types: `int`,
 |---|---|
 | `faithful(on: bool?)` | Switches reproducing the original's known bugs (`docs/deviations.md`) on or off (omitted: left as is) → whether it is on now. |
 | `tick()` | The world's tick now (what `ONI_TRACE_SHOTS` and other traces print). |
-| `seed(n: int)` | Reseeds every fighter's weighted animation pick, for repeatable runs. |
+| `seed(n: int)` | Reseeds for repeatable runs that differ by seed: every fighter's weighted animation pick, the world's rolls, and the melee AIs made from now on. |
 | `temp_path(name: string)` | a path in the temp folder of this process's own (`oni_<pid>_<name>`): for a screenshot a scenario reads back, which a copy running at once (the fixed and faithful passes) mustn't share. |
 | `image_mean(path: string, x0: number, y0: number, x1: number, y1: number)` | r, g, b (0–1): a saved screenshot's mean colour over a region (fractions of its width and height). |
 | `frame_ticks(n: int)` | the ticks a frame runs with n passed on the clock (at most 6, plus any the clock is behind). |
@@ -449,6 +449,7 @@ are logged once and do nothing.
 | Command | Description |
 |---|---|
 | `bot_on` | `bot_on`: the bot plays her from now on: walks where the route says and fights whoever comes at her (the melee AI, its reflexes at their best). |
+| `bot_tactics` | `bot_tactics [0\|1]`: her tactics choose whom she fights among several (default on; `bot/tactics.rs`): the foe about to hit her, a standing one while hers is down; else she keeps to one foe. |
 | `bot_off` | `bot_off`: the bot lets her go. |
 | `bot_start` | `bot_start x y z`: where a route's stage begins (its save point's place): she is put there if she is more than 50 from it (no save was restored). |
 | `bot_goto` | `bot_goto x y z [near]` / `bot_goto flag [near]`: waits while the bot takes her to the point or flag (within `near`, default 8), fighting on the way. |

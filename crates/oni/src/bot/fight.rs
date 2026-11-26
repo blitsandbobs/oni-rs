@@ -18,7 +18,7 @@ const ENGAGE: f32 = 90.0;
 const SHOOTER: f32 = 200.0;
 /// Close in on a foe by the level's paths until this near, then fight; back
 /// to closing in beyond `APART`.
-const CLOSE: f32 = 30.0;
+pub(super) const CLOSE: f32 = 30.0;
 const APART: f32 = 45.0;
 
 /// A melee profile at its sharpest: every attack noticed, dodged when it
@@ -34,16 +34,17 @@ fn sharpest(p: &Profile) -> Profile {
     p
 }
 
-/// The foe she fights: one hostile to her or fighting her, not passive,
-/// noticed — within `CLOSE`, or within reach and in sight (anywhere within
-/// reach when hunting). She keeps to the one she fights while it is
-/// noticed, unless a shooter turns up; else the nearest, a shooter first.
-pub(super) fn foe(w: &World, bot: &Bot) -> Option<usize> {
-    let p = w.player()?;
+/// Those she may fight, with how far each is: hostile to her or fighting
+/// her, not passive, noticed — within `CLOSE`, or within reach (or
+/// `SHOOTER`, a gun in hand) and in sight (anywhere within reach when
+/// hunting).
+pub(super) fn candidates(w: &World, bot: &Bot) -> Vec<(usize, f32)> {
+    let Some(p) = w.player() else {
+        return Vec::new();
+    };
     let (me, team, eye) = (p.feet(), p.team(), p.sight_points().head);
     let reach = bot.hunt.unwrap_or(0.0).max(ENGAGE);
-    let armed = |j: usize| w.fighters[j].hand.is_some();
-    let foes: Vec<(usize, f32)> = (0..w.fighters.len())
+    (0..w.fighters.len())
         .filter(|&j| j != PLAYER)
         .filter(|&j| {
             let f = &w.fighters[j];
@@ -60,19 +61,34 @@ pub(super) fn foe(w: &World, bot: &Bot) -> Option<usize> {
         .map(|j| (j, w.fighters[j].feet().distance(me)))
         .filter(|&(j, d)| {
             d <= CLOSE
-                || ((d <= reach || (d <= SHOOTER && armed(j)))
+                || ((d <= reach || (d <= SHOOTER && armed(w, j)))
                     && (bot.hunt.is_some() || w.quads.sees(eye, w.fighters[j].sight_points().head)))
         })
-        .collect();
+        .collect()
+}
+
+/// Whether fighter `j` has a gun in hand.
+pub(super) fn armed(w: &World, j: usize) -> bool {
+    w.fighters[j].hand.is_some()
+}
+
+/// The foe she fights: with her tactics on, as they choose
+/// (`tactics.rs`); else she keeps to the one she fights while it is
+/// noticed, unless a shooter turns up; else the nearest, a shooter first.
+pub(super) fn foe(w: &World, bot: &Bot) -> Option<usize> {
+    let foes = candidates(w, bot);
+    if bot.tactics {
+        return super::tactics::choose(w, bot, &foes);
+    }
     if let Some((cur, _)) = bot.fighting {
         let noticed = foes.iter().any(|&(j, _)| j == cur);
-        let shooter = foes.iter().any(|&(j, _)| j != cur && armed(j)) && !armed(cur);
+        let shooter = foes.iter().any(|&(j, _)| j != cur && armed(w, j)) && !armed(w, cur);
         if noticed && !shooter {
             return Some(cur);
         }
     }
     foes.into_iter()
-        .min_by(|a, b| armed(b.0).cmp(&armed(a.0)).then(a.1.total_cmp(&b.1)))
+        .min_by(|a, b| armed(w, b.0).cmp(&armed(w, a.0)).then(a.1.total_cmp(&b.1)))
         .map(|(j, _)| j)
 }
 
@@ -94,6 +110,9 @@ pub(super) fn fight(w: &mut World, bot: &mut Bot, foe: usize) {
         Some((f, true)) if f == foe => d <= APART,
         _ => d <= CLOSE,
     };
+    if bot.fighting.map(|(f, _)| f) != Some(foe) {
+        bot.switched = w.now;
+    }
     if bot.fighting != Some((foe, hand)) {
         eprintln!(
             "bot: {} {foe} ({}) at {d:.0}",

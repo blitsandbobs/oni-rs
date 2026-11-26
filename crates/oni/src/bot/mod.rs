@@ -13,6 +13,7 @@
 // `mission/commands/`, which it is one area of.)
 mod fight;
 mod items;
+mod tactics;
 mod walk;
 
 use std::rc::Rc;
@@ -57,6 +58,11 @@ pub struct Bot {
     pub press: u32,
     /// Whom she fights, and whether hand to hand (else closing in).
     fighting: Option<(usize, bool)>,
+    /// When she last turned to another foe (the world's tick).
+    switched: i64,
+    /// Her tactics choose whom she fights (`tactics.rs`); else she keeps
+    /// to one foe till it is gone.
+    pub tactics: bool,
     /// Its melee AI's profile: her class's, its reflexes at their best.
     profile: Option<Rc<Profile>>,
     /// Her headway (`walk.rs`).
@@ -77,6 +83,8 @@ impl Bot {
             hunt: None,
             press: 0,
             fighting: None,
+            switched: 0,
+            tactics: false,
             profile: None,
             progress: walk::Progress::default(),
             items: items::Items::default(),

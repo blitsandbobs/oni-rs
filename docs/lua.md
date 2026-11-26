@@ -146,3 +146,9 @@ an edge (`bot_drop`). Routes are per level, `scripting/bot/NN.lua`, in stages
 from each save point (`bot_start` puts her at a stage's place when no save
 was restored); `scripting/bot/autopilot.lua` only follows the objective arrow
 and uses the console it leads to.
+
+Her fights are measured in `arena/` (its `README.md`): rounds on the levels'
+open floors against sets of foes, run in parallel and scored. `bot_tactics`
+(`src/bot/tactics.rs`) chooses whom she fights among several — the foe about
+to hit her, a standing one while hers is down — which the arenas showed wins
+most fights against groups that the melee AI alone loses.

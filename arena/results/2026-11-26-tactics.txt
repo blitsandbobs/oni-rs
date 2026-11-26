@@ -1,0 +1,29 @@
+# 2026-11-26: stock vs tactics (src/bot/tactics.rs), 50 seeds, reserve included
+# python3 arena/arena.py --compare stock tactics --seeds 50 --reserve
+arena               fighter      won  lost    hp  secs  score
+warehouse_1v1       stock       100%    0%   93%  14.2   2.93
+warehouse_1v1       tactics     100%    0%   93%  14.2   2.93
+warehouse_1v3       stock        76%   22%   21%  42.7   1.89
+warehouse_1v3       tactics      96%    4%   54%  33.1   2.48
+crates_1v2          stock        96%    4%   60%  30.1   2.53
+crates_1v2          tactics     100%    0%   79%  23.9   2.79
+crates_gunner       stock        50%   50%   14%  32.0   1.43
+crates_gunner       tactics      74%   26%   23%  28.8   1.88
+plaza_ninja         stock       100%    0%   88%  18.8   2.88
+plaza_ninja         tactics     100%    0%   88%  18.8   2.88
+plaza_1v4           stock        42%   56%   14%  44.0   1.30
+plaza_1v4           tactics      94%    6%   50%  35.2   2.42
+hall_elite          stock        16%   76%    4%  49.0   0.70
+hall_elite          tactics      54%   26%   20%  50.2   1.58
+hall_1v5            stock         4%   96%    0%  54.1   0.52
+hall_1v5            tactics      42%   46%    9%  50.5   1.35
+atrium_red          stock        50%   48%   23%  37.4   1.44
+atrium_red          tactics      56%   44%   23%  41.0   1.60
+factory_ninja_pack  stock        12%   80%    3%  50.9   0.66
+factory_ninja_pack  tactics      14%   66%    4%  56.1   0.87
+yard_elites         stock         0%   94%    0%   0.0   0.13
+yard_elites         tactics       0%   82%    0%   0.0   0.20
+yard_mixed          stock        78%   22%   31%  34.4   1.99
+yard_mixed          tactics      88%   12%   44%  33.7   2.25
+stock: mean score 1.533
+tactics: mean score 1.937

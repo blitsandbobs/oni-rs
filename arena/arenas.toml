@@ -1,0 +1,132 @@
+# The arenas: spots on the levels' own floors where Konoko fights. `at` is
+# her feet; each foe stands at an offset `[dx, dz]` from her, facing her.
+# The seed shifts every start by up to `jitter` and varies every roll.
+#
+# `reserve = true`: kept out of the runs we tune and breed against, to see
+# whether what is learned holds up elsewhere (`arena.py --reserve`).
+
+[defaults]
+jitter = 12
+ticks = 3600 # 60 s
+reach = 300 # she fights every foe within this
+
+# ---- the training arenas ------------------------------------------------
+
+[warehouse_1v1]
+about = "level 1, the open warehouse floor: one hard striker"
+level = "01"
+at = [-671, -21, 0]
+foes = [{ class = "striker_hard_1", at = [0, 70] }]
+
+[warehouse_1v3]
+about = "level 1, the open warehouse floor: three easy strikers"
+level = "01"
+at = [-671, -21, 0]
+foes = [
+  { class = "striker_easy_1", at = [-50, 60] },
+  { class = "striker_easy_1", at = [0, 75] },
+  { class = "striker_easy_1", at = [50, 60] },
+]
+
+[crates_1v2]
+about = "level 1, among the crates: a thug and a striker"
+level = "01"
+at = [190, 0, -180]
+jitter = 6
+foes = [
+  { class = "thug_wh_1", at = [-40, 50] },
+  { class = "striker_med_1", at = [40, 50] },
+]
+
+[crates_gunner]
+about = "level 1, among the crates: a thug with a pistol, two strikers"
+level = "01"
+at = [190, 0, -180]
+jitter = 6
+foes = [
+  { class = "thug_wh_2", at = [0, 90], gun = "w1_tap" },
+  { class = "striker_easy_1", at = [-40, 45] },
+  { class = "striker_easy_2", at = [40, 45] },
+]
+
+[plaza_ninja]
+about = "level 11, the open plaza: one ninja"
+level = "11"
+at = [-262, -2, -760]
+foes = [{ class = "ninja_med_1", at = [0, 70] }]
+
+[plaza_1v4]
+about = "level 11, the open plaza: two thugs, two strikers, all around"
+level = "11"
+at = [-262, -2, -760]
+foes = [
+  { class = "thug_wh_1", at = [0, 70] },
+  { class = "thug_wh_3", at = [0, -70] },
+  { class = "striker_easy_1", at = [70, 0] },
+  { class = "striker_easy_3", at = [-70, 0] },
+]
+
+[hall_elite]
+about = "level 3, the big hall: an elite and a striker"
+level = "03"
+at = [1481, -27, -524]
+foes = [
+  { class = "elite_easy_1", at = [-30, 80] },
+  { class = "striker_med_2", at = [40, 60] },
+]
+
+[hall_1v5]
+about = "level 3, the big hall: five easy strikers"
+level = "03"
+at = [1481, -27, -524]
+foes = [
+  { class = "striker_easy_1", at = [-80, 50] },
+  { class = "striker_easy_2", at = [-40, 80] },
+  { class = "striker_easy_3", at = [0, 90] },
+  { class = "striker_easy_1", at = [40, 80] },
+  { class = "striker_easy_2", at = [80, 50] },
+]
+
+# ---- in reserve ---------------------------------------------------------
+
+[atrium_red]
+about = "level 14, the atrium: two red guards"
+reserve = true
+level = "14"
+at = [390, 0, -1046]
+foes = [
+  { class = "red_med_1", at = [-40, 70] },
+  { class = "red_med_2", at = [40, 70] },
+]
+
+[factory_ninja_pack]
+about = "level 10, the factory floor: a hard ninja and two strikers"
+reserve = true
+level = "10"
+at = [-712, 0, 3500]
+foes = [
+  { class = "ninja_hard_1", at = [0, 80] },
+  { class = "striker_med_1", at = [-60, 40] },
+  { class = "striker_med_3", at = [60, 40] },
+]
+
+[yard_elites]
+about = "level 6, the open ground: three elites, one with a pistol"
+reserve = true
+level = "06"
+at = [456, 0, 1800]
+foes = [
+  { class = "elite_easy_1", at = [-50, 60] },
+  { class = "elite_med_1", at = [50, 60] },
+  { class = "elite_easy_2", at = [0, 120], gun = "w1_tap" },
+]
+
+[yard_mixed]
+about = "level 4, the yard: a tanker and a thug with a pistol"
+reserve = true
+level = "04"
+at = [-1054, -60, -1286]
+foes = [
+  { class = "tanker_easy_1", at = [0, 60] },
+  { class = "thug_air_1", at = [70, 100], gun = "w1_tap" },
+]
