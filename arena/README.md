@@ -48,7 +48,8 @@ round with the same seed plays the same.
   fight the same fresh two-wave rounds, the weights move toward the better;
   the net is judged on fixed rounds every few generations and the best kept.
   Resumable (`--state DIR`). `nets/bred.txt` is the imitation net after 20
-  generations (~1 h).
+  generations (~1 h); `nets/bred2.txt` that bred on 20 more at 15 rounds a
+  variant (~1 h): fewer rounds made noise the breeding chose.
 - **Reserve** arenas (`reserve = true`) are kept out of tuning and breeding:
   run them now and then to see whether what helps holds elsewhere.
 - **Results** worth keeping go in `results/`, dated.
