@@ -68,6 +68,7 @@ end
 
 F.start = function()
     C.bot_on()
+    C.bot_brawl(1) -- her own judgement in a fight (src/bot/brawl/)
     local from = math.max(W("save_point") or 2, 2)
     if starts[from] then
         C.bot_start(table.unpack(starts[from]))

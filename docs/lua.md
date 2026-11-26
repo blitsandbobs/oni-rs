@@ -135,8 +135,12 @@ the game stands still).
 The AI drives her as a player would: it walks by the level's paths, fights
 foes with her melee profile at its sharpest (notice, dodge and block at 100;
 a foe with a gun first), opens manual doors and answers those who hail her
-with Action, picks up the powerups near her with Swap, uses a hypo when hurt,
-and turns console texts' pages. Where she gets nowhere (standing still 5 s,
+with Action, picks up the powerups near her with Swap, uses a hypo when hurt
+(between fights: a blow eats 2.5 times its damage of the healing to come; in
+one only below a quarter of her health), and turns console texts' pages.
+The level 1 route fights by her own judgement (`bot_brawl`, below): it
+finishes the warehouse from save point 2 sooner and with more health left
+(147 against the melee AI's 90). Where she gets nowhere (standing still 5 s,
 or no nearer in 30 s) it puts her at the point and logs `bot: STUCK`, with
 why. A failed path search logs the doors that shut the way, or that no rooms
 link (`nav: … Unreachable (shut by doors …)`).

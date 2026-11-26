@@ -1,10 +1,11 @@
 //! The bot's pickups and hypos. A powerup is taken with the Swap key, as
 //! the player does (bending for it): she fetches those near her that she
 //! can carry when no one is fighting her, and a route's `bot_pickup` sends
-//! her for them farther. Hurt, she uses a hypo.
+//! her for them farther. Hurt, she uses a hypo — between fights.
 
 use glam::Vec3;
 
+use crate::ai::perception::Relation;
 use crate::anim::input::key;
 use crate::world::weapons::POWERUPS;
 use crate::world::{World, PLAYER};
@@ -17,9 +18,11 @@ const GRAB: f32 = 30.0;
 const TRIES: u32 = 4;
 /// Ticks between her tries (a pickup's bend takes about this).
 const TRY_TICKS: u32 = 40;
-/// Below this share of her health (counting a hypo still at work) she
-/// uses a hypo.
-const HURT: f32 = 0.5;
+/// In a fight, below this share of her health (counting a hypo still at
+/// work) she uses a hypo.
+const CRITICAL: f32 = 0.25;
+/// No foe this near: safe to heal.
+const SAFE: f32 = 80.0;
 
 /// Her pickups' state.
 #[derive(Default)]
@@ -102,15 +105,41 @@ pub(super) fn fetch(w: &mut World, bot: &mut Bot, at: Vec3) {
     bot.press |= key::SWAP;
 }
 
-/// A hypo when she is hurt (and none is still at work enough).
+/// A hypo when she is hurt (counting one still at work). A blow eats 2.5
+/// times its damage of the healing to come, so she takes one when no foe
+/// is near her — whenever the whole of it fits under her full health —
+/// and in a fight only to stay alive.
 pub(super) fn heal(w: &World, bot: &mut Bot) {
     let Some(p) = w.player() else {
         return;
     };
     let inv = &p.inventory;
+    if inv.hypos == 0 || w.now % 8 != 0 {
+        return;
+    }
     let health = p.hp.max(0) as f32 + f32::from(inv.hypo_remaining);
-    if inv.hypos > 0 && health < p.max_hp as f32 * HURT && w.now % 8 == 0 {
+    let max = p.max_hp as f32;
+    let below = if safe(w) {
+        max * (1.0 - w.hypo.amount)
+    } else {
+        max * CRITICAL
+    };
+    if health <= below {
         eprintln!("bot: a hypo (hp {})", p.hp);
         bot.press |= key::HYPO;
     }
+}
+
+/// No foe near her, and none with a gun it can shoot that sees her.
+fn safe(w: &World) -> bool {
+    let me = &w.fighters[PLAYER];
+    let team = me.team();
+    let head = me.sight_points().head;
+    !w.fighters.iter().enumerate().any(|(j, f)| {
+        j != PLAYER
+            && f.alive()
+            && f.team().regards(team) != Relation::Friend
+            && (f.feet().distance(me.feet()) <= SAFE
+                || (w.can_shoot(j) && w.quads.sees(f.sight_points().head, head)))
+    })
 }
