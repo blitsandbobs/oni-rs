@@ -108,7 +108,18 @@ fn command_areas(dir: &Path) -> Vec<(String, String)> {
 /// Module `name` of `dir`: its title (its first `//!` line, past a `…: `)
 /// and source.
 fn area(dir: &Path, name: &str) -> Option<(String, String)> {
-    let src = std::fs::read_to_string(dir.join(format!("{name}.rs"))).ok()?;
+    // (A module kept elsewhere: `#[path = "…"]` above its `mod name;`.)
+    let main = std::fs::read_to_string(dir.join("mod.rs")).unwrap_or_default();
+    let lines: Vec<&str> = main.lines().collect();
+    let file = lines
+        .iter()
+        .position(|l| l.trim() == format!("mod {name};"))
+        .and_then(|i| i.checked_sub(1))
+        .and_then(|i| lines[i].trim().strip_prefix("#[path = \""))
+        .and_then(|l| l.strip_suffix("\"]"))
+        .map_or_else(|| dir.join(format!("{name}.rs")), |p| dir.join(p));
+    println!("cargo:rerun-if-changed={}", file.display());
+    let src = std::fs::read_to_string(file).ok()?;
     let first = src.lines().next()?.trim_start_matches("//!").trim();
     let title = first.split_once(": ").map_or(first, |(_, t)| t);
     let mut title = title.trim_end_matches('.').to_string();

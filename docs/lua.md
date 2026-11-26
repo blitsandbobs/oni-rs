@@ -123,16 +123,26 @@ give feet positions, for fixes only.
 
 ## The playthrough bot
 
-`world/bot.rs` plays Konoko through a level for a route: a script run with
-`--exec`, calling the `bot_*` commands (`docs/lua-api.md`). The AI drives
-her: it walks by the level's paths, fights foes in sight with her melee
-profile at its sharpest (notice, dodge and block at 100), turns console texts'
-pages, and where she makes no headway for 5 s it puts her at the point and logs
-`bot: STUCK` (often a pathfinding or collision bug worth a look).
+`src/bot/` plays Konoko through a level for a route: a script run with
+`--exec`, calling the `bot_*` commands (`docs/lua-api.md`). It is kept apart
+from the game: the world knows of it only through `World::bot` and the calls
+`bot::keys`, `bot::tick` (the world's step) and `bot::reads` (the hosts, while
+the game stands still).
 
     oni ../generated/oni/levels/01/environment.glb --play --mission \
-      --save-point 2 --exec scripting/bot/autopilot.lua
+      --save-point 2 --exec scripting/bot/01.lua
 
-`scripting/bot/autopilot.lua` follows the objective arrow (`target_set`),
-uses the console there, and with no arrow walks into the nearest trigger
-volume not yet entered. Per-level routes go in `scripting/bot/NN.lua`.
+The AI drives her as a player would: it walks by the level's paths, fights
+foes with her melee profile at its sharpest (notice, dodge and block at 100;
+a foe with a gun first), opens manual doors and answers those who hail her
+with Action, picks up the powerups near her with Swap, uses a hypo when hurt,
+and turns console texts' pages. Where she gets nowhere (standing still 5 s,
+or no nearer in 30 s) it puts her at the point and logs `bot: STUCK`, with
+why. A failed path search logs the doors that shut the way, or that no rooms
+link (`nav: … Unreachable (shut by doors …)`).
+
+The level's paths have no drops or jumps, so a route says where to go over
+an edge (`bot_drop`). Routes are per level, `scripting/bot/NN.lua`, in stages
+from each save point (`bot_start` puts her at a stage's place when no save
+was restored); `scripting/bot/autopilot.lua` only follows the objective arrow
+and uses the console it leads to.

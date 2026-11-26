@@ -1,0 +1,137 @@
+//! The bot's fights: whom she fights, closing in by the level's paths,
+//! then hand to hand with her melee AI at its sharpest.
+
+use std::rc::Rc;
+
+use crate::ai::melee::brain::Melee;
+use crate::ai::melee::profile::Profile;
+use crate::ai::perception::Relation;
+use crate::ai::Brain;
+use crate::world::{World, PLAYER};
+
+use super::{walk, Bot};
+
+/// Fight those this near who know of her (the hostile, or those fighting
+/// her) and are in sight.
+const ENGAGE: f32 = 90.0;
+/// A foe with a gun in hand is gone after from this far (in sight).
+const SHOOTER: f32 = 200.0;
+/// Close in on a foe by the level's paths until this near, then fight; back
+/// to closing in beyond `APART`.
+const CLOSE: f32 = 30.0;
+const APART: f32 = 45.0;
+
+/// A melee profile at its sharpest: every attack noticed, dodged when it
+/// can be, blocked when it can be.
+fn sharpest(p: &Profile) -> Profile {
+    let mut p = p.clone();
+    p.notice_percent = 100.0;
+    p.dodge_base = 100.0;
+    p.dodge_additional = 100.0;
+    p.dodge_damage_threshold = 0.0;
+    p.block_skill = 100.0;
+    p.block_group = 100.0;
+    p
+}
+
+/// The foe she fights: one hostile to her or fighting her, not passive,
+/// noticed — within `CLOSE`, or within reach and in sight (anywhere within
+/// reach when hunting). She keeps to the one she fights while it is
+/// noticed, unless a shooter turns up; else the nearest, a shooter first.
+pub(super) fn foe(w: &World, bot: &Bot) -> Option<usize> {
+    let p = w.player()?;
+    let (me, team, eye) = (p.feet(), p.team(), p.sight_points().head);
+    let reach = bot.hunt.unwrap_or(0.0).max(ENGAGE);
+    let armed = |j: usize| w.fighters[j].hand.is_some();
+    let foes: Vec<(usize, f32)> = (0..w.fighters.len())
+        .filter(|&j| j != PLAYER)
+        .filter(|&j| {
+            let f = &w.fighters[j];
+            let at_me =
+                f.ai.brain
+                    .as_ref()
+                    .and_then(|b| b.melee())
+                    .is_some_and(|m| m.target == PLAYER);
+            f.alive()
+                && !f.motion.dying
+                && !f.passive
+                && (f.team().regards(team) == Relation::Hostile || at_me)
+        })
+        .map(|j| (j, w.fighters[j].feet().distance(me)))
+        .filter(|&(j, d)| {
+            d <= CLOSE
+                || ((d <= reach || (d <= SHOOTER && armed(j)))
+                    && (bot.hunt.is_some() || w.quads.sees(eye, w.fighters[j].sight_points().head)))
+        })
+        .collect();
+    if let Some((cur, _)) = bot.fighting {
+        let noticed = foes.iter().any(|&(j, _)| j == cur);
+        let shooter = foes.iter().any(|&(j, _)| j != cur && armed(j)) && !armed(cur);
+        if noticed && !shooter {
+            return Some(cur);
+        }
+    }
+    foes.into_iter()
+        .min_by(|a, b| armed(b.0).cmp(&armed(a.0)).then(a.1.total_cmp(&b.1)))
+        .map(|(j, _)| j)
+}
+
+/// Whether any foe of hers is alive within `radius` (seen or not).
+pub fn foes_within(w: &World, radius: f32) -> bool {
+    let probe = Bot {
+        hunt: Some(radius),
+        ..Bot::new()
+    };
+    foe(w, &probe)
+        .is_some_and(|j| w.fighters[j].feet().distance(w.fighters[PLAYER].feet()) <= radius)
+}
+
+/// Fights `foe`: closing in by the level's paths, then hand to hand
+/// with the sharpest melee AI.
+pub(super) fn fight(w: &mut World, bot: &mut Bot, foe: usize) {
+    let d = w.fighters[foe].feet().distance(w.fighters[PLAYER].feet());
+    let hand = match bot.fighting {
+        Some((f, true)) if f == foe => d <= APART,
+        _ => d <= CLOSE,
+    };
+    if bot.fighting != Some((foe, hand)) {
+        eprintln!(
+            "bot: {} {foe} ({}) at {d:.0}",
+            if hand { "fights" } else { "closes in on" },
+            w.fighters[foe].class.name
+        );
+    }
+    bot.fighting = Some((foe, hand));
+    if !hand {
+        let at = w.fighters[foe].feet();
+        walk::head_for(w, at, 3.0);
+    } else if let Some(profile) = profile(w, bot) {
+        let f = &mut w.fighters[PLAYER];
+        if !matches!(f.ai.brain.as_ref().and_then(|b| b.melee()), Some(m) if m.target == foe) {
+            f.ai.brain = Some(Brain::Melee(Box::new(Melee::new(
+                profile,
+                foe,
+                f.class.daze,
+                1,
+            ))));
+        }
+    }
+    // (A fight is headway.)
+    bot.progress.hold();
+}
+
+/// Her fight over (no foe left): her brain let go.
+pub(super) fn stop(w: &mut World, bot: &mut Bot) {
+    if bot.fighting.take().is_some() {
+        walk::release(w);
+    }
+}
+
+/// Her melee profile at its sharpest (made once).
+fn profile(w: &World, bot: &mut Bot) -> Option<Rc<Profile>> {
+    if bot.profile.is_none() {
+        let p = w.fighters[PLAYER].ai.melee_profile.as_deref()?;
+        bot.profile = Some(Rc::new(sharpest(p)));
+    }
+    bot.profile.clone()
+}

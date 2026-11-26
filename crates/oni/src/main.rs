@@ -24,6 +24,7 @@ mod angle;
 mod anim;
 mod app;
 mod audio;
+mod bot;
 mod geom;
 mod hud;
 mod json;

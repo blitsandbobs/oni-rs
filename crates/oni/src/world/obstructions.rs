@@ -405,12 +405,48 @@ impl World {
             plan::leg(nav, &g, 0, from, &mut view, careful).map(|first| (g, first))
         });
         if let Err(e) = &result {
-            eprintln!("nav: fighter {i}: no path {from:?} → {goal:?}: {e:?}");
+            let why = match e {
+                plan::Error::Unreachable => self.unreachable_why(nav, from, goal, &links),
+                _ => String::new(),
+            };
+            eprintln!("nav: fighter {i}: no path {from:?} → {goal:?}: {e:?}{why}");
         }
         if let Some(n) = self.navigator_of(i) {
             n.goal = goal;
             n.take_plan(result, now);
         }
+    }
+
+    /// Why no chain of portals leads from `from` to `goal` (for the log):
+    /// the doors that close it, if every door open would let one through.
+    fn unreachable_why(
+        &self,
+        nav: &nav::Navigation,
+        from: Vec3,
+        goal: Vec3,
+        links: &[Vec<(usize, usize)>],
+    ) -> String {
+        let (Some(a), Some(b)) = (
+            nav.room_at(from + Vec3::Y * 0.5),
+            nav.room_at(goal + Vec3::Y * 0.5),
+        ) else {
+            return String::new();
+        };
+        let Some(way) = plan::route(nav, a, from, b, goal, &HashSet::new()) else {
+            return format!(" (rooms {a} and {b} are not linked)");
+        };
+        let doors: Vec<String> = links
+            .iter()
+            .enumerate()
+            .filter(|&(k, ps)| {
+                ps.iter().any(|p| way.contains(p)) && !self.doors.list[k].may_open(from, false)
+            })
+            .map(|(k, _)| {
+                let d = &self.doors.list[k];
+                format!("{}{}", d.id, if d.jammed { " (jammed)" } else { "" })
+            })
+            .collect();
+        format!(" (shut by doors {})", doors.join(", "))
     }
 
     /// The stretch of the room fighter `i` has come into (`AI2iPath_NextNode`).

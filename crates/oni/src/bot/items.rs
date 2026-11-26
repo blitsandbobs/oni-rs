@@ -1,0 +1,116 @@
+//! The bot's pickups and hypos. A powerup is taken with the Swap key, as
+//! the player does (bending for it): she fetches those near her that she
+//! can carry when no one is fighting her, and a route's `bot_pickup` sends
+//! her for them farther. Hurt, she uses a hypo.
+
+use glam::Vec3;
+
+use crate::anim::input::key;
+use crate::world::weapons::POWERUPS;
+use crate::world::{World, PLAYER};
+
+use super::{reached, walk, Bot};
+
+/// Powerups this near she fetches unasked.
+const GRAB: f32 = 30.0;
+/// Swap pressed at a powerup this often in vain: given up on.
+const TRIES: u32 = 4;
+/// Ticks between her tries (a pickup's bend takes about this).
+const TRY_TICKS: u32 = 40;
+/// Below this share of her health (counting a hypo still at work) she
+/// uses a hypo.
+const HURT: f32 = 0.5;
+
+/// Her pickups' state.
+#[derive(Default)]
+pub(super) struct Items {
+    /// A route's errand: powerups of this kind (any: None) within this.
+    pub(super) errand: Option<(Option<String>, f32)>,
+    /// Powerups she couldn't take.
+    skipped: Vec<Vec3>,
+    /// Swap pressed at the one she is at, and ticks to the next try.
+    tries: u32,
+    wait: u32,
+}
+
+/// The nearest powerup she can take within `radius` (of `kind` when
+/// given), not given up on.
+pub(super) fn nearest(w: &World, bot: &Bot, kind: Option<&str>, radius: f32) -> Option<Vec3> {
+    let me = w.player()?.feet();
+    w.powerups()
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| kind.is_none_or(|k| POWERUPS.get(p.kind) == Some(&k)))
+        .filter(|&(k, p)| {
+            p.position.distance(me) <= radius
+                && w.can_take_powerup(PLAYER, k)
+                && !bot
+                    .items
+                    .skipped
+                    .iter()
+                    .any(|s| s.distance(p.position) < 1.0)
+        })
+        .map(|(_, p)| p.position)
+        .min_by(|a, b| a.distance(me).total_cmp(&b.distance(me)))
+}
+
+/// What she would fetch now: the route's errand, else what lies near.
+pub(super) fn wanted(w: &World, bot: &Bot) -> Option<Vec3> {
+    match &bot.items.errand {
+        Some((kind, radius)) => nearest(w, bot, kind.as_deref(), *radius),
+        None => nearest(w, bot, None, GRAB),
+    }
+}
+
+/// One tick of her fetching the powerup at `at`: to it, then Swap.
+pub(super) fn fetch(w: &mut World, bot: &mut Bot, at: Vec3) {
+    let me = w.fighters[PLAYER].feet();
+    if !reached(me, at, 4.0) {
+        // (One no path reaches is given up on.)
+        if walk::no_path(w) {
+            eprintln!(
+                "bot: no way to the powerup at ({:.0} {:.0} {:.0})",
+                at.x, at.y, at.z
+            );
+            bot.items.skipped.push(at);
+            walk::release(w);
+            return;
+        }
+        walk::head_for(w, at, 2.0);
+        return;
+    }
+    walk::release(w);
+    if w.fighters[PLAYER].pickup.is_some() {
+        return;
+    }
+    let items = &mut bot.items;
+    items.wait = items.wait.saturating_sub(1);
+    if items.wait > 0 {
+        return;
+    }
+    if items.tries >= TRIES {
+        eprintln!(
+            "bot: can't take the powerup at ({:.0} {:.0} {:.0})",
+            at.x, at.y, at.z
+        );
+        items.skipped.push(at);
+        items.tries = 0;
+        return;
+    }
+    items.tries += 1;
+    items.wait = TRY_TICKS;
+    bot.press |= key::SWAP;
+}
+
+/// A hypo when she is hurt (and none is still at work enough).
+pub(super) fn heal(w: &World, bot: &mut Bot) {
+    let Some(p) = w.player() else {
+        return;
+    };
+    let inv = &p.inventory;
+    let health = p.hp.max(0) as f32 + f32::from(inv.hypo_remaining);
+    if inv.hypos > 0 && health < p.max_hp as f32 * HURT && w.now % 8 == 0 {
+        eprintln!("bot: a hypo (hp {})", p.hp);
+        bot.press |= key::HYPO;
+    }
+}

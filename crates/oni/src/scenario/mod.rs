@@ -196,7 +196,7 @@ impl ScriptHost {
             // (A data console's text up: the game stands still.)
             if self.world.hud.modal() {
                 // (The bot turns a console text's pages.)
-                self.world.bot_reads();
+                crate::bot::reads(&mut self.world);
                 // (The sound runs on.)
                 self.world.audio.tick(Some(&self.world.quads));
                 continue;

@@ -354,8 +354,19 @@ impl World {
         found
     }
 
+    /// The neutral character running up to fighter `who` to talk, not yet
+    /// talking (it waits for `who`'s Action, facing it, within 35).
+    pub fn neutral_hailing(&self, who: usize) -> Option<usize> {
+        self.ai
+            .neutral_runs
+            .iter()
+            .filter(|(&i, r)| r.target == who && self.in_neutral(i) && r.line.is_none())
+            .map(|(&i, _)| i)
+            .min()
+    }
+
     /// Whether the player could talk to someone now (the "nci" prompt).
-    pub(super) fn neutral_prompt(&self) -> bool {
+    pub fn neutral_prompt(&self) -> bool {
         self.player().is_some_and(|p| p.talk.with.is_some()) || self.neutral_candidate(0).is_some()
     }
 

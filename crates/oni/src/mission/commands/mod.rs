@@ -5,6 +5,8 @@
 //! [`State::stubbed`].
 
 mod ai;
+// (The playthrough bot's commands live with the bot.)
+#[path = "../../bot/commands.rs"]
 mod bot;
 mod characters;
 mod effects;

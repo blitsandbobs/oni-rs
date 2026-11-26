@@ -60,7 +60,6 @@ pub use weapons::{Armory, Item, SightTarget, POWERUPS};
 mod agents;
 pub mod anim_particles;
 mod body_point;
-pub mod bot;
 pub mod camera;
 pub mod cheats;
 pub mod chrphys;
@@ -199,8 +198,8 @@ pub struct World {
     /// Whether the cheat codes may work (told by whoever opens a level).
     pub cheats_permitted: bool,
     /// The playthrough bot playing her, when a route has started it
-    /// (`world/bot.rs`).
-    pub bot: Option<bot::Bot>,
+    /// (`src/bot/`).
+    pub bot: Option<crate::bot::Bot>,
     /// The level's folder (`levels/NN`), if known.
     pub level_dir: PathBuf,
     /// The level's consoles.
@@ -244,7 +243,7 @@ pub struct World {
     /// The level's AI data: placed characters, patrol paths, flags, combat
     /// profiles.
     pub level_ai: Rc<LevelAi>,
-    now: i64,
+    pub(crate) now: i64,
     rng: u32,
     /// Guns and their shots' particle classes.
     pub armory: Armory,
@@ -778,7 +777,7 @@ impl World {
             self.cutscene.ticks += 1;
         }
         self.fog.tick();
-        let controls = controls | self.bot_keys();
+        let controls = controls | crate::bot::keys(self);
         let mut controls = self.player_input(controls);
         for i in 0..self.fighters.len() {
             self.console_tick(i);
@@ -789,7 +788,7 @@ impl World {
         self.perceive();
         self.run_agents();
         self.neutral_tick();
-        self.bot_tick();
+        crate::bot::tick(self);
         self.plan_paths();
         self.lift_places();
         self.track_looks();

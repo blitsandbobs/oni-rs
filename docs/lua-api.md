@@ -444,17 +444,19 @@ are logged once and do nothing.
 | `trigvolume_kill`, `trigvolume_corpse` | `trigvolume_kill id`: removes every non-player character inside trigger volume `id`; `trigvolume_corpse`: only the dead ones, and the corpses there (`ONrGameState_KillCorpsesInsideTrigger`). |
 | `corpse_reset` | Clears the dead of play, leaving the level's own corpses. |
 
-### The playthrough bot (`world/bot.rs`), for a route run with `--exec`
+### The playthrough bot (`src/bot/`), for a route run with `--exec`
 
 | Command | Description |
 |---|---|
 | `bot_on` | `bot_on`: the bot plays her from now on: walks where the route says and fights whoever comes at her (the melee AI, its reflexes at their best). |
 | `bot_off` | `bot_off`: the bot lets her go. |
-| `bot_goto` | `bot_goto x y z [near]`: waits while the bot takes her to the point (within `near`, default 8), fighting on the way. |
+| `bot_start` | `bot_start x y z`: where a route's stage begins (its save point's place): she is put there if she is more than 50 from it (no save was restored). |
+| `bot_goto` | `bot_goto x y z [near]` / `bot_goto flag [near]`: waits while the bot takes her to the point or flag (within `near`, default 8), fighting on the way. |
+| `bot_drop` | `bot_drop x y z`: waits while the bot runs her straight toward the point, by no path: off a ledge to the floor below (the level's paths don't drop). Done when she stands within 8 of it. |
 | `bot_fight` | `bot_fight [radius]`: waits while any foe of hers lives within `radius` (default 150), the bot going after each. |
-| `bot_use` | `bot_use console`: the bot takes her to the console's marker and presses Action; waits until she has used it. |
+| `bot_use` | `bot_use console`: the bot takes her to the console and presses Action; waits until it is used (or, on from the start, switched off). One off from the start she waits by until it comes on. |
 | `bot_use_near` | `bot_use_near [radius]`: uses the nearest console within `radius` (default 60) that is on and not yet used, as `bot_use`; nothing to do without one. |
 | `bot_follow` | `bot_follow`: waits while the bot takes her to the objective arrow's point (`target_set`), fighting on the way; at once without one. |
-| `bot_explore` | `bot_explore [radius]`: with no arrow to follow, the bot takes her into the nearest trigger volume within `radius` (default 600) that is on, runs a script on entry, and she hasn't been in; waits until she is in it. At once when there is none. |
+| `bot_pickup` | `bot_pickup [kind] [radius]`: waits while the bot picks up each powerup (of `kind`: "lsi", "hypo", "ammo", "cell", …) within `radius` (default 30) that she can carry, walking to it and pressing Swap. |
 | `bot_press` | `bot_press key [ticks]`: the bot presses a key ("action", "jump", "punch", "kick", "crouch", "forward", "swap", "fire", …) for her for `ticks` (default 1). |
 | `bot_log` | `bot_log text`: a line in the bot's log. |

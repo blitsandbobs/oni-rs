@@ -621,7 +621,7 @@ impl World {
 
     /// Whether fighter `i` could open a manual door with Action now (the
     /// autoprompt's `OBJrDoor_TryDoorAction`).
-    pub(super) fn door_prompt(&self, i: usize) -> bool {
+    pub fn door_prompt(&self, i: usize) -> bool {
         self.door_in_reach(i).is_some_and(|(_, may)| may)
     }
 

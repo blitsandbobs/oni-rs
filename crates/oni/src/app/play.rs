@@ -392,7 +392,7 @@ impl State {
         // still.)
         // (The bot turns a console text's pages.)
         if !menu_up {
-            pw.world.bot_reads();
+            crate::bot::reads(&mut pw.world);
         }
         let frozen = pw.world.hud.modal() || menu_up;
         pw.steer(tuning, controls, frozen);

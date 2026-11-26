@@ -1458,6 +1458,14 @@ impl World {
         true
     }
 
+    /// Whether fighter `who` could take any of powerup `k` (the list's).
+    pub fn can_take_powerup(&self, who: usize, k: usize) -> bool {
+        self.armory
+            .powerups
+            .get(k)
+            .is_some_and(|p| self.could_receive(who, p.kind, p.amount) > 0)
+    }
+
     /// How much of a powerup fighter `who` could take.
     fn could_receive(&self, who: usize, kind: usize, amount: u16) -> u16 {
         let f = &self.fighters[who];
