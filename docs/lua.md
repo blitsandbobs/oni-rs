@@ -163,4 +163,6 @@ her, picks up a gun lying loose, makes one going for it her foe, and takes a
 gun with a disarm throw when one is in reach (a standing throw: a running
 one takes no gun). Keeping to a gunman to disarm him did worse (while she can't
 shoot what she takes, `arena/results/`). A gun emptied, its holder with no
-clips to reload it, is no gun to her.
+clips to reload it, is no gun to her. Among a group she leaves a foe on the
+floor while another stands near her. `bot_knob name value` sets her brawl's
+tunables (`bot/brawl/` `Knobs`) for trying variants in the arenas.

@@ -24,13 +24,35 @@ pub struct Blow {
     pub damage: u16,
     /// Aimed square at the foe (else as she faces: a back or side attack).
     pub aimed: bool,
+    /// Ticks she is held in it after its last blow (till she may act).
+    pub recovery: u16,
 }
 
 impl Blow {
-    /// Damage a tick: what she picks by.
-    pub fn worth(&self) -> f32 {
-        f32::from(self.damage) / (f32::from(self.ticks) + 4.0)
+    /// Damage a tick, its recovery counted `recover` times over: what she
+    /// picks by.
+    pub fn worth(&self, recover: f32) -> f32 {
+        let ticks = f32::from(self.ticks) + 4.0 + recover * f32::from(self.recovery);
+        f32::from(self.damage) / ticks
     }
+}
+
+/// Ticks a clip holds her after its last blow: till it stops being atomic,
+/// or its queue window opens.
+fn recovery(clip: &Clip, queue: u16) -> u16 {
+    let last = clip
+        .attacks
+        .iter()
+        .map(|a| a.last_damage_frame)
+        .max()
+        .unwrap_or(0);
+    let open = clip.frames().saturating_sub(queue);
+    let free = if clip.atomic_start > clip.atomic_end {
+        last
+    } else {
+        clip.atomic_end.saturating_add(1).min(open)
+    };
+    free.saturating_sub(last)
 }
 
 /// A foe's attack that would land on her.
@@ -117,6 +139,7 @@ pub fn blows(me: &View, foe: &View) -> Vec<Blow> {
             ticks,
             damage,
             aimed,
+            recovery: recovery(clip, 8),
         });
     }
     out

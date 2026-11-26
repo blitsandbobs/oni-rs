@@ -16,11 +16,18 @@
 //! 4. else closes in, facing it (standing, she blocks by herself); on a
 //!    gunman, rolling aside when his gun is ready and aimed at her.
 //!
-//! Her tactics (`tactics.rs`) choose the foe; a loose gun she picks up,
-//! and one going for it is the foe (`guns.rs`).
+//! Her tactics (`tactics.rs`) choose the foe — among a group, not one on
+//! the floor while another stands near her (hitting it there, the rest
+//! hit her: measured, `Knobs::leave`); a loose gun she picks up, and one
+//! going for it is the foe (`guns.rs`).
+//!
+//! Her tunables are `Knobs` (`bot_knob`), for trying variants side by side
+//! in the arenas. Footwork among a group (`manoeuvre.rs`, off) and
+//! charging blows for their recovery did worse there.
 //!
 //! What lands is judged as the melee AI judges its own (`strikes.rs`).
 
+mod manoeuvre;
 mod strikes;
 
 use crate::ai::melee::brain::{view, Output, View};
@@ -59,8 +66,66 @@ const JUMP_AIM: f32 = 0.35;
 const FLIP_AHEAD: (f32, f32) = (4.0, 26.0);
 const FLIP_AFTER: u16 = 10;
 
+/// Her brawl's tunables (`bot_knob`), for trying variants side by side.
+#[derive(Clone, Copy, Debug)]
+pub struct Knobs {
+    /// Footwork among a group (`manoeuvre.rs`): 0 none, 1 back off, 2 line
+    /// them up.
+    pub mode: f32,
+    /// Footwork gives way to a blow of hers landing within this many ticks.
+    pub quick: f32,
+    /// Foes this near count toward a group.
+    pub group: f32,
+    /// Lined up: all within this of the nearest's bearing (radians).
+    pub lined: f32,
+    /// Footwork only while the nearest is this far off or more.
+    pub near: f32,
+    /// She fights by her own judgement (not the paths) from this near.
+    pub hand: f32,
+    /// Among a group, a blow's recovery counts this many times over against
+    /// it (its worth: damage over ticks to land plus recovery).
+    pub recover: f32,
+    /// Among a group (another on its feet near her), she leaves a foe on
+    /// the floor for one standing (1; 0: she keeps hitting it).
+    pub leave: f32,
+}
+
+impl Default for Knobs {
+    fn default() -> Knobs {
+        Knobs {
+            mode: 0.0,
+            quick: 6.0,
+            group: 50.0,
+            lined: 0.5,
+            near: 0.0,
+            hand: 30.0,
+            recover: 0.0,
+            leave: 1.0,
+        }
+    }
+}
+
+impl Knobs {
+    /// Sets knob `name`; false if there is none so named.
+    pub fn set(&mut self, name: &str, v: f32) -> bool {
+        let knob = match name {
+            "mode" => &mut self.mode,
+            "quick" => &mut self.quick,
+            "group" => &mut self.group,
+            "lined" => &mut self.lined,
+            "near" => &mut self.near,
+            "hand" => &mut self.hand,
+            "recover" => &mut self.recover,
+            "leave" => &mut self.leave,
+            _ => return false,
+        };
+        *knob = v;
+        true
+    }
+}
+
 /// Her decision this tick, fighting `foe`.
-pub(super) fn decide(w: &World, foe: usize) -> Output {
+pub(super) fn decide(w: &World, foe: usize, knobs: &Knobs) -> Output {
     let env = Env::new(&w.quads, &w.doors.boxes);
     let nav = w.nav.as_deref();
     let me = view(&w.fighters, nav, &env, PLAYER, foe);
@@ -68,10 +133,16 @@ pub(super) fn decide(w: &World, foe: usize) -> Output {
     let mo = me.motion;
     let left = mo.length().saturating_sub(mo.frame);
     let free = !mo.current().is_atomic(mo.frame) || left <= QUEUE;
+    // (Among several, a blow's recovery is her back turned to the rest.)
+    let recover = if crowd(w, &me, knobs.group) >= 2 {
+        knobs.recover
+    } else {
+        0.0
+    };
     let best = if free {
         blows(&me, &them)
             .into_iter()
-            .max_by(|a, b| a.worth().total_cmp(&b.worth()))
+            .max_by(|a, b| a.worth(recover).total_cmp(&b.worth(recover)))
     } else {
         None
     };
@@ -98,7 +169,16 @@ pub(super) fn decide(w: &World, foe: usize) -> Output {
         face,
         ..Default::default()
     };
-    if let Some(b) = best {
+    let quick = best.is_some_and(|b| f32::from(b.ticks) <= knobs.quick);
+    let footwork = if knobs.mode > 0.0 && free && mo.air.frames == 0 && !quick {
+        manoeuvre::manoeuvre(w, &me, knobs)
+    } else {
+        None
+    };
+    if let Some((yaw, held)) = footwork {
+        out.face = Some(yaw);
+        out.held = held;
+    } else if let Some(b) = best {
         out.held = b.rule.hold;
         out.pressed = b.rule.press;
         out.fresh_attack = b.rule.after == ty::NONE;
@@ -192,6 +272,22 @@ fn flip_over(me: &View, them: &View) -> bool {
         && me.motion.air.frames >= FLIP_AFTER
         && (FLIP_AHEAD.0..=FLIP_AHEAD.1).contains(&rel.z)
         && rel.x.abs() <= 10.0
+}
+
+/// How many foes on their feet stand within `near` of her.
+fn crowd(w: &World, me: &View, near: f32) -> usize {
+    let team = w.fighters[PLAYER].team();
+    w.fighters
+        .iter()
+        .enumerate()
+        .filter(|&(j, f)| {
+            j != PLAYER
+                && f.alive()
+                && f.team().regards(team) != Relation::Friend
+                && MeleeState::from_anim_state(f.motion.state) != MeleeState::Prone
+                && f.feet().distance(me.feet) <= near
+        })
+        .count()
 }
 
 /// The first blow of a foe's that would land on her, and where it comes

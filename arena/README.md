@@ -18,7 +18,11 @@ round with the same seed plays the same.
 - **Fighters** are named in `run.lua`: `stock` (the melee AI on one foe till
   it is gone), `tactics` (`bot_tactics`: whom she fights among several),
   `brawl` (`bot_brawl`: her own hand-to-hand judgement in place of the melee
-  AI, `src/bot/brawl/`).
+  AI, `src/bot/brawl/`). Knobs follow a name: `brawl+mode=1+quick=99`
+  sets her brawl's tunables (`bot_knob`), so variants run side by side.
+- **--waves N**: the foes come again N times, her health carried over (in
+  the game she must win the next fight too); **--ticks**: a wave's time
+  limit.
 - **Score**, 0 to 3: the share of the foes' health she took, plus 1 for a win
   and her share of health left.
 - **floor**: the damage foes took lying on the floor, a round; **gun s**:

@@ -53,9 +53,16 @@ pub(super) fn choose(w: &World, bot: &Bot, foes: &[(usize, f32)]) -> Option<usiz
     let settled = w.now - bot.switched >= KEEP;
     // (Fighting by her own judgement she can hit a foe on the floor: only
     // one getting up, beyond harm, is down to her.)
+    // (Unless another stands near her, with her `leave` knob: hitting the
+    // one on the floor, the rest hit her — arena/results/.)
+    let others_up = foes
+        .iter()
+        .filter(|&&(j, d)| d <= bot.knobs.group && !down(&w.fighters[j]))
+        .count();
+    let leave = bot.knobs.leave > 0.0 && others_up >= 1;
     let down = |j: usize| {
         let f = &w.fighters[j];
-        if bot.brawl {
+        if bot.brawl && !leave {
             f.motion.invulnerable()
         } else {
             down(f)

@@ -1,0 +1,52 @@
+# 2026-11-26: footwork among a group, and leaving a foe on the floor (brawl)
+# group arenas (11), paired by seed; fighter+knob=value as in arena/run.lua
+
+## footwork (manoeuvre.rs), 40 seeds, 60 s, 1 wave
+brawl                                   2.350
+mode=1 (back off), quick=6              2.147
+mode=1, quick=99 (only with no blow)    2.344
+mode=2 (line up), quick=6               1.269
+mode=2, quick=99                        2.350
+hand=60 (her judgement from 60)         2.308
+mode=2, near=18, hand=60, quick=99      2.309
+mode=1, near=18, hand=60, quick=99      2.324
+mode=2, near=25, hand=80, quick=99      2.306
+2 waves, 180 s: brawl 1.870, mode=1 quick=6 1.711
+(backing off turns the hits to her front — 21% -> 71%, blocks 1.2 -> 14 a
+round in hall_1v5 — but costs her blows, and she takes as much: in her
+punch's recovery, and thrown; near them, stepping round one is walking into
+blows; the AI groups close round again on the way in)
+
+## blows charged for recovery among a group (recover), 40 seeds
+recover 0 2.350, 0.3 2.335, 1 2.280, 3 2.237
+
+## leaving a foe on the floor while another stands within `group` (leave=1)
+40 seeds: 2.350 -> 2.443; group 30 2.396, 50 2.443, 80 2.447, 150 2.444
+
+# 150 seeds, 60 s, 1 wave: brawl -> brawl+leave=1
+warehouse_1v3         2.62 ->  2.71  (+0.09)   won 100% -> 100%
+crates_1v2            2.79 ->  2.83  (+0.04)   won 100% -> 100%
+crates_gunner         2.61 ->  2.63  (+0.02)   won 100% -> 100%
+plaza_1v4             2.64 ->  2.73  (+0.10)   won  99% ->  99%
+hall_elite            2.57 ->  2.63  (+0.06)   won  98% ->  99%
+hall_1v5              2.21 ->  2.47  (+0.25)   won  90% ->  97%
+gunman_far            1.93 ->  2.05  (+0.12)   won  76% ->  81%
+atrium_red            2.51 ->  2.57  (+0.06)   won  95% ->  98%
+factory_ninja_pack    2.06 ->  2.18  (+0.12)   won  81% ->  87%
+yard_elites           1.06 ->  1.06  (+0.00)   won  25% ->  24%
+yard_mixed            2.74 ->  2.78  (+0.04)   won 100% -> 100%
+mean                 2.340 -> 2.422
+
+# 40 seeds, 2 waves (her health carried over), 180 s a wave
+warehouse_1v3         2.07 ->  2.41  (+0.34)   won  85% ->  98%
+crates_1v2            2.56 ->  2.63  (+0.07)   won 100% -> 100%
+crates_gunner         2.03 ->  2.06  (+0.03)   won  85% ->  82%
+plaza_1v4             2.19 ->  2.46  (+0.28)   won  88% -> 100%
+hall_elite            2.10 ->  2.18  (+0.08)   won  88% ->  90%
+hall_1v5              0.88 ->  1.60  (+0.72)   won  10% ->  55%
+gunman_far            0.56 ->  0.90  (+0.34)   won   0% ->  20%
+atrium_red            1.88 ->  1.98  (+0.10)   won  72% ->  82%
+factory_ninja_pack    0.71 ->  0.94  (+0.22)   won   2% ->  18%
+yard_elites           0.36 ->  0.41  (+0.05)   won   0% ->   0%
+yard_mixed            2.39 ->  2.52  (+0.13)   won  95% ->  98%
+mean                 1.611 -> 1.826

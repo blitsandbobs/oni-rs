@@ -42,16 +42,15 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
     // was in an attack; floored: on the floor; doing: what it was doing
     // ("floored", "reeling", "throwing", "striking", "air", "running",
     // "crouching", "standing", "other"); why: a blow it didn't block, why
-    // not ("unblockable", "stunned", "busy", "facing", "height", "skill").
+    // not ("unblockable", "stunned", "busy", "facing", "height", "skill");
+    // anim: the clip it was playing.
     r.def("wounds", |lua, host, id: usize| {
         let t = lua.create_table()?;
-        let log = host
-            .world
-            .fighters
-            .get_mut(id)
-            .and_then(|f| f.wounds.as_mut())
-            .map(std::mem::take)
-            .unwrap_or_default();
+        let Some(f) = host.world.fighters.get_mut(id) else {
+            return Ok(t);
+        };
+        let log = f.wounds.as_mut().map(std::mem::take).unwrap_or_default();
+        let coll = &f.motion.coll;
         for (i, w) in log.iter().enumerate() {
             let e = lua.create_table()?;
             e.set("how", w.how.name())?;
@@ -62,6 +61,7 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             e.set("floored", w.floored)?;
             e.set("doing", w.doing)?;
             e.set("why", w.why)?;
+            e.set("anim", coll.entries.get(w.clip).map(|c| c.name.as_str()))?;
             t.set(i + 1, e)?;
         }
         Ok(t)

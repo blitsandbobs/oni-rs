@@ -54,6 +54,8 @@ pub struct Wound {
     /// A blow it didn't block: why it couldn't ("unblockable", "stunned",
     /// "busy" — not still nor backing off —, "facing" away, "height").
     pub why: Option<&'static str>,
+    /// The clip it was playing (its index in its collection).
+    pub clip: usize,
 }
 
 impl Fighter {
@@ -87,6 +89,7 @@ impl Fighter {
             floored,
             doing,
             why: None,
+            clip: m.clip,
         };
         let log = self.wounds.as_mut()?;
         log.push(w);

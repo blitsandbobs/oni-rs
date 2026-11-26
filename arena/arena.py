@@ -7,7 +7,8 @@
 
 Each round is one engine process. A round's score is the share of the foes'
 health she took (0-1), plus 1 for a win and her share of health left (0-1):
-0 to 3.
+0 to 3. With --waves N the foes come again N times, her health carried
+over: the share is of all the waves, the health what the last leaves.
 """
 
 import argparse
@@ -70,6 +71,7 @@ def round_of(name: str, a: dict, seed: int) -> tuple[list[float], dict]:
             foe["gun"] = f["gun"]
         foes.append(foe)
     r = {"seed": seed, "ticks": a["ticks"], "reach": a["reach"], "foes": foes}
+    r["waves"] = a.get("waves", 1)
     return me, r
 
 
@@ -107,7 +109,12 @@ def score(r: dict) -> float:
     """A round's score: 0 (nothing done) to 3 (won untouched)."""
     if r["outcome"] == "error":
         return 0.0
-    s = 1.0 - r["foe_hp_left"] / max(r["foe_hp"], 1)
+    # (Waves: the share of all of them taken.)
+    waves, cleared = r.get("waves", 1), r.get("cleared", 0)
+    if r["outcome"] == "won":
+        s = 1.0
+    else:
+        s = (cleared + 1.0 - r["foe_hp_left"] / max(r["foe_hp"], 1)) / waves
     if r["outcome"] == "won":
         s += 1.0 + r["hp"] / max(r["hp0"], 1)
     return s
@@ -220,10 +227,16 @@ def main() -> None:
     ap.add_argument("--data", type=Path, default=ROOT.parent / "generated" / "oni")
     ap.add_argument("--out", type=Path, help="write every round here (JSON lines)")
     ap.add_argument("--wounds", action="store_true", help="where her damage came from")
+    ap.add_argument("--waves", type=int, help="the foes come again this many times")
+    ap.add_argument("--ticks", type=int, help="a wave's time limit (60 a second)")
     args = ap.parse_args()
 
     fighters = args.compare or [args.fighter]
     chosen = arenas(args.reserve, args.arena)
+    if args.waves:
+        chosen = {n: a | {"waves": args.waves} for n, a in chosen.items()}
+    if args.ticks:
+        chosen = {n: a | {"ticks": args.ticks} for n, a in chosen.items()}
     seeds = range(args.first_seed, args.first_seed + args.seeds)
     jobs = [(n, a, s, f) for n, a in chosen.items() for f in fighters for s in seeds]
     with ThreadPoolExecutor(args.jobs) as pool:

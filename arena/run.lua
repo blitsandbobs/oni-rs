@@ -11,31 +11,42 @@ local fighters = {
     tactics = "C.bot_on() C.bot_tactics(1) C.bot_fight(%d)",
     brawl = "C.bot_on() C.bot_brawl(1) C.bot_fight(%d)",
 }
-local name = os.getenv("FIGHTER") or "stock"
+-- (A fighter's knobs follow its name: "brawl+mode=2+quick=99" sets her
+-- brawl's tunables, `bot_knob`.)
+local spec = os.getenv("FIGHTER") or "stock"
+local name = spec:match("^[^+]+")
 local route = assert(fighters[name], "FIGHTER: " .. name .. "?")
+for knob, v in spec:gmatch("%+(%w+)=([%d%.%-]+)") do
+    route = route:gsub(" C%.bot_fight", string.format(" C.bot_knob(%q, %s) C.bot_fight", knob, v))
+end
 
 mission_begin(false)
 step(10)
 local px, py, pz = pos()
-local foes, full = {}, 0
-for _, f in ipairs(A.foes) do
-    local d = spawn(f.at[1], py + 5, f.at[2], f.facing, f.class)
-    goals(d)
-    team(d, "syndicate")
-    if f.gun then
-        give_weapon(d, f.gun)
+-- (A wave: the foes, all at their places again; `full` their health.
+-- With `A.waves` more than 1 they come again as each wave falls, her
+-- health as the last left it: what she keeps counts.)
+local foes, full, foe_of = {}, 0, {}
+local function wave()
+    full = 0
+    for k, f in ipairs(A.foes) do
+        local d = spawn(f.at[1], py + 5, f.at[2], f.facing, f.class)
+        goals(d)
+        team(d, "syndicate")
+        if f.gun then
+            give_weapon(d, f.gun)
+        end
+        foes[k] = d
+        foe_of[d] = k
+        log_wounds(d)
+        full = full + hp(d)
     end
-    foes[#foes + 1] = d
-    full = full + hp(d)
 end
+wave()
+local waves, cleared = A.waves or 1, 0
 seed(A.seed)
 local hp0 = hp(0)
 log_wounds(0)
-local foe_of = {}
-for k, d in ipairs(foes) do
-    foe_of[d] = k
-    log_wounds(d)
-end
 mission_exec("F.start = function() " .. string.format(route, A.reach) .. " end")
 mission_call("start")
 
@@ -87,6 +98,9 @@ local function note_wounds()
             add("doing:" .. w.doing, n)
             if w.why then
                 add("why:" .. w.why, n)
+                if w.why == "busy" then
+                    add("busy:" .. tostring(w.anim), n)
+                end
             end
             if w.striking then
                 add("striking", n)
@@ -99,7 +113,7 @@ local function note_wounds()
 end
 
 local outcome, t = "time", 0
-while t < A.ticks do
+while t < A.ticks * (A.waves or 1) do
     local before = {}
     for k, d in ipairs(foes) do
         local s = state_of(d)
@@ -161,8 +175,13 @@ while t < A.ticks do
         break
     end
     if left() == 0 then
-        outcome = "won"
-        break
+        cleared = cleared + 1
+        if cleared == waves then
+            outcome = "won"
+            break
+        end
+        wave()
+        held = {}
     end
 end
 local n, sum = left()
@@ -174,7 +193,9 @@ table.sort(parts)
 print(string.format(
     'ARENA {"outcome": "%s", "ticks": %d, "hp": %d, "hp0": %d, '
         .. '"foes_left": %d, "foe_hp_left": %d, "foe_hp": %d, "floored": %d, '
-        .. '"armed": %d, "disarms": %d, "rearmed": %d, "hurt": {%s}}',
+        .. '"armed": %d, "disarms": %d, "rearmed": %d, "waves": %d, "cleared": %d, '
+        .. '"hurt": {%s}}',
     outcome, t, math.max(hp(0), 0), hp0, n, sum, full, floored, armed, disarms, rearmed,
+    waves, cleared,
     table.concat(parts, ", ")
 ))

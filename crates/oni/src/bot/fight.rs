@@ -20,6 +20,9 @@ const SHOOTER: f32 = 200.0;
 /// to closing in beyond `APART`.
 pub(super) const CLOSE: f32 = 30.0;
 const APART: f32 = 45.0;
+/// Brawling (backing off among a group), she keeps to hand-to-hand this
+/// far apart.
+const BRAWL_APART: f32 = 70.0;
 
 /// A melee profile at its sharpest: every attack noticed, dodged when it
 /// can be, blocked when it can be.
@@ -115,10 +118,11 @@ pub(super) fn fight(w: &mut World, bot: &mut Bot, foe: usize) {
             w.fighters[PLAYER].sight_points().head,
             w.fighters[foe].sight_points().head,
         );
+    let hand = if bot.brawl { bot.knobs.hand } else { CLOSE };
     let hand = rush
         || match bot.fighting {
-            Some((f, true)) if f == foe => d <= APART,
-            _ => d <= CLOSE,
+            Some((f, true)) if f == foe => d <= APART.max(hand) || (bot.brawl && d <= BRAWL_APART),
+            _ => d <= hand,
         };
     if bot.fighting.map(|(f, _)| f) != Some(foe) {
         bot.switched = w.now;

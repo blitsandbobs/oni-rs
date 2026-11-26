@@ -48,6 +48,20 @@ pub(super) fn dispatch(
             }
             nil()
         }
+        // `bot_knob name value`: sets a tunable of her brawl (`bot/brawl/`
+        // `Knobs`), for trying variants side by side: `mode` (footwork
+        // among a group: 0 none, 1 back off, 2 line them up), `quick`,
+        // `group`, `lined`.
+        "bot_knob" => {
+            let name = a(0).and_then(text).unwrap_or_default();
+            let v = float(a(1)).unwrap_or(0.0);
+            if let Some(b) = host.world().bot.as_mut() {
+                if !b.knobs.set(&name, v) {
+                    eprintln!("bot_knob: no knob {name:?}");
+                }
+            }
+            nil()
+        }
         // `bot_off`: the bot lets her go.
         "bot_off" => {
             let world = host.world();

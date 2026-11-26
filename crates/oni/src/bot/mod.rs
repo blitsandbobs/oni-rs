@@ -68,6 +68,8 @@ pub struct Bot {
     /// She fights hand to hand by her own judgement (`brawl/`), not the
     /// melee AI's.
     pub brawl: bool,
+    /// Her brawl's tunables (`bot_knob`; footwork among a group).
+    pub knobs: brawl::Knobs,
     /// Its melee AI's profile: her class's, its reflexes at their best.
     profile: Option<Rc<Profile>>,
     /// Her headway (`walk.rs`).
@@ -91,6 +93,7 @@ impl Bot {
             switched: 0,
             tactics: false,
             brawl: false,
+            knobs: brawl::Knobs::default(),
             profile: None,
             progress: walk::Progress::default(),
             items: items::Items::default(),
@@ -198,6 +201,7 @@ pub fn decide(w: &World, decisions: &mut [Option<crate::ai::melee::brain::Output
     let Some(Bot {
         brawl: true,
         fighting: Some((foe, true)),
+        knobs,
         ..
     }) = w.bot
     else {
@@ -208,7 +212,7 @@ pub fn decide(w: &World, decisions: &mut [Option<crate::ai::melee::brain::Output
         // rolling the game's random picks: the foes play as they would
         // without her judging them.)
         let streams: Vec<u32> = w.fighters.iter().map(|f| f.motion.coll.stream()).collect();
-        let out = brawl::decide(w, foe);
+        let out = brawl::decide(w, foe, &knobs);
         for (f, s) in w.fighters.iter().zip(streams) {
             f.motion.coll.seed(s);
         }

@@ -1564,7 +1564,7 @@ pub(super) fn fall_danger(me: &View) -> f32 {
 /// Moving `dist` units along the floor in world direction `dir`: 0 if a wall
 /// is in the way or the move would run into danger (a ledge), shading off
 /// within 10 units of it, else 1.
-pub(super) fn movement_safety(me: &View, dir: Vec3, dist: f32) -> f32 {
+pub(crate) fn movement_safety(me: &View, dir: Vec3, dist: f32) -> f32 {
     if dist <= 0.0 || dir == Vec3::ZERO {
         return 1.0;
     }
