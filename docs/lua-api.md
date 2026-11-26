@@ -454,6 +454,7 @@ are logged once and do nothing.
 | `bot_tactics` | `bot_tactics [0\|1]`: her tactics choose whom she fights among several (default on; `bot/tactics.rs`): the foe about to hit her, a standing one while hers is down; else she keeps to one foe. |
 | `bot_brawl` | `bot_brawl [0\|1]`: she fights hand to hand by her own judgement (default on; `bot/brawl/`): blocks the blow about to land, else strikes with the best blow of hers that would land — at a foe on the floor too — else closes in. Her tactics choose the foe. |
 | `bot_knob` | `bot_knob name value`: sets a tunable of her brawl (`bot/brawl/` `Knobs`), for trying variants side by side: `mode` (footwork among a group: 0 none, 1 back off, 2 line them up), `quick`, `group`, `lined`. |
+| `bot_record` | `bot_record path`: writes her brawl's choices to `path` (made afresh), a line each time she may act: the action's number (`bot/brawl/actions.rs` `ALL`) and what she saw (`bot/brawl/observe.rs`) — the examples a net learns from. |
 | `bot_off` | `bot_off`: the bot lets her go. |
 | `bot_start` | `bot_start x y z`: where a route's stage begins (its save point's place): she is put there if she is more than 50 from it (no save was restored). |
 | `bot_goto` | `bot_goto x y z [near]` / `bot_goto flag [near]`: waits while the bot takes her to the point or flag (within `near`, default 8), fighting on the way. |

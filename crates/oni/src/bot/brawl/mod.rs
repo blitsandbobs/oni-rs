@@ -27,19 +27,24 @@
 //!
 //! What lands is judged as the melee AI judges its own (`strikes.rs`).
 
-mod manoeuvre;
+pub mod actions;
+pub mod observe;
 mod strikes;
 
 use crate::ai::melee::brain::{view, Output, View};
 use crate::ai::melee::tables::MeleeState;
 use crate::ai::perception::Relation;
 use crate::ai::yaw_toward;
-use crate::anim::input::key as k;
 use crate::anim::throw;
 use crate::anim::types::{st, ty, var};
 use crate::world::chrphys::Env;
 use crate::world::{World, PLAYER};
 
+use std::cell::RefCell;
+use std::fs::File;
+use std::io::{LineWriter, Write};
+
+use actions::Action;
 use strikes::{blows, incoming, Incoming};
 
 /// Ticks before a clip ends that her next attack may be pressed (the melee
@@ -69,17 +74,8 @@ const FLIP_AFTER: u16 = 10;
 /// Her brawl's tunables (`bot_knob`), for trying variants side by side.
 #[derive(Clone, Copy, Debug)]
 pub struct Knobs {
-    /// Footwork among a group (`manoeuvre.rs`): 0 none, 1 back off, 2 line
-    /// them up.
-    pub mode: f32,
-    /// Footwork gives way to a blow of hers landing within this many ticks.
-    pub quick: f32,
     /// Foes this near count toward a group.
     pub group: f32,
-    /// Lined up: all within this of the nearest's bearing (radians).
-    pub lined: f32,
-    /// Footwork only while the nearest is this far off or more.
-    pub near: f32,
     /// She fights by her own judgement (not the paths) from this near.
     pub hand: f32,
     /// Among a group, a blow's recovery counts this many times over against
@@ -93,11 +89,7 @@ pub struct Knobs {
 impl Default for Knobs {
     fn default() -> Knobs {
         Knobs {
-            mode: 0.0,
-            quick: 6.0,
             group: 50.0,
-            lined: 0.5,
-            near: 0.0,
             hand: 30.0,
             recover: 0.0,
             leave: 1.0,
@@ -109,11 +101,7 @@ impl Knobs {
     /// Sets knob `name`; false if there is none so named.
     pub fn set(&mut self, name: &str, v: f32) -> bool {
         let knob = match name {
-            "mode" => &mut self.mode,
-            "quick" => &mut self.quick,
             "group" => &mut self.group,
-            "lined" => &mut self.lined,
-            "near" => &mut self.near,
             "hand" => &mut self.hand,
             "recover" => &mut self.recover,
             "leave" => &mut self.leave,
@@ -124,85 +112,103 @@ impl Knobs {
     }
 }
 
-/// Her decision this tick, fighting `foe`.
-pub(super) fn decide(w: &World, foe: usize, knobs: &Knobs) -> Output {
+/// Her decision this tick, fighting `foe`: the action she takes, as keys —
+/// and, recording, what she saw and the action, a line (`observe.rs`).
+pub(super) fn decide(
+    w: &World,
+    foe: usize,
+    knobs: &Knobs,
+    record: Option<&RefCell<LineWriter<File>>>,
+) -> Output {
     let env = Env::new(&w.quads, &w.doors.boxes);
     let nav = w.nav.as_deref();
     let me = view(&w.fighters, nav, &env, PLAYER, foe);
     let them = view(&w.fighters, nav, &env, foe, PLAYER);
+    let threat = threat(w, &me, &env);
     let mo = me.motion;
     let left = mo.length().saturating_sub(mo.frame);
     let free = !mo.current().is_atomic(mo.frame) || left <= QUEUE;
+    let blows = if free { blows(&me, &them) } else { Vec::new() };
+    let action = choose(w, foe, knobs, &me, &them, threat, &blows, free);
+    if let (Some(r), true) = (record, free) {
+        let seen = observe::observe(w, &me, &them, threat, &blows, free);
+        let mut line = action.index().to_string();
+        for x in seen {
+            line.push_str(&format!(" {x:.3}"));
+        }
+        let _ = writeln!(r.borrow_mut(), "{line}");
+    }
+    action.output(
+        yaw_toward(me.feet, them.feet),
+        threat.map(|(at, _)| yaw_toward(me.feet, at)),
+    )
+}
+
+/// The action she takes, fighting `them`, with the first foe's blow coming
+/// at her (and from where).
+#[allow(clippy::too_many_arguments)]
+fn choose(
+    w: &World,
+    foe: usize,
+    knobs: &Knobs,
+    me: &View,
+    them: &View,
+    threat: Option<(glam::Vec3, Incoming)>,
+    blows: &[strikes::Blow],
+    free: bool,
+) -> Action {
+    let mo = me.motion;
+    if !free {
+        return Action::Wait;
+    }
     // (Among several, a blow's recovery is her back turned to the rest.)
-    let recover = if crowd(w, &me, knobs.group) >= 2 {
+    let recover = if crowd(w, me, knobs.group) >= 2 {
         knobs.recover
     } else {
         0.0
     };
-    let best = if free {
-        blows(&me, &them)
-            .into_iter()
-            .max_by(|a, b| a.worth(recover).total_cmp(&b.worth(recover)))
-    } else {
-        None
-    };
-    let face = Some(yaw_toward(me.feet, them.feet));
-    let take = if free { disarm(w, &me, foe) } else { None };
-    let threat = threat(w, &me, &env);
-    if let Some((held, pressed)) = take {
+    let best = blows
+        .iter()
+        .copied()
+        .max_by(|a, b| a.worth(recover).total_cmp(&b.worth(recover)));
+    if let Some(take) = disarm(w, me, foe) {
         if threat.is_none_or(|(_, b)| b.ticks >= DISARM_FIRST) {
-            return Output {
-                held,
-                pressed,
-                face,
-                fresh_attack: pressed != 0,
-                ..Default::default()
-            };
+            return take;
         }
     }
-    if let Some((at, blow)) = threat {
-        if free && best.is_none_or(|b| b.ticks >= blow.ticks) {
-            return defend(&me, at, blow);
+    if let Some((_, blow)) = threat {
+        if best.is_none_or(|b| b.ticks >= blow.ticks) {
+            return defend(blow);
         }
     }
-    let mut out = Output {
-        face,
-        ..Default::default()
-    };
-    let quick = best.is_some_and(|b| f32::from(b.ticks) <= knobs.quick);
-    let footwork = if knobs.mode > 0.0 && free && mo.air.frames == 0 && !quick {
-        manoeuvre::manoeuvre(w, &me, knobs)
-    } else {
-        None
-    };
-    if let Some((yaw, held)) = footwork {
-        out.face = Some(yaw);
-        out.held = held;
-    } else if let Some(b) = best {
-        out.held = b.rule.hold;
-        out.pressed = b.rule.press;
-        out.fresh_attack = b.rule.after == ty::NONE;
-        if !b.aimed {
-            out.face = None;
-        }
-    } else if !free {
-        out.face = None;
+    let d = me.feet.distance(them.feet);
+    if (15.0..40.0).contains(&d) {
+        eprintln!(
+            "DBG d {d:.1} state {:?} best {:?} jump {}",
+            MeleeState::from_anim_state(mo.state),
+            best.map(|b| (Action::of_rule(&b.rule), b.ticks)),
+            jump_in(me, them)
+        );
+    }
+    if let Some(b) = best {
+        Action::of_rule(&b.rule)
     } else if mo.air.frames > 0 {
-        out.face = None;
-        if flip_over(&me, &them) {
-            out.pressed = k::CROUCH;
+        if flip_over(me, them) {
+            Action::Flip
+        } else {
+            Action::Wait
         }
-    } else if jump_in(&me, &them) {
-        out.held = k::FORWARD;
-        out.pressed = k::JUMP;
+    } else if jump_in(me, them) {
+        Action::JumpIn
     } else if MeleeState::from_anim_state(mo.state) == MeleeState::Prone {
-        out.pressed = k::FORWARD; // up
-    } else if super::fight::armed(w, foe) && me.feet.distance(them.feet) > JUMP_FAR {
-        (out.held, out.pressed) = dodge(w, foe);
-    } else if me.feet.distance(them.feet) > STAND {
-        out.held = k::FORWARD;
+        Action::GetUp
+    } else if super::fight::armed(w, foe) && d > JUMP_FAR {
+        dodge(w, foe)
+    } else if d > STAND {
+        Action::StepIn
+    } else {
+        Action::Stand
     }
-    out
 }
 
 /// Taking an armed foe's gun: a standing punch or kick of hers that would
@@ -210,7 +216,7 @@ pub(super) fn decide(w: &World, foe: usize, knobs: &Knobs) -> Output {
 /// `anim::throw::attempt`, with what she could throw last tick) → its keys;
 /// running, in reach of one, she stops to stand (a running throw takes no
 /// gun).
-fn disarm(w: &World, me: &View, foe: usize) -> Option<(u32, u32)> {
+fn disarm(w: &World, me: &View, foe: usize) -> Option<Action> {
     const GUN: u16 = var::RIGHTY_PISTOL | var::LEFTY_PISTOL | var::RIGHTY_RIFLE | var::LEFTY_RIFLE;
     let f = &w.fighters[foe];
     f.hand?;
@@ -219,37 +225,37 @@ fn disarm(w: &World, me: &View, foe: usize) -> Option<(u32, u32)> {
     }
     let mo = me.motion;
     let sense = mo.throw_sense.as_ref()?;
-    let takes = [(ty::PUNCH_FORWARD, k::PUNCH), (ty::KICK_FORWARD, k::KICK)]
-        .into_iter()
-        .find_map(|(strike, key)| {
-            let (_, s) = throw::attempt(&mo.coll, strike, st::STANDING, mo.varient, sense)?;
-            (s.target == foe && mo.coll.entries[s.target_clip].clip.varient & GUN != 0)
-                .then_some(key)
-        });
+    let takes = [
+        (ty::PUNCH_FORWARD, Action::PunchForward),
+        (ty::KICK_FORWARD, Action::KickForward),
+    ]
+    .into_iter()
+    .find_map(|(strike, action)| {
+        let (_, s) = throw::attempt(&mo.coll, strike, st::STANDING, mo.varient, sense)?;
+        (s.target == foe && mo.coll.entries[s.target_clip].clip.varient & GUN != 0)
+            .then_some(action)
+    });
     let standing = MeleeState::from_anim_state(mo.state) == MeleeState::Standing;
     match takes {
-        Some(key) if standing => Some((k::FORWARD, key)),
-        Some(_) => Some((0, 0)),
+        Some(action) if standing => Some(action),
+        Some(_) => Some(Action::Stand),
         None => None,
     }
 }
 
 /// Her keys running at a gunman: on, and aside in a roll when his gun is
 /// ready and aimed at her (the side changing every second).
-fn dodge(w: &World, foe: usize) -> (u32, u32) {
+fn dodge(w: &World, foe: usize) -> Action {
     let g = &w.fighters[foe];
     let ready = g.hand.is_some_and(|i| w.armory.weapons[i].chamber == 0);
     let to_her = yaw_toward(g.feet(), w.fighters[PLAYER].feet());
     let aimed = crate::angle::wrap_pi(to_her - g.facing.aim()).abs() < AIMED;
-    if ready && aimed {
-        let side = if (w.now / 60) % 2 == 0 {
-            k::STEP_LEFT
-        } else {
-            k::STEP_RIGHT
-        };
-        (side, k::CROUCH)
+    if !(ready && aimed) {
+        Action::StepIn
+    } else if (w.now / 60) % 2 == 0 {
+        Action::RollLeft
     } else {
-        (k::FORWARD, 0)
+        Action::RollRight
     }
 }
 
@@ -310,21 +316,14 @@ fn threat(w: &World, me: &View, env: &Env) -> Option<(glam::Vec3, Incoming)> {
         .min_by_key(|(_, b)| b.ticks)
 }
 
-/// Meets a blow from `at`: blocks it facing it (crouched for a low one), or
-/// rolls back from one that can't be blocked.
-fn defend(me: &View, at: glam::Vec3, blow: Incoming) -> Output {
-    let face = Some(yaw_toward(me.feet, at));
-    let (held, pressed) = if !blow.blockable() {
-        (k::BACKWARD, k::CROUCH)
+/// Meets a blow: blocks it facing it (crouched for a low one), or rolls
+/// back from one that can't be blocked.
+fn defend(blow: Incoming) -> Action {
+    if !blow.blockable() {
+        Action::RollBack
     } else if blow.low() {
-        (k::CROUCH, 0)
+        Action::CrouchBlock
     } else {
-        (0, 0)
-    };
-    Output {
-        held,
-        pressed,
-        face,
-        ..Default::default()
+        Action::Block
     }
 }

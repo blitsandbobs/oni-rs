@@ -22,8 +22,6 @@ pub struct Blow {
     /// Ticks until it lands.
     pub ticks: u16,
     pub damage: u16,
-    /// Aimed square at the foe (else as she faces: a back or side attack).
-    pub aimed: bool,
     /// Ticks she is held in it after its last blow (till she may act).
     pub recovery: u16,
 }
@@ -129,16 +127,15 @@ pub fn blows(me: &View, foe: &View) -> Vec<Blow> {
             };
             intersect(&attacker, &target_of(me, facing, foe, true)).ok()
         };
-        let (ticks, aimed) = match (land(toward), land(me.facing)) {
-            (Some(t), _) => (t, true),
-            (None, Some(t)) => (t, false),
-            _ => continue,
+        // (Aimed square at the foe, else as she faces: a back or side
+        // attack.)
+        let Some(ticks) = land(toward).or_else(|| land(me.facing)) else {
+            continue;
         };
         out.push(Blow {
             rule,
             ticks,
             damage,
-            aimed,
             recovery: recovery(clip, 8),
         });
     }

@@ -62,6 +62,22 @@ pub(super) fn dispatch(
             }
             nil()
         }
+        // `bot_record path`: writes her brawl's choices to `path` (made
+        // afresh), a line each time she may act: the action's number
+        // (`bot/brawl/actions.rs` `ALL`) and what she saw
+        // (`bot/brawl/observe.rs`) — the examples a net learns from.
+        "bot_record" => {
+            let path = a(0).and_then(text).unwrap_or_default();
+            let file = std::fs::File::create(&path);
+            match (file, host.world().bot.as_mut()) {
+                (Ok(f), Some(b)) => {
+                    b.record = Some(std::cell::RefCell::new(std::io::LineWriter::new(f)));
+                }
+                (Err(e), _) => state.warn(format!("bot_record: {path}: {e}")),
+                _ => state.warn("bot_record: no bot (bot_on first)".into()),
+            }
+            nil()
+        }
         // `bot_off`: the bot lets her go.
         "bot_off" => {
             let world = host.world();

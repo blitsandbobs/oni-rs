@@ -68,8 +68,11 @@ pub struct Bot {
     /// She fights hand to hand by her own judgement (`brawl/`), not the
     /// melee AI's.
     pub brawl: bool,
-    /// Her brawl's tunables (`bot_knob`; footwork among a group).
+    /// Her brawl's tunables (`bot_knob`).
     pub knobs: brawl::Knobs,
+    /// Where her brawl's choices are written, if anywhere (`bot_record`):
+    /// what she saw and what she did, a line a decision.
+    pub record: Option<std::cell::RefCell<std::io::LineWriter<std::fs::File>>>,
     /// Its melee AI's profile: her class's, its reflexes at their best.
     profile: Option<Rc<Profile>>,
     /// Her headway (`walk.rs`).
@@ -94,6 +97,7 @@ impl Bot {
             tactics: false,
             brawl: false,
             knobs: brawl::Knobs::default(),
+            record: None,
             profile: None,
             progress: walk::Progress::default(),
             items: items::Items::default(),
@@ -210,21 +214,23 @@ pub fn tick(w: &mut World) {
 /// in place of a melee AI's: the world's step calls it with the melee AIs'
 /// decisions.
 pub fn decide(w: &World, decisions: &mut [Option<crate::ai::melee::brain::Output>]) {
-    let Some(Bot {
-        brawl: true,
-        fighting: Some((foe, true)),
-        knobs,
-        ..
-    }) = w.bot
+    let Some(
+        bot @ Bot {
+            brawl: true,
+            fighting: Some((foe, true)),
+            ..
+        },
+    ) = w.bot.as_ref()
     else {
         return;
     };
+    let foe = *foe;
     if w.input.ai_control && foe < w.fighters.len() {
         // (Her thinking looks clips up — hers and her foes' — without
         // rolling the game's random picks: the foes play as they would
         // without her judging them.)
         let streams: Vec<u32> = w.fighters.iter().map(|f| f.motion.coll.stream()).collect();
-        let out = brawl::decide(w, foe, &knobs);
+        let out = brawl::decide(w, foe, &bot.knobs, bot.record.as_ref());
         for (f, s) in w.fighters.iter().zip(streams) {
             f.motion.coll.seed(s);
         }

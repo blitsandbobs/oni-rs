@@ -75,8 +75,11 @@ def round_of(name: str, a: dict, seed: int) -> tuple[list[float], dict]:
     return me, r
 
 
-def run(name: str, a: dict, seed: int, fighter: str, data: Path) -> dict:
-    """One round → its outcome (run.lua's ARENA line), named."""
+def run(
+    name: str, a: dict, seed: int, fighter: str, data: Path, record: Path | None
+) -> dict:
+    """One round → its outcome (run.lua's ARENA line), named; with `record`
+    a directory, her brawl's choices written there (`bot_record`)."""
     me, r = round_of(name, a, seed)
     level = data / "levels" / a["level"] / "environment.glb"
     chars = data / "common" / "characters"
@@ -93,6 +96,8 @@ def run(name: str, a: dict, seed: int, fighter: str, data: Path) -> dict:
         str(HERE / "run.lua"),
     ]
     env = os.environ | {"ARENA": "return " + lua(r), "FIGHTER": fighter}
+    if record:
+        env["RECORD"] = str(record / f"{name}-{seed}-{fighter}.txt")
     p = subprocess.run(
         cmd, env=env, cwd=ROOT, capture_output=True, text=True, timeout=600, check=False
     )
@@ -229,6 +234,9 @@ def main() -> None:
     ap.add_argument("--wounds", action="store_true", help="where her damage came from")
     ap.add_argument("--waves", type=int, help="the foes come again this many times")
     ap.add_argument("--ticks", type=int, help="a wave's time limit (60 a second)")
+    ap.add_argument(
+        "--record", type=Path, help="write her choices here, a file a round"
+    )
     args = ap.parse_args()
 
     fighters = args.compare or [args.fighter]
@@ -240,7 +248,9 @@ def main() -> None:
     seeds = range(args.first_seed, args.first_seed + args.seeds)
     jobs = [(n, a, s, f) for n, a in chosen.items() for f in fighters for s in seeds]
     with ThreadPoolExecutor(args.jobs) as pool:
-        rounds = list(pool.map(lambda j: run(*j, args.data), jobs))
+        if args.record:
+            args.record.mkdir(parents=True, exist_ok=True)
+        rounds = list(pool.map(lambda j: run(*j, args.data, args.record), jobs))
 
     if args.out:
         args.out.write_text("".join(json.dumps(r) + "\n" for r in rounds))

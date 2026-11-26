@@ -19,6 +19,11 @@ local route = assert(fighters[name], "FIGHTER: " .. name .. "?")
 for knob, v in spec:gmatch("%+(%w+)=([%d%.%-]+)") do
     route = route:gsub(" C%.bot_fight", string.format(" C.bot_knob(%q, %s) C.bot_fight", knob, v))
 end
+-- (RECORD: where her brawl's choices go, `bot_record`.)
+local record = os.getenv("RECORD")
+if record then
+    route = route:gsub(" C%.bot_fight", string.format(" C.bot_record(%q) C.bot_fight", record))
+end
 
 mission_begin(false)
 step(10)

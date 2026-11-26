@@ -170,3 +170,12 @@ shoot what she takes, `arena/results/`). A gun emptied, its holder with no
 clips to reload it, is no gun to her. Among a group she leaves a foe on the
 floor while another stands near her. `bot_knob name value` sets her brawl's
 tunables (`bot/brawl/` `Knobs`) for trying variants in the arenas.
+
+The brawl decides among a fixed list of 28 actions (`bot/brawl/actions.rs`:
+the strikes by key and held direction, block, the rolls (from a run, the
+slide), steps, jump, flip, get up, wait) — the outputs a bred net is to choose among; through the list it
+plays as well as it did by keys (arena mean 2.525 → 2.526). What she sees,
+as 87 numbers (`observe.rs`: herself, the blow coming, which of her blows
+land and how soon, her foe, two others, the floor round her), and the action
+she took are written a line a decision by `bot_record path`
+(`arena.py --record DIR`): the examples a net first learns from.

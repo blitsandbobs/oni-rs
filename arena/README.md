@@ -32,6 +32,8 @@ round with the same seed plays the same.
   why not (`busy`: neither still nor backing off; `facing` away; …); her
   blows landed and blocked; and by foe. From the engine's wound log
   (`log_wounds`, `wounds`), which watches without changing play.
+- **--record DIR**: her brawl's choices, a file a round: a line each time
+  she may act — the action's number, then what she saw (`bot_record`).
 - **Reserve** arenas (`reserve = true`) are kept out of tuning and breeding:
   run them now and then to see whether what helps holds elsewhere.
 - **Results** worth keeping go in `results/`, dated.

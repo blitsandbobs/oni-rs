@@ -1,0 +1,18 @@
+# 2026-11-26: the brawl decides through the action list (bot/brawl/actions.rs)
+# 50 seeds, all arenas, paired: brawl by keys (a379a07) -> brawl by actions
+warehouse_1v1         2.97 ->  2.96  (-0.00)   won 100% -> 100%
+warehouse_1v3         2.73 ->  2.74  (+0.01)   won 100% -> 100%
+crates_1v2            2.82 ->  2.81  (-0.01)   won 100% -> 100%
+crates_gunner         2.65 ->  2.66  (+0.01)   won 100% -> 100%
+plaza_ninja           2.91 ->  2.91  (+0.01)   won 100% -> 100%
+plaza_1v4             2.75 ->  2.73  (-0.02)   won 100% -> 100%
+hall_elite            2.63 ->  2.63  (+0.00)   won 100% -> 100%
+hall_1v5              2.48 ->  2.46  (-0.02)   won  98% -> 100%
+gunman_1v1            2.86 ->  2.86  (+0.00)   won 100% -> 100%
+gunman_far            2.17 ->  2.20  (+0.03)   won  86% ->  92%
+atrium_red            2.50 ->  2.49  (-0.01)   won  94% ->  98%
+factory_ninja_pack    2.16 ->  2.24  (+0.08)   won  86% ->  88%
+yard_elites           0.92 ->  0.88  (-0.04)   won  16% ->   8%
+yard_mixed            2.79 ->  2.78  (-0.01)   won 100% -> 100%
+mean                 2.525 -> 2.526
+# (534 of 700 rounds play out otherwise: strikes face as the action says, not as aimed)
