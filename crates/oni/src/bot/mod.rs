@@ -168,7 +168,10 @@ pub fn tick(w: &mut World) {
             guns::grab(w);
             bot = w.bot.take().unwrap_or_default();
         }
-        let hailed = w.neutral_hailing(PLAYER);
+        // (One hailing her, or talking with her — a gift on its way: she
+        // stays with it till it is done. Her keys aren't a player's, so
+        // walking off wouldn't end it, and Action stays locked meanwhile.)
+        let hailed = w.neutral_hailing(PLAYER).or(w.fighters[PLAYER].talk.with);
         match fight::foe(w, &bot) {
             Some(j) => fight::fight(w, &mut bot, j),
             None if hailed.is_some() => {

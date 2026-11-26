@@ -300,7 +300,9 @@ fn use_console(world: &mut crate::world::World, id: i64) -> Option<bool> {
         .player()
         .is_some_and(|p| reached(p.feet(), stand, 4.0));
     let busy = world.player().is_some_and(|p| p.console.is_some());
-    if close && on && !busy && !world.bot.as_ref().is_some_and(|b| b.fighting()) {
+    // (Action pressed afresh, every other tick: held, it is no new press.)
+    let fresh = world.now % 2 == 0;
+    if close && on && !busy && fresh && !world.bot.as_ref().is_some_and(|b| b.fighting()) {
         world.teleport(PLAYER, world.fighters[PLAYER].feet(), Some(facing));
         robot::press(world, key::ACTION);
     }
