@@ -21,6 +21,8 @@ const TRY_TICKS: u32 = 40;
 /// In a fight, below this share of her health (counting a hypo still at
 /// work) she uses a hypo.
 const CRITICAL: f32 = 0.25;
+/// A powerup she comes no nearer to in this long is given up on.
+const REACH_TICKS: i64 = 600;
 /// No foe this near: safe to heal.
 const SAFE: f32 = 80.0;
 
@@ -34,6 +36,8 @@ pub(super) struct Items {
     /// Swap pressed at the one she is at, and ticks to the next try.
     tries: u32,
     wait: u32,
+    /// The one she is going for, the nearest she has come to it, and when.
+    going: Option<(Vec3, f32, i64)>,
 }
 
 /// The nearest powerup she can take within `radius` (of `kind` when
@@ -68,9 +72,16 @@ pub(super) fn wanted(w: &World, bot: &Bot) -> Option<Vec3> {
 /// One tick of her fetching the powerup at `at`: to it, then Swap.
 pub(super) fn fetch(w: &mut World, bot: &mut Bot, at: Vec3) {
     let me = w.fighters[PLAYER].feet();
+    let d = me.distance(at);
+    let (best, since) = match bot.items.going {
+        Some((g, best, t)) if g == at && d >= best - 1.0 => (best, t),
+        _ => (d, w.now),
+    };
+    bot.items.going = Some((at, best, since));
     if !reached(me, at, 4.0) {
-        // (One no path reaches is given up on.)
-        if walk::no_path(w) {
+        // (One no path reaches, or come no nearer in a while — on a ledge
+        // past a rail — is given up on.)
+        if walk::no_path(w) || w.now - since > REACH_TICKS {
             eprintln!(
                 "bot: no way to the powerup at ({:.0} {:.0} {:.0})",
                 at.x, at.y, at.z

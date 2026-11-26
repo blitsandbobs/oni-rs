@@ -3,10 +3,11 @@
 
 use std::rc::Rc;
 
-use crate::ai::melee::brain::Melee;
+use crate::ai::melee::brain::{fall_danger, floor_probe, view, Melee};
 use crate::ai::melee::profile::Profile;
 use crate::ai::perception::Relation;
 use crate::ai::Brain;
+use crate::world::chrphys::Env;
 use crate::world::{World, PLAYER};
 
 use super::{walk, Bot};
@@ -20,6 +21,10 @@ const SHOOTER: f32 = 200.0;
 /// to closing in beyond `APART`.
 pub(super) const CLOSE: f32 = 30.0;
 const APART: f32 = 45.0;
+/// A foe this far above or below her is on another floor.
+const FLOOR: f32 = 25.0;
+/// The floor to a gunman need only run to within this of him.
+const ARRIVE: f32 = 10.0;
 /// Brawling (backing off among a group), she keeps to hand-to-hand this
 /// far apart.
 const BRAWL_APART: f32 = 70.0;
@@ -40,7 +45,7 @@ fn sharpest(p: &Profile) -> Profile {
 /// Those she may fight, with how far each is: hostile to her or fighting
 /// her, not passive, noticed — within `CLOSE`, or within reach (or
 /// `SHOOTER`, a gun in hand) and in sight (anywhere within reach when
-/// hunting).
+/// hunting); not one unarmed on another floor, unless hunting.
 pub(super) fn candidates(w: &World, bot: &Bot) -> Vec<(usize, f32)> {
     let Some(p) = w.player() else {
         return Vec::new();
@@ -63,11 +68,29 @@ pub(super) fn candidates(w: &World, bot: &Bot) -> Vec<(usize, f32)> {
         })
         .map(|j| (j, w.fighters[j].feet().distance(me)))
         .filter(|&(j, d)| {
-            d <= CLOSE
-                || ((d <= reach || (d <= SHOOTER && armed(w, j)))
-                    && (bot.hunt.is_some() || w.quads.sees(eye, w.fighters[j].sight_points().head)))
+            // (Unless hunting, one on another floor without a gun is left:
+            // it can't reach her, and the way to it is no way of hers.)
+            let other_floor = (w.fighters[j].feet().y - me.y).abs() > FLOOR;
+            let left = other_floor && bot.hunt.is_none() && !armed(w, j);
+            !left
+                && (d <= CLOSE
+                    || ((d <= reach || (d <= SHOOTER && armed(w, j)))
+                        && (bot.hunt.is_some()
+                            || w.quads.sees(eye, w.fighters[j].sight_points().head))))
         })
         .collect()
+}
+
+/// Whether the floor runs on, with no wall or drop, from her to foe `j`
+/// (the melee AI's own look along the floor): a gunman seen across a gap
+/// or past a rail is reached by the paths.
+fn open_floor(w: &World, j: usize) -> bool {
+    let env = Env::new(&w.quads, &w.doors.boxes);
+    let me = view(&w.fighters, w.nav.as_deref(), &env, PLAYER, j);
+    let to = (w.fighters[j].feet() - me.feet).with_y(0.0);
+    let d = to.length();
+    let p = floor_probe(&me, to.normalize_or_zero(), d, fall_danger(&me));
+    p.free >= d - ARRIVE && p.ledge.is_none_or(|l| l >= d - ARRIVE)
 }
 
 /// Whether fighter `j` has a gun in hand it can shoot (one emptied, with
@@ -117,7 +140,8 @@ pub(super) fn fight(w: &mut World, bot: &mut Bot, foe: usize) {
         && w.quads.sees(
             w.fighters[PLAYER].sight_points().head,
             w.fighters[foe].sight_points().head,
-        );
+        )
+        && open_floor(w, foe);
     let hand = if bot.brawl { bot.knobs.hand } else { CLOSE };
     let hand = rush
         || match bot.fighting {

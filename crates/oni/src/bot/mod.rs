@@ -149,6 +149,9 @@ impl TruncateY for Vec3 {
     }
 }
 
+/// A neutral hailing her from this near she answers.
+const HAIL: f32 = 80.0;
+
 /// The bot's turn, before the paths are planned: hands off in a
 /// cutscene or with her input off; else fight the nearest foe, or walk
 /// toward the route's point.
@@ -168,10 +171,16 @@ pub fn tick(w: &mut World) {
             guns::grab(w);
             bot = w.bot.take().unwrap_or_default();
         }
-        // (One hailing her, or talking with her — a gift on its way: she
-        // stays with it till it is done. Her keys aren't a player's, so
-        // walking off wouldn't end it, and Action stays locked meanwhile.)
-        let hailed = w.neutral_hailing(PLAYER).or(w.fighters[PLAYER].talk.with);
+        // (One hailing her from near by, or talking with her — a gift on
+        // its way: she stays with it till it is done. Her keys aren't a
+        // player's, so walking off wouldn't end it, and Action stays locked
+        // meanwhile. One hailing from afar she leaves: no going back across
+        // the level for it.)
+        let me = w.fighters[PLAYER].feet();
+        let hailed = w
+            .neutral_hailing(PLAYER)
+            .filter(|&i| w.fighters[i].feet().distance(me) <= HAIL)
+            .or(w.fighters[PLAYER].talk.with);
         match fight::foe(w, &bot) {
             Some(j) => fight::fight(w, &mut bot, j),
             None if hailed.is_some() => {

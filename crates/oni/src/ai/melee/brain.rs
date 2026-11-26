@@ -1528,7 +1528,7 @@ fn weigh_spacing(
 /// Looks along the floor (walls, and ledges deeper than `drop`): through
 /// the level's grids if it has them (their danger squares), else the
 /// collision geometry.
-pub(super) fn floor_probe(me: &View, dir: Vec3, dist: f32, drop: f32) -> Probe {
+pub(crate) fn floor_probe(me: &View, dir: Vec3, dist: f32, drop: f32) -> Probe {
     match me.nav {
         Some(nav) => nav.look(
             me.feet + Vec3::Y * 2.0,
@@ -1552,7 +1552,7 @@ const DANGER_LOOKAHEAD: f32 = 50.0;
 const DANGER_SAFETY: f32 = 10.0;
 
 /// A drop deep enough to hurt counts as danger.
-pub(super) fn fall_danger(me: &View) -> f32 {
+pub(crate) fn fall_danger(me: &View) -> f32 {
     let d = me.motion.tuning.damage_start;
     if d > 0.0 {
         d
