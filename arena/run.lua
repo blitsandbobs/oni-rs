@@ -9,6 +9,7 @@ local A = load(assert(os.getenv("ARENA"), "ARENA: the round, as Lua"))()
 local fighters = {
     stock = "C.bot_on() C.bot_fight(%d)",
     tactics = "C.bot_on() C.bot_tactics(1) C.bot_fight(%d)",
+    brawl = "C.bot_on() C.bot_brawl(1) C.bot_fight(%d)",
 }
 local name = os.getenv("FIGHTER") or "stock"
 local route = assert(fighters[name], "FIGHTER: " .. name .. "?")
@@ -42,10 +43,24 @@ local function left()
     return n, sum
 end
 
+-- (Damage done to foes lying on the floor.)
+local FALLEN_BACK, FALLEN_FRONT = 18, 50
+local floored = 0
+
 local outcome, t = "time", 0
 while t < A.ticks do
+    local before = {}
+    for k, d in ipairs(foes) do
+        local s = state_of(d)
+        before[k] = (s == FALLEN_BACK or s == FALLEN_FRONT) and hp(d)
+    end
     step(1)
     t = t + 1
+    for k, d in ipairs(foes) do
+        if before[k] then
+            floored = floored + math.max(before[k] - math.max(hp(d), 0), 0)
+        end
+    end
     if hp(0) <= 0 then
         outcome = "lost"
         break
@@ -58,6 +73,6 @@ end
 local n, sum = left()
 print(string.format(
     'ARENA {"outcome": "%s", "ticks": %d, "hp": %d, "hp0": %d, '
-        .. '"foes_left": %d, "foe_hp_left": %d, "foe_hp": %d}',
-    outcome, t, math.max(hp(0), 0), hp0, n, sum, full
+        .. '"foes_left": %d, "foe_hp_left": %d, "foe_hp": %d, "floored": %d}',
+    outcome, t, math.max(hp(0), 0), hp0, n, sum, full, floored
 ))

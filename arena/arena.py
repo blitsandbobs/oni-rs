@@ -125,6 +125,7 @@ def summary(rounds: list[dict]) -> dict:
         "errors": sum(r["outcome"] == "error" for r in rounds),
         "hp_left": sum(r.get("hp", 0) / max(r.get("hp0", 1), 1) for r in won) / n,
         "win_secs": sum(r["ticks"] for r in won) / max(len(won), 1) / 60,
+        "floored": sum(r.get("floored", 0) for r in rounds) / n,
         "score": sum(map(score, rounds)) / n,
     }
 
@@ -132,12 +133,13 @@ def summary(rounds: list[dict]) -> dict:
 def table(results: dict[str, dict[str, dict]]) -> str:
     """Per arena and fighter: win and loss rates, health left, time, score."""
     head = f"{'arena':<20}{'fighter':<10}{'won':>6}{'lost':>6}{'hp':>6}"
-    rows = [head + f"{'secs':>6}{'score':>7}"]
+    rows = [head + f"{'secs':>6}{'floor':>6}{'score':>7}"]
     for name, by in results.items():
         for fighter, s in by.items():
             rows.append(
                 f"{name:<20}{fighter:<10}{s['won']:>6.0%}{s['lost']:>6.0%}"
-                f"{s['hp_left']:>6.0%}{s['win_secs']:>6.1f}{s['score']:>7.2f}"
+                f"{s['hp_left']:>6.0%}{s['win_secs']:>6.1f}{s['floored']:>6.1f}"
+                f"{s['score']:>7.2f}"
                 + (f"  ({s['errors']} errors)" if s["errors"] else "")
             )
     return "\n".join(rows)

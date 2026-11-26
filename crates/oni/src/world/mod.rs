@@ -797,7 +797,8 @@ impl World {
         self.plan_paths();
         self.lift_places();
         self.track_looks();
-        let decisions = self.melee_decisions();
+        let mut decisions = self.melee_decisions();
+        crate::bot::decide(self, &mut decisions);
         self.melee_throw_orders(&decisions);
         Minds {
             controls,

@@ -124,6 +124,9 @@ pub(super) fn fight(w: &mut World, bot: &mut Bot, foe: usize) {
     if !hand {
         let at = w.fighters[foe].feet();
         walk::head_for(w, at, 3.0);
+    } else if bot.brawl {
+        // (Her own judgement: `brawl/`, asked by the world's step.)
+        w.fighters[PLAYER].ai.brain = None;
     } else if let Some(profile) = profile(w, bot) {
         let f = &mut w.fighters[PLAYER];
         if !matches!(f.ai.brain.as_ref().and_then(|b| b.melee()), Some(m) if m.target == foe) {

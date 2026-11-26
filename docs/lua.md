@@ -151,4 +151,7 @@ Her fights are measured in `arena/` (its `README.md`): rounds on the levels'
 open floors against sets of foes, run in parallel and scored. `bot_tactics`
 (`src/bot/tactics.rs`) chooses whom she fights among several — the foe about
 to hit her, a standing one while hers is down — which the arenas showed wins
-most fights against groups that the melee AI alone loses.
+most fights against groups that the melee AI alone loses. `bot_brawl`
+(`src/bot/brawl/`) replaces the melee AI with her own judgement: block the
+blow about to land, else strike with whichever of all her moves would land
+for the most damage a tick (a foe on the floor included), else close in.

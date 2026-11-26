@@ -1,0 +1,43 @@
+# 2026-11-26: stock vs tactics vs brawl (src/bot/brawl/), 50 seeds, reserve included
+# python3 arena/arena.py --compare stock tactics brawl --seeds 50 --reserve
+# mean score — training: stock 1.77, tactics 2.29, brawl 2.62; reserve: 1.05, 1.23, 2.00
+arena               fighter      won  lost    hp  secs floor  score
+warehouse_1v1       stock       100%    0%   93%  14.2   5.0   2.93
+warehouse_1v1       tactics     100%    0%   93%  14.2   5.0   2.93
+warehouse_1v1       brawl       100%    0%   97%  10.6  22.8   2.97
+warehouse_1v3       stock        76%   22%   21%  42.7  18.0   1.89
+warehouse_1v3       tactics      96%    4%   54%  33.1  10.1   2.48
+warehouse_1v3       brawl       100%    0%   62%  28.4  28.2   2.62
+crates_1v2          stock        96%    4%   60%  30.1   9.5   2.53
+crates_1v2          tactics     100%    0%   79%  23.9   8.1   2.79
+crates_1v2          brawl       100%    0%   77%  21.1  24.0   2.77
+crates_gunner       stock        50%   50%   14%  32.0   9.5   1.43
+crates_gunner       tactics      74%   26%   23%  28.8   7.0   1.88
+crates_gunner       brawl        98%    2%   40%  25.4  30.1   2.38
+plaza_ninja         stock       100%    0%   88%  18.8   4.5   2.88
+plaza_ninja         tactics     100%    0%   88%  18.8   4.5   2.88
+plaza_ninja         brawl       100%    0%   91%  17.0  22.3   2.91
+plaza_1v4           stock        42%   56%   14%  44.0  16.8   1.30
+plaza_1v4           tactics      94%    6%   50%  35.2  12.9   2.42
+plaza_1v4           brawl       100%    0%   58%  29.0  30.1   2.58
+hall_elite          stock        16%   76%    4%  49.0  16.0   0.70
+hall_elite          tactics      54%   26%   20%  50.2  20.4   1.58
+hall_elite          brawl        96%    4%   57%  38.0  41.0   2.52
+hall_1v5            stock         4%   96%    0%  54.1  14.9   0.52
+hall_1v5            tactics      42%   46%    9%  50.5  13.7   1.35
+hall_1v5            brawl        92%    8%   31%  39.8  36.1   2.21
+atrium_red          stock        50%   48%   23%  37.4  14.0   1.44
+atrium_red          tactics      56%   44%   23%  41.0  14.6   1.60
+atrium_red          brawl        96%    4%   57%  27.8  30.0   2.52
+factory_ninja_pack  stock        12%   80%    3%  50.9  13.9   0.66
+factory_ninja_pack  tactics      14%   66%    4%  56.1  12.6   0.87
+factory_ninja_pack  brawl        94%    6%   33%  41.3  39.5   2.27
+yard_elites         stock         0%   94%    0%   0.0   9.3   0.13
+yard_elites         tactics       0%   82%    0%   0.0  13.4   0.20
+yard_elites         brawl         0%   70%    0%   0.0  43.9   0.56
+yard_mixed          stock        78%   22%   31%  34.4  13.1   1.99
+yard_mixed          tactics      88%   12%   44%  33.7  12.7   2.25
+yard_mixed          brawl       100%    0%   64%  26.4  28.8   2.64
+stock: mean score 1.533
+tactics: mean score 1.937
+brawl: mean score 2.413

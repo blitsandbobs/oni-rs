@@ -36,6 +36,18 @@ pub(super) fn dispatch(
             }
             nil()
         }
+        // `bot_brawl [0|1]`: she fights hand to hand by her own judgement
+        // (default on; `bot/brawl/`): blocks the blow about to land, else
+        // strikes with the best blow of hers that would land — at a foe on
+        // the floor too — else closes in. Her tactics choose the foe.
+        "bot_brawl" => {
+            let on = float(a(0)).is_none_or(|x| x != 0.0);
+            if let Some(b) = host.world().bot.as_mut() {
+                b.brawl = on;
+                b.tactics |= on;
+            }
+            nil()
+        }
         // `bot_off`: the bot lets her go.
         "bot_off" => {
             let world = host.world();

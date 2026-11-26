@@ -11,6 +11,7 @@
 
 // (`commands.rs` is compiled with the other engine commands, in
 // `mission/commands/`, which it is one area of.)
+mod brawl;
 mod fight;
 mod items;
 mod tactics;
@@ -63,6 +64,9 @@ pub struct Bot {
     /// Her tactics choose whom she fights (`tactics.rs`); else she keeps
     /// to one foe till it is gone.
     pub tactics: bool,
+    /// She fights hand to hand by her own judgement (`brawl/`), not the
+    /// melee AI's.
+    pub brawl: bool,
     /// Its melee AI's profile: her class's, its reflexes at their best.
     profile: Option<Rc<Profile>>,
     /// Her headway (`walk.rs`).
@@ -85,6 +89,7 @@ impl Bot {
             fighting: None,
             switched: 0,
             tactics: false,
+            brawl: false,
             profile: None,
             progress: walk::Progress::default(),
             items: items::Items::default(),
@@ -178,6 +183,25 @@ pub fn tick(w: &mut World) {
         bot.progress.hold();
     }
     w.bot = Some(bot);
+}
+
+/// Her decision this tick when she fights by her own judgement (`brawl/`),
+/// in place of a melee AI's: the world's step calls it with the melee AIs'
+/// decisions.
+pub fn decide(w: &World, decisions: &mut [Option<crate::ai::melee::brain::Output>]) {
+    let Some(Bot {
+        brawl: true,
+        fighting: Some((foe, true)),
+        ..
+    }) = w.bot
+    else {
+        return;
+    };
+    if w.input.ai_control && foe < w.fighters.len() {
+        if let Some(d) = decisions.get_mut(PLAYER) {
+            *d = Some(brawl::decide(w, foe));
+        }
+    }
 }
 
 /// A frame with the game standing still: a console's text up, the bot

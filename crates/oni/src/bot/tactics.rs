@@ -41,7 +41,16 @@ pub(super) fn choose(w: &World, bot: &Bot, foes: &[(usize, f32)]) -> Option<usiz
         }
     }
     let settled = w.now - bot.switched >= KEEP;
-    let down = |j: usize| down(&w.fighters[j]);
+    // (Fighting by her own judgement she can hit a foe on the floor: only
+    // one getting up, beyond harm, is down to her.)
+    let down = |j: usize| {
+        let f = &w.fighters[j];
+        if bot.brawl {
+            f.motion.invulnerable()
+        } else {
+            down(f)
+        }
+    };
     let cur_down = cur.is_some_and(down);
     if settled || cur_down {
         let threat = |j: usize, d: f32| d <= THREAT && threatens(w, j);
