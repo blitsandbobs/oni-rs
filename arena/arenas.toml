@@ -87,6 +87,12 @@ foes = [
   { class = "striker_easy_2", at = [80, 50] },
 ]
 
+[gunman_1v1]
+about = "level 1, the open warehouse floor: a thug with a pistol"
+level = "01"
+at = [-671, -21, 0]
+foes = [{ class = "thug_wh_2", at = [0, 80], gun = "w1_tap" }]
+
 # ---- in reserve ---------------------------------------------------------
 
 [atrium_red]

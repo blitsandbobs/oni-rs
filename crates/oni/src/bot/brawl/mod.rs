@@ -1,6 +1,9 @@
 //! Her own hand-to-hand fighting, in place of the melee AI (`bot_brawl`):
 //! each tick she
 //!
+//! 0. going for guns (`bot_disarm`), takes the gun from an armed foe when
+//!    a standing punch or kick of hers would become a disarm throw now
+//!    (stopping a run for it, and running right in on him to get there);
 //! 1. defends against the first foe's blow that would land on her (blocks
 //!    it, crouching for a low one; rolls back from one that can't be
 //!    blocked), unless a blow of hers lands first;
@@ -22,7 +25,8 @@ use crate::ai::melee::tables::MeleeState;
 use crate::ai::perception::Relation;
 use crate::ai::yaw_toward;
 use crate::anim::input::key as k;
-use crate::anim::types::ty;
+use crate::anim::throw;
+use crate::anim::types::{st, ty, var};
 use crate::world::chrphys::Env;
 use crate::world::{World, PLAYER};
 
@@ -35,6 +39,12 @@ const QUEUE: u16 = 8;
 const WATCH: f32 = 40.0;
 /// Nearer than this she stands her ground rather than run in.
 const STAND: f32 = 12.0;
+/// An armed foe she runs right in on, for a disarm (nearer than `STAND`).
+const STAND_ARMED: f32 = 5.0;
+/// An armed foe this near she sets about disarming.
+const DISARM_NEAR: f32 = 24.0;
+/// A disarm is worth starting with a foe's blow this many ticks off.
+const DISARM_FIRST: u16 = 3;
 /// Running at a foe this far off (and squarely), she jumps in.
 const JUMP_NEAR: f32 = 20.0;
 const JUMP_FAR: f32 = 32.0;
@@ -62,11 +72,30 @@ pub(super) fn decide(w: &World, foe: usize) -> Output {
         None
     };
     let face = Some(yaw_toward(me.feet, them.feet));
-    if let Some((at, blow)) = threat(w, &me, &env) {
+    let disarming = w.bot.as_ref().is_some_and(|b| b.disarm);
+    let take = if free && disarming {
+        disarm(w, &me, foe)
+    } else {
+        None
+    };
+    let threat = threat(w, &me, &env);
+    if let Some((held, pressed)) = take {
+        if threat.is_none_or(|(_, b)| b.ticks >= DISARM_FIRST) {
+            return Output {
+                held,
+                pressed,
+                face,
+                fresh_attack: pressed != 0,
+                ..Default::default()
+            };
+        }
+    }
+    if let Some((at, blow)) = threat {
         if free && best.is_none_or(|b| b.ticks >= blow.ticks) {
             return defend(&me, at, blow);
         }
     }
+    let armed = disarming && w.fighters[foe].hand.is_some();
     let mut out = Output {
         face,
         ..Default::default()
@@ -90,10 +119,39 @@ pub(super) fn decide(w: &World, foe: usize) -> Output {
         out.pressed = k::JUMP;
     } else if MeleeState::from_anim_state(mo.state) == MeleeState::Prone {
         out.pressed = k::FORWARD; // up
-    } else if me.feet.distance(them.feet) > STAND {
+    } else if me.feet.distance(them.feet) > if armed { STAND_ARMED } else { STAND } {
         out.held = k::FORWARD;
     }
     out
+}
+
+/// Taking an armed foe's gun: a standing punch or kick of hers that would
+/// become a disarm throw now (the game's own throw choice,
+/// `anim::throw::attempt`, with what she could throw last tick) → its keys;
+/// running, in reach of one, she stops to stand (a running throw takes no
+/// gun).
+fn disarm(w: &World, me: &View, foe: usize) -> Option<(u32, u32)> {
+    const GUN: u16 = var::RIGHTY_PISTOL | var::LEFTY_PISTOL | var::RIGHTY_RIFLE | var::LEFTY_RIFLE;
+    let f = &w.fighters[foe];
+    f.hand?;
+    if f.motion.varient & GUN == 0 || f.feet().distance(me.feet) > DISARM_NEAR {
+        return None;
+    }
+    let mo = me.motion;
+    let sense = mo.throw_sense.as_ref()?;
+    let takes = [(ty::PUNCH_FORWARD, k::PUNCH), (ty::KICK_FORWARD, k::KICK)]
+        .into_iter()
+        .find_map(|(strike, key)| {
+            let (_, s) = throw::attempt(&mo.coll, strike, st::STANDING, mo.varient, sense)?;
+            (s.target == foe && mo.coll.entries[s.target_clip].clip.varient & GUN != 0)
+                .then_some(key)
+        });
+    let standing = MeleeState::from_anim_state(mo.state) == MeleeState::Standing;
+    match takes {
+        Some(key) if standing => Some((k::FORWARD, key)),
+        Some(_) => Some((0, 0)),
+        None => None,
+    }
 }
 
 /// Whether she jumps at `them`: running at it, squarely, from the jumping
