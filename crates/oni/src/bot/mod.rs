@@ -13,6 +13,7 @@
 // `mission/commands/`, which it is one area of.)
 mod brawl;
 mod fight;
+mod guns;
 mod items;
 mod tactics;
 mod walk;
@@ -67,9 +68,6 @@ pub struct Bot {
     /// She fights hand to hand by her own judgement (`brawl/`), not the
     /// melee AI's.
     pub brawl: bool,
-    /// Brawling, she goes for guns: keeps to a gunman and disarms him
-    /// (`brawl/`).
-    pub disarm: bool,
     /// Its melee AI's profile: her class's, its reflexes at their best.
     profile: Option<Rc<Profile>>,
     /// Her headway (`walk.rs`).
@@ -93,7 +91,6 @@ impl Bot {
             switched: 0,
             tactics: false,
             brawl: false,
-            disarm: false,
             profile: None,
             progress: walk::Progress::default(),
             items: items::Items::default(),
@@ -163,6 +160,11 @@ pub fn tick(w: &mut World) {
     if free {
         w.input.ai_control = true;
         items::heal(w, &mut bot);
+        if bot.brawl {
+            w.bot = Some(bot);
+            guns::grab(w);
+            bot = w.bot.take().unwrap_or_default();
+        }
         let hailed = w.neutral_hailing(PLAYER);
         match fight::foe(w, &bot) {
             Some(j) => fight::fight(w, &mut bot, j),

@@ -40,10 +40,11 @@ pub(super) fn choose(w: &World, bot: &Bot, foes: &[(usize, f32)]) -> Option<usiz
             return Some(s);
         }
     }
-    // (Going for guns, she keeps to a gunman till his gun is gone: her
-    // guard meets the others' blows.)
-    if bot.disarm && cur.is_some_and(|c| armed(w, c)) {
-        return cur;
+    // (Brawling, one going for a loose gun gets her fist: `guns.rs`.)
+    if bot.brawl {
+        if let Some(j) = super::guns::reaching(w, foes) {
+            return Some(j);
+        }
     }
     let settled = w.now - bot.switched >= KEEP;
     // (Fighting by her own judgement she can hit a foe on the floor: only

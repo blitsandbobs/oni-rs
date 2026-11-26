@@ -1,7 +1,6 @@
--- The playthrough bot going for guns (src/bot/brawl/, bot_disarm): a thug
--- with a pistol on the open warehouse floor; she runs in, stops to stand
--- in reach (a running throw takes no gun) and takes his pistol with a
--- disarm throw, then beats him.
+-- The playthrough bot brawling (src/bot/brawl/) takes a gun when the chance
+-- comes: a thug with a pistol close in front of her loses it to a disarm
+-- throw (a standing one: a running throw takes no gun), and she beats him.
 --
 --   cargo run --release -p oni -- \
 --     ../generated/oni/levels/01/environment.glb \
@@ -12,7 +11,7 @@
 mission_begin(false)
 step(10)
 local px, py, pz = pos()
-local d = spawn(px, py + 5, pz + 80, 180, "thug_wh_2")
+local d = spawn(px, py + 5, pz + 20, 180, "thug_wh_2")
 goals(d)
 team(d, "syndicate")
 give_weapon(d, "w1_tap")
@@ -21,7 +20,6 @@ mission_exec([[
 F.start = function()
   C.bot_on()
   C.bot_brawl(1)
-  C.bot_disarm(1)
   C.bot_fight(300)
 end
 ]])

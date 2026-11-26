@@ -10,7 +10,6 @@ local fighters = {
     stock = "C.bot_on() C.bot_fight(%d)",
     tactics = "C.bot_on() C.bot_tactics(1) C.bot_fight(%d)",
     brawl = "C.bot_on() C.bot_brawl(1) C.bot_fight(%d)",
-    disarm = "C.bot_on() C.bot_brawl(1) C.bot_disarm(1) C.bot_fight(%d)",
 }
 local name = os.getenv("FIGHTER") or "stock"
 local route = assert(fighters[name], "FIGHTER: " .. name .. "?")

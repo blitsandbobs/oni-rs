@@ -48,17 +48,6 @@ pub(super) fn dispatch(
             }
             nil()
         }
-        // `bot_disarm [0|1]`: brawling, she goes for guns (default on;
-        // `bot/brawl/`): keeps to a gunman till his gun is gone, and takes
-        // it with a disarm throw (stopping a run to stand for it). She
-        // can't shoot yet, so the gun is only kept from him.
-        "bot_disarm" => {
-            let on = float(a(0)).is_none_or(|x| x != 0.0);
-            if let Some(b) = host.world().bot.as_mut() {
-                b.disarm = on;
-            }
-            nil()
-        }
         // `bot_off`: the bot lets her go.
         "bot_off" => {
             let world = host.world();

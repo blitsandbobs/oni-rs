@@ -1,0 +1,37 @@
+# 2026-11-26: brawl with guns out of play — rush a gunman in sight rolling aside from his aim, pick up a loose gun, punish one going for it, disarm only when in reach; vs going for guns (bot_disarm). 50 seeds, reserve included.
+# python3 arena/arena.py --compare brawl disarm --seeds 50 --reserve  (the disarm fighter, bot_disarm, since removed)
+# Training gun arenas (gunman_far, gunman_1v1, crates_gunner), 150 seeds: before 2.184; guard+grab 2.182;
+# rolling aside when aimed (+guard) 2.333, (+grab) 2.356, (+both) 2.350, (+opportunistic disarm) 2.350.
+# Timed crouch presses (every 16/24/32/40 ticks) 2.23/2.35/2.16/2.23: chance, not a mechanism. Rolling on and on: 2.159.
+# Before (brawl, a645a36..c8f8a54): gunman_far 1.34, crates_gunner 2.38, gunman_1v1 2.75, yard_mixed 2.64, yard_elites 0.63.
+arena               fighter      won  lost    hp  secs floor gun s disarm  score
+warehouse_1v1       brawl       100%    0%   97%   8.9  23.1   0.0   0.00   2.97
+warehouse_1v1       disarm      100%    0%   97%   8.9  23.1   0.0   0.00   2.97
+warehouse_1v3       brawl       100%    0%   63%  27.9  30.4   0.0   0.00   2.63
+warehouse_1v3       disarm      100%    0%   63%  27.9  30.4   0.0   0.00   2.63
+crates_1v2          brawl       100%    0%   79%  17.3  31.3   0.0   0.00   2.79
+crates_1v2          disarm      100%    0%   79%  17.3  31.3   0.0   0.00   2.79
+crates_gunner       brawl        98%    2%   56%  24.9  27.7   8.4   0.00   2.54
+crates_gunner       disarm      100%    0%   58%  24.3  22.5   5.2   0.00   2.58
+plaza_ninja         brawl       100%    0%   92%  15.2  25.8   0.0   0.00   2.92
+plaza_ninja         disarm      100%    0%   92%  15.2  25.8   0.0   0.00   2.92
+plaza_1v4           brawl       100%    0%   66%  26.0  36.8   0.0   0.00   2.66
+plaza_1v4           disarm      100%    0%   66%  26.0  36.8   0.0   0.00   2.66
+hall_elite          brawl        94%    6%   60%  32.0  44.5   0.0   0.00   2.52
+hall_elite          disarm       94%    6%   60%  32.0  44.5   0.0   0.00   2.52
+hall_1v5            brawl        94%    6%   34%  38.9  35.3   0.0   0.00   2.27
+hall_1v5            disarm       94%    6%   34%  38.9  35.3   0.0   0.00   2.27
+gunman_1v1          brawl       100%    0%   86%   5.7  15.3   2.9   0.00   2.86
+gunman_1v1          disarm      100%    0%   86%   5.7  15.3   2.9   0.00   2.86
+gunman_far          brawl        72%   28%   17%  44.1  51.7  11.9   0.00   1.80
+gunman_far          disarm       46%   54%   10%  41.2  42.0   9.2   0.00   1.37
+atrium_red          brawl        98%    2%   59%  26.7  29.6   0.0   0.00   2.57
+atrium_red          disarm       98%    2%   59%  26.7  29.6   0.0   0.00   2.57
+factory_ninja_pack  brawl        90%    8%   31%  40.3  39.2   0.0   0.00   2.20
+factory_ninja_pack  disarm       90%    8%   31%  40.3  39.2   0.0   0.00   2.20
+yard_elites         brawl         6%   54%    1%  49.4  41.2  11.4   0.00   0.69
+yard_elites         disarm        6%   48%    3%  51.1  42.7  11.0   0.00   0.68
+yard_mixed          brawl       100%    0%   76%  24.7  36.4   7.9   0.00   2.76
+yard_mixed          disarm      100%    0%   74%  27.2  33.6   7.8   0.00   2.74
+brawl: mean score 2.442
+disarm: mean score 2.412

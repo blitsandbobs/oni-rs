@@ -1,9 +1,8 @@
 //! Her own hand-to-hand fighting, in place of the melee AI (`bot_brawl`):
 //! each tick she
 //!
-//! 0. going for guns (`bot_disarm`), takes the gun from an armed foe when
-//!    a standing punch or kick of hers would become a disarm throw now
-//!    (stopping a run for it, and running right in on him to get there);
+//! 0. takes the gun from an armed foe when a standing punch or kick of
+//!    hers would become a disarm throw now (stopping a run for it);
 //! 1. defends against the first foe's blow that would land on her (blocks
 //!    it, crouching for a low one; rolls back from one that can't be
 //!    blocked), unless a blow of hers lands first;
@@ -14,7 +13,11 @@
 //!    or punch in the air, judged as any blow; with none that lands, she
 //!    flips over a foe set to block her, to come down behind its guard,
 //!    where her back blows land);
-//! 4. else closes in, facing it (standing, she blocks by herself).
+//! 4. else closes in, facing it (standing, she blocks by herself); on a
+//!    gunman, rolling aside when his gun is ready and aimed at her.
+//!
+//! Her tactics (`tactics.rs`) choose the foe; a loose gun she picks up,
+//! and one going for it is the foe (`guns.rs`).
 //!
 //! What lands is judged as the melee AI judges its own (`strikes.rs`).
 
@@ -39,8 +42,9 @@ const QUEUE: u16 = 8;
 const WATCH: f32 = 40.0;
 /// Nearer than this she stands her ground rather than run in.
 const STAND: f32 = 12.0;
-/// An armed foe she runs right in on, for a disarm (nearer than `STAND`).
-const STAND_ARMED: f32 = 5.0;
+/// A gunman aimed this near at her (radians), his gun ready, she rolls
+/// aside.
+const AIMED: f32 = 0.2;
 /// An armed foe this near she sets about disarming.
 const DISARM_NEAR: f32 = 24.0;
 /// A disarm is worth starting with a foe's blow this many ticks off.
@@ -72,12 +76,7 @@ pub(super) fn decide(w: &World, foe: usize) -> Output {
         None
     };
     let face = Some(yaw_toward(me.feet, them.feet));
-    let disarming = w.bot.as_ref().is_some_and(|b| b.disarm);
-    let take = if free && disarming {
-        disarm(w, &me, foe)
-    } else {
-        None
-    };
+    let take = if free { disarm(w, &me, foe) } else { None };
     let threat = threat(w, &me, &env);
     if let Some((held, pressed)) = take {
         if threat.is_none_or(|(_, b)| b.ticks >= DISARM_FIRST) {
@@ -95,7 +94,6 @@ pub(super) fn decide(w: &World, foe: usize) -> Output {
             return defend(&me, at, blow);
         }
     }
-    let armed = disarming && w.fighters[foe].hand.is_some();
     let mut out = Output {
         face,
         ..Default::default()
@@ -119,7 +117,9 @@ pub(super) fn decide(w: &World, foe: usize) -> Output {
         out.pressed = k::JUMP;
     } else if MeleeState::from_anim_state(mo.state) == MeleeState::Prone {
         out.pressed = k::FORWARD; // up
-    } else if me.feet.distance(them.feet) > if armed { STAND_ARMED } else { STAND } {
+    } else if w.fighters[foe].hand.is_some() && me.feet.distance(them.feet) > JUMP_FAR {
+        (out.held, out.pressed) = dodge(w, foe);
+    } else if me.feet.distance(them.feet) > STAND {
         out.held = k::FORWARD;
     }
     out
@@ -151,6 +151,25 @@ fn disarm(w: &World, me: &View, foe: usize) -> Option<(u32, u32)> {
         Some(key) if standing => Some((k::FORWARD, key)),
         Some(_) => Some((0, 0)),
         None => None,
+    }
+}
+
+/// Her keys running at a gunman: on, and aside in a roll when his gun is
+/// ready and aimed at her (the side changing every second).
+fn dodge(w: &World, foe: usize) -> (u32, u32) {
+    let g = &w.fighters[foe];
+    let ready = g.hand.is_some_and(|i| w.armory.weapons[i].chamber == 0);
+    let to_her = yaw_toward(g.feet(), w.fighters[PLAYER].feet());
+    let aimed = crate::angle::wrap_pi(to_her - g.facing.aim()).abs() < AIMED;
+    if ready && aimed {
+        let side = if (w.now / 60) % 2 == 0 {
+            k::STEP_LEFT
+        } else {
+            k::STEP_RIGHT
+        };
+        (side, k::CROUCH)
+    } else {
+        (k::FORWARD, 0)
     }
 }
 

@@ -106,10 +106,19 @@ pub fn foes_within(w: &World, radius: f32) -> bool {
 /// with the sharpest melee AI.
 pub(super) fn fight(w: &mut World, bot: &mut Bot, foe: usize) {
     let d = w.fighters[foe].feet().distance(w.fighters[PLAYER].feet());
-    let hand = match bot.fighting {
-        Some((f, true)) if f == foe => d <= APART,
-        _ => d <= CLOSE,
-    };
+    // (Brawling, she rushes a gunman in sight in the open, by her own
+    // judgement: dodging.)
+    let rush = bot.brawl
+        && armed(w, foe)
+        && w.quads.sees(
+            w.fighters[PLAYER].sight_points().head,
+            w.fighters[foe].sight_points().head,
+        );
+    let hand = rush
+        || match bot.fighting {
+            Some((f, true)) if f == foe => d <= APART,
+            _ => d <= CLOSE,
+        };
     if bot.fighting.map(|(f, _)| f) != Some(foe) {
         bot.switched = w.now;
     }

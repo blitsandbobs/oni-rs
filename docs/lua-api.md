@@ -451,7 +451,6 @@ are logged once and do nothing.
 | `bot_on` | `bot_on`: the bot plays her from now on: walks where the route says and fights whoever comes at her (the melee AI, its reflexes at their best). |
 | `bot_tactics` | `bot_tactics [0\|1]`: her tactics choose whom she fights among several (default on; `bot/tactics.rs`): the foe about to hit her, a standing one while hers is down; else she keeps to one foe. |
 | `bot_brawl` | `bot_brawl [0\|1]`: she fights hand to hand by her own judgement (default on; `bot/brawl/`): blocks the blow about to land, else strikes with the best blow of hers that would land — at a foe on the floor too — else closes in. Her tactics choose the foe. |
-| `bot_disarm` | `bot_disarm [0\|1]`: brawling, she goes for guns (default on; `bot/brawl/`): keeps to a gunman till his gun is gone, and takes it with a disarm throw (stopping a run to stand for it). She can't shoot yet, so the gun is only kept from him. |
 | `bot_off` | `bot_off`: the bot lets her go. |
 | `bot_start` | `bot_start x y z`: where a route's stage begins (its save point's place): she is put there if she is more than 50 from it (no save was restored). |
 | `bot_goto` | `bot_goto x y z [near]` / `bot_goto flag [near]`: waits while the bot takes her to the point or flag (within `near`, default 8), fighting on the way. |

@@ -93,6 +93,16 @@ level = "01"
 at = [-671, -21, 0]
 foes = [{ class = "thug_wh_2", at = [0, 80], gun = "w1_tap" }]
 
+[gunman_far]
+about = "level 1, the open warehouse floor: an elite with a pistol far off, two strikers close"
+level = "01"
+at = [-671, -21, 0]
+foes = [
+  { class = "elite_easy_2", at = [0, 150], gun = "w1_tap" },
+  { class = "striker_med_1", at = [-35, 40] },
+  { class = "striker_med_2", at = [35, 40] },
+]
+
 # ---- in reserve ---------------------------------------------------------
 
 [atrium_red]

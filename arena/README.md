@@ -17,7 +17,7 @@ round with the same seed plays the same.
 - **Fighters** are named in `run.lua`: `stock` (the melee AI on one foe till
   it is gone), `tactics` (`bot_tactics`: whom she fights among several),
   `brawl` (`bot_brawl`: her own hand-to-hand judgement in place of the melee
-  AI, `src/bot/brawl/`), `disarm` (brawl going for guns, `bot_disarm`).
+  AI, `src/bot/brawl/`).
 - **Score**, 0 to 3: the share of the foes' health she took, plus 1 for a win
   and her share of health left.
 - **floor**: the damage foes took lying on the floor, a round; **gun s**:

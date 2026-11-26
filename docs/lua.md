@@ -156,7 +156,9 @@ most fights against groups that the melee AI alone loses. `bot_brawl`
 blow about to land, else strike with whichever of all her moves would land
 for the most damage a tick (a foe on the floor included, a jump kick in the
 air), else jump in from a run, flipping over a foe set to block her, else
-close in. `bot_disarm` has her go for guns: she keeps to a gunman and takes
-his gun with a disarm throw (a standing one: a running throw takes no gun).
-It doesn't pay yet: a knockdown strips the gun sooner, and she can't shoot
-what she takes.
+close in. Against guns she
+rushes a gunman in sight, rolling aside when his gun is ready and aimed at
+her, picks up a gun lying loose, makes one going for it her foe, and takes a
+gun with a disarm throw when one is in reach (a standing throw: a running
+one takes no gun). Keeping to a gunman to disarm him did worse (while she can't
+shoot what she takes, `arena/results/`).
