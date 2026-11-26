@@ -40,10 +40,9 @@ use crate::anim::types::{st, ty, var};
 use crate::world::chrphys::Env;
 use crate::world::{World, PLAYER};
 
-use std::cell::RefCell;
-use std::fs::File;
-use std::io::{LineWriter, Write};
+use std::io::Write;
 
+use super::Bot;
 use actions::Action;
 use strikes::{blows, incoming, Incoming};
 
@@ -113,13 +112,10 @@ impl Knobs {
 }
 
 /// Her decision this tick, fighting `foe`: the action she takes, as keys —
-/// and, recording, what she saw and the action, a line (`observe.rs`).
-pub(super) fn decide(
-    w: &World,
-    foe: usize,
-    knobs: &Knobs,
-    record: Option<&RefCell<LineWriter<File>>>,
-) -> Output {
+/// by her rules, or by the bot's net if it has one (`bot_net`); and,
+/// recording, what she saw and what her rules would do, a line
+/// (`observe.rs`).
+pub(super) fn decide(w: &World, foe: usize, bot: &Bot) -> Output {
     let env = Env::new(&w.quads, &w.doors.boxes);
     let nav = w.nav.as_deref();
     let me = view(&w.fighters, nav, &env, PLAYER, foe);
@@ -129,10 +125,23 @@ pub(super) fn decide(
     let left = mo.length().saturating_sub(mo.frame);
     let free = !mo.current().is_atomic(mo.frame) || left <= QUEUE;
     let blows = if free { blows(&me, &them) } else { Vec::new() };
-    let action = choose(w, foe, knobs, &me, &them, threat, &blows, free);
-    if let (Some(r), true) = (record, free) {
-        let seen = observe::observe(w, &me, &them, threat, &blows, free);
-        let mut line = action.index().to_string();
+    let seen = (free && (bot.net.is_some() || bot.record.is_some()))
+        .then(|| observe::observe(w, &me, &them, threat, &blows, free));
+    let action = match (&bot.net, &seen) {
+        (Some(net), Some(seen)) => net
+            .choose(seen, |i| i < actions::ALL.len())
+            .map_or(Action::Wait, |i| actions::ALL[i]),
+        (Some(_), None) => Action::Wait,
+        _ => choose(w, foe, &bot.knobs, &me, &them, threat, &blows, free),
+    };
+    if let (Some(r), Some(seen)) = (&bot.record, &seen) {
+        // (The label is what her rules would do — the net playing or not:
+        // where the net leads her, the rules say what was right.)
+        let rules = match bot.net {
+            Some(_) => choose(w, foe, &bot.knobs, &me, &them, threat, &blows, free),
+            None => action,
+        };
+        let mut line = rules.index().to_string();
         for x in seen {
             line.push_str(&format!(" {x:.3}"));
         }

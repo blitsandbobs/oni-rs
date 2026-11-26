@@ -34,6 +34,16 @@ round with the same seed plays the same.
   (`log_wounds`, `wounds`), which watches without changing play.
 - **--record DIR**: her brawl's choices, a file a round: a line each time
   she may act — the action's number, then what she saw (`bot_record`).
+- **net**: the fighter whose actions a net picks (`bot_net`), the file in
+  `NET`. To train one by imitation:
+
+      python3 arena/arena.py --fighter brawl --seeds 100 --first-seed 1001 --record /tmp/rec
+      NET=arena/nets/imitation.txt python3 arena/arena.py --fighter net \
+        --seeds 100 --first-seed 1101 --record /tmp/rec   # where the net leads her
+      cargo run --release -p oni-net --bin train -- /tmp/rec /tmp/net.txt
+      NET=/tmp/net.txt python3 arena/arena.py --compare brawl net --reserve --seeds 50
+
+  (Train on seeds of their own, judge on 1-50.)
 - **Reserve** arenas (`reserve = true`) are kept out of tuning and breeding:
   run them now and then to see whether what helps holds elsewhere.
 - **Results** worth keeping go in `results/`, dated.

@@ -63,9 +63,10 @@ pub(super) fn dispatch(
             nil()
         }
         // `bot_record path`: writes her brawl's choices to `path` (made
-        // afresh), a line each time she may act: the action's number
-        // (`bot/brawl/actions.rs` `ALL`) and what she saw
-        // (`bot/brawl/observe.rs`) — the examples a net learns from.
+        // afresh), a line each time she may act: the number of the action
+        // her rules take (`bot/brawl/actions.rs` `ALL`; with a net playing,
+        // the one they would) and what she saw (`bot/brawl/observe.rs`) —
+        // the examples a net learns from.
         "bot_record" => {
             let path = a(0).and_then(text).unwrap_or_default();
             let file = std::fs::File::create(&path);
@@ -75,6 +76,20 @@ pub(super) fn dispatch(
                 }
                 (Err(e), _) => state.warn(format!("bot_record: {path}: {e}")),
                 _ => state.warn("bot_record: no bot (bot_on first)".into()),
+            }
+            nil()
+        }
+        // `bot_net path`: a net (`oni-net`, trained on `bot_record`s) picks
+        // her brawl's actions from what she sees, in place of its rules.
+        "bot_net" => {
+            let path = a(0).and_then(text).unwrap_or_default();
+            match (
+                oni_net::Net::load(std::path::Path::new(&path)),
+                host.world().bot.as_mut(),
+            ) {
+                (Ok(net), Some(b)) => b.net = Some(std::rc::Rc::new(net)),
+                (Err(e), _) => state.warn(format!("bot_net: {e}")),
+                _ => state.warn("bot_net: no bot (bot_on first)".into()),
             }
             nil()
         }

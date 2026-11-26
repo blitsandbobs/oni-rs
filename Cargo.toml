@@ -13,6 +13,7 @@ members = [
     "crates/oni-config",
     "crates/oni-schema",
     "crates/oni-convert",
+    "crates/oni-net",
     "crates/oni",
 ]
 

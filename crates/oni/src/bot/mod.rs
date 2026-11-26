@@ -73,6 +73,9 @@ pub struct Bot {
     /// Where her brawl's choices are written, if anywhere (`bot_record`):
     /// what she saw and what she did, a line a decision.
     pub record: Option<std::cell::RefCell<std::io::LineWriter<std::fs::File>>>,
+    /// A net that picks her brawl's actions in place of its rules
+    /// (`bot_net`).
+    pub net: Option<Rc<oni_net::Net>>,
     /// Its melee AI's profile: her class's, its reflexes at their best.
     profile: Option<Rc<Profile>>,
     /// Her headway (`walk.rs`).
@@ -98,6 +101,7 @@ impl Bot {
             brawl: false,
             knobs: brawl::Knobs::default(),
             record: None,
+            net: None,
             profile: None,
             progress: walk::Progress::default(),
             items: items::Items::default(),
@@ -230,7 +234,7 @@ pub fn decide(w: &World, decisions: &mut [Option<crate::ai::melee::brain::Output
         // rolling the game's random picks: the foes play as they would
         // without her judging them.)
         let streams: Vec<u32> = w.fighters.iter().map(|f| f.motion.coll.stream()).collect();
-        let out = brawl::decide(w, foe, &bot.knobs, bot.record.as_ref());
+        let out = brawl::decide(w, foe, bot);
         for (f, s) in w.fighters.iter().zip(streams) {
             f.motion.coll.seed(s);
         }

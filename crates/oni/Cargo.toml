@@ -8,6 +8,7 @@ description = "The Oni engine and game: plays the converted asset tree (simulati
 
 [dependencies]
 oni-config = { path = "../oni-config" }
+oni-net = { path = "../oni-net" }
 wgpu = "27"
 winit = "0.30"
 glam = "0.30"

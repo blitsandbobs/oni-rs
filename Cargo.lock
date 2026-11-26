@@ -1753,6 +1753,7 @@ dependencies = [
  "oni-config",
  "oni-convert",
  "oni-geom",
+ "oni-net",
  "oni-schema",
  "open",
  "png",
@@ -1814,6 +1815,10 @@ dependencies = [
  "oni-bytes",
  "oni-dat",
 ]
+
+[[package]]
+name = "oni-net"
+version = "0.5.0"
 
 [[package]]
 name = "oni-schema"

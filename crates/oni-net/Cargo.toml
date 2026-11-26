@@ -1,0 +1,9 @@
+[package]
+name = "oni-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A small feed-forward net: the playthrough bot's fighter (inference), and its training by imitation"
+
+[lints.rust]
+unsafe_code = "forbid"

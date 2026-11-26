@@ -1,0 +1,20 @@
+# 2026-11-26: a net trained by imitation of the brawl (crates/oni-net, arena/nets/imitation.txt)
+# 87 -> 64 -> 64 -> 28, ReLU; trained on seeds 1001-1100 (the brawl, 335k decisions) and 1101-1200
+# (net1 playing, the rules labelling: 609k in all); 98.9% of held-back decisions as the rules
+# judged on seeds 1-50, all arenas: brawl 2.526; net1 (brawl's rounds only) 2.507; net2 2.538
+
+warehouse_1v1         2.96 ->  2.96  (-0.01)   won 100% -> 100%
+warehouse_1v3         2.74 ->  2.75  (+0.01)   won 100% -> 100%
+crates_1v2            2.81 ->  2.82  (+0.01)   won 100% -> 100%
+crates_gunner         2.66 ->  2.65  (-0.01)   won 100% -> 100%
+plaza_ninja           2.91 ->  2.92  (+0.00)   won 100% -> 100%
+plaza_1v4             2.73 ->  2.76  (+0.02)   won 100% -> 100%
+hall_elite            2.63 ->  2.64  (+0.01)   won 100% -> 100%
+hall_1v5              2.46 ->  2.46  (-0.00)   won 100% -> 100%
+gunman_1v1            2.86 ->  2.86  (+0.00)   won 100% -> 100%
+gunman_far            2.20 ->  2.21  (+0.01)   won  92% ->  92%
+atrium_red            2.49 ->  2.52  (+0.03)   won  98% ->  98%
+factory_ninja_pack    2.24 ->  2.25  (+0.02)   won  88% ->  92%
+yard_elites           0.88 ->  0.97  (+0.09)   won   8% ->  16%
+yard_mixed            2.78 ->  2.77  (-0.02)   won 100% -> 100%
+mean                 2.526 -> 2.538

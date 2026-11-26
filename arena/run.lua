@@ -10,6 +10,8 @@ local fighters = {
     stock = "C.bot_on() C.bot_fight(%d)",
     tactics = "C.bot_on() C.bot_tactics(1) C.bot_fight(%d)",
     brawl = "C.bot_on() C.bot_brawl(1) C.bot_fight(%d)",
+    -- (NET: the net's file, `bot_net`.)
+    net = "C.bot_on() C.bot_brawl(1) C.bot_net(" .. string.format("%q", os.getenv("NET") or "") .. ") C.bot_fight(%d)",
 }
 -- (A fighter's knobs follow its name: "brawl+mode=2+quick=99" sets her
 -- brawl's tunables, `bot_knob`.)

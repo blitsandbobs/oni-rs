@@ -178,4 +178,12 @@ plays as well as it did by keys (arena mean 2.525 → 2.526). What she sees,
 as 87 numbers (`observe.rs`: herself, the blow coming, which of her blows
 land and how soon, her foe, two others, the floor round her), and the action
 she took are written a line a decision by `bot_record path`
-(`arena.py --record DIR`): the examples a net first learns from.
+(`arena.py --record DIR`): the examples a net first learns from — labelled
+with what her rules would do, the net playing or not.
+
+`bot_net path` has a net (`crates/oni-net`: a small feed-forward net, ReLU,
+saved as text) pick her actions from what she sees, in place of the rules.
+`arena/nets/imitation.txt` was trained to fight as the brawl does (`train`,
+on 2,000 recorded arena rounds, the second half with the net playing and
+the rules labelling) and does: arena mean 2.538 against the brawl's 2.526 —
+the start for breeding.
