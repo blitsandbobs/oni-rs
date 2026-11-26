@@ -3,3 +3,4 @@
 # want reproducible builds for a preservation tool.
 # Original game data, source, tools and converter output live in ../original and
 # ../generated (gitignored at the repo root).
+__pycache__/
