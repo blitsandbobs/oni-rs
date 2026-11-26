@@ -1,0 +1,17 @@
+# 2026-11-26: brawl with the jump-in and the jump flip, 50 seeds, reserve included
+# python3 arena/arena.py --fighter brawl --seeds 50 --reserve
+# mean score 2.413 → 2.432 (no jumps: 2.413; flipping over any foe ahead: 2.429; over a foe set to block: 2.432)
+arena               fighter      won  lost    hp  secs floor  score
+warehouse_1v1       brawl       100%    0%   97%   8.9  23.1   2.97
+warehouse_1v3       brawl       100%    0%   63%  27.9  30.4   2.63
+crates_1v2          brawl       100%    0%   79%  17.3  31.3   2.79
+crates_gunner       brawl        98%    2%   40%  24.3  31.8   2.38
+plaza_ninja         brawl       100%    0%   92%  15.2  25.8   2.92
+plaza_1v4           brawl       100%    0%   66%  26.0  36.8   2.66
+hall_elite          brawl        94%    6%   60%  32.0  44.5   2.52
+hall_1v5            brawl        94%    6%   34%  38.9  35.3   2.27
+atrium_red          brawl        98%    2%   59%  26.7  29.6   2.57
+factory_ninja_pack  brawl        90%    8%   31%  40.3  39.2   2.20
+yard_elites         brawl         4%   60%    1%  53.1  49.2   0.63
+yard_mixed          brawl       100%    0%   64%  23.6  33.6   2.64
+brawl: mean score 2.432

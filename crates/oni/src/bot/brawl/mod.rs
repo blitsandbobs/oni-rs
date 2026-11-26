@@ -7,7 +7,11 @@
 //! 2. else strikes with the best of her attacks that would land on her foe
 //!    now — any move she has from where she stands, a combo's next blow, a
 //!    low one at a foe on the floor — the most damage a tick;
-//! 3. else closes in, facing it (standing, she blocks by herself).
+//! 3. else, running at it from the right distance, jumps in (a jump kick
+//!    or punch in the air, judged as any blow; with none that lands, she
+//!    flips over a foe set to block her, to come down behind its guard,
+//!    where her back blows land);
+//! 4. else closes in, facing it (standing, she blocks by herself).
 //!
 //! What lands is judged as the melee AI judges its own (`strikes.rs`).
 
@@ -31,6 +35,15 @@ const QUEUE: u16 = 8;
 const WATCH: f32 = 40.0;
 /// Nearer than this she stands her ground rather than run in.
 const STAND: f32 = 12.0;
+/// Running at a foe this far off (and squarely), she jumps in.
+const JUMP_NEAR: f32 = 20.0;
+const JUMP_FAR: f32 = 32.0;
+/// How square she must face it to jump (radians).
+const JUMP_AIM: f32 = 0.35;
+/// In the air with no blow to land, she flips over a foe this far ahead
+/// (along her flight), after this many ticks aloft.
+const FLIP_AHEAD: (f32, f32) = (4.0, 26.0);
+const FLIP_AFTER: u16 = 10;
 
 /// Her decision this tick, fighting `foe`.
 pub(super) fn decide(w: &World, foe: usize) -> Output {
@@ -67,12 +80,41 @@ pub(super) fn decide(w: &World, foe: usize) -> Output {
         }
     } else if !free {
         out.face = None;
+    } else if mo.air.frames > 0 {
+        out.face = None;
+        if flip_over(&me, &them) {
+            out.pressed = k::CROUCH;
+        }
+    } else if jump_in(&me, &them) {
+        out.held = k::FORWARD;
+        out.pressed = k::JUMP;
     } else if MeleeState::from_anim_state(mo.state) == MeleeState::Prone {
         out.pressed = k::FORWARD; // up
     } else if me.feet.distance(them.feet) > STAND {
         out.held = k::FORWARD;
     }
     out
+}
+
+/// Whether she jumps at `them`: running at it, squarely, from the jumping
+/// distance.
+fn jump_in(me: &View, them: &View) -> bool {
+    let d = me.feet.distance(them.feet);
+    let off = crate::angle::wrap_pi(yaw_toward(me.feet, them.feet) - me.facing).abs();
+    MeleeState::from_anim_state(me.motion.state) == MeleeState::Running
+        && (JUMP_NEAR..=JUMP_FAR).contains(&d)
+        && off <= JUMP_AIM
+}
+
+/// Whether, aloft, she flips over `them` (to come down behind its guard):
+/// it is ahead along her flight, set to block her.
+fn flip_over(me: &View, them: &View) -> bool {
+    let rel = glam::Quat::from_rotation_y(-me.facing) * (them.feet - me.feet);
+    let blocking = them.could_block.high || them.could_block.low;
+    blocking
+        && me.motion.air.frames >= FLIP_AFTER
+        && (FLIP_AHEAD.0..=FLIP_AHEAD.1).contains(&rel.z)
+        && rel.x.abs() <= 10.0
 }
 
 /// The first blow of a foe's that would land on her, and where it comes

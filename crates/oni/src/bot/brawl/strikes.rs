@@ -6,7 +6,7 @@
 use glam::Quat;
 
 use crate::ai::melee::brain::View;
-use crate::ai::melee::geometry::{intersect, Attacker, Target};
+use crate::ai::melee::geometry::{intersect, Air, Attacker, Target};
 use crate::ai::yaw_toward;
 use crate::anim::rules::{self, Rule};
 use crate::anim::skel::Clip;
@@ -69,10 +69,21 @@ fn target_of<'a>(from: &View, facing: f32, of: &View<'a>, body_of_planning: bool
 
 /// Her attacks that would land on `foe` now: every fighting move whose
 /// keys work from her state (a combo's follow-up after its opener), aimed
-/// at it or as she faces.
+/// at it or as she faces — in the air, along her flight as she faces.
 pub fn blows(me: &View, foe: &View) -> Vec<Blow> {
     let mo = me.motion;
-    let toward = yaw_toward(me.feet, foe.feet);
+    let flying = mo.air.frames > 0;
+    let air = flying.then_some(Air {
+        velocity: mo.air.velocity,
+        gravity: mo.tuning.jump_gravity,
+        expected_ticks: 0,
+    });
+    // (No turning in the air.)
+    let toward = if flying {
+        me.facing
+    } else {
+        yaw_toward(me.feet, foe.feet)
+    };
     let mut out = Vec::new();
     for rule in rules::fighting() {
         if rule.after != ty::NONE && rule.after != mo.last_attack {
@@ -90,7 +101,7 @@ pub fn blows(me: &View, foe: &View) -> Vec<Blow> {
             let attacker = Attacker {
                 clip,
                 tick: 0,
-                air: None,
+                air,
                 sphere: SPHERE,
                 quirks: Default::default(),
             };

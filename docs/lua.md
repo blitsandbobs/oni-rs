@@ -154,4 +154,6 @@ to hit her, a standing one while hers is down — which the arenas showed wins
 most fights against groups that the melee AI alone loses. `bot_brawl`
 (`src/bot/brawl/`) replaces the melee AI with her own judgement: block the
 blow about to land, else strike with whichever of all her moves would land
-for the most damage a tick (a foe on the floor included), else close in.
+for the most damage a tick (a foe on the floor included, a jump kick in the
+air), else jump in from a run, flipping over a foe set to block her, else
+close in.
