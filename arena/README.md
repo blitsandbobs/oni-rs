@@ -58,7 +58,9 @@ round with the same seed plays the same.
   `nets/bred3.txt` is bred2 so grown and bred (~1 h): she ducks more and
   steps right now and then; running off was bred out. `nets/bred4.txt` is
   imitation2 (the rules as they judge blows now) bred whole for 60
-  generations (~3 h), no footwork yet: on fresh seeds +0.11 over bred3.
+  generations (~3 h): on fresh seeds +0.11 over bred3. Twenty more gained
+  nothing to speak of, nor footwork grown on and bred
+  (`results/2026-11-27-plateau.txt`).
 - **watch.py**: films one round to watch — the game's camera (`--far`: from
   high up), her action, health and wave as subtitles; opens the video:
 

@@ -1,0 +1,45 @@
+# 2026-11-27: bred4 bred on, then footwork grown on and bred; neither kept.
+# 1) bred4 (gen 60) bred whole 20 more generations (sigma 0.015, seeds 30000 on).
+#    gen 60 -> gen 80 on fresh seeds 651-750, all arenas, 2 waves: +0.017 (se 0.013): levelled off.
+# 2) gen 80 grown (grow.py) by StepLeft/StepRight/Evade, then only the rows of those and
+#    CrouchBlock bred 20 generations (sigma 0.14, seeds 40000 on; judged 2.547).
+#    gen 80 -> that on fresh seeds 751-850: -0.007 (se 0.009): footwork gains nothing;
+#    gunman_far a little worse, factory_ninja_pack a little better. bred4 stays the net.
+# per arena, gen 80 -> footwork:
+# warehouse_1v1         2.96 ->  2.96  (-0.00)   won 100% -> 100%
+# warehouse_1v3         2.64 ->  2.65  (+0.01)   won 100% -> 100%
+# crates_1v2            2.79 ->  2.79  (-0.01)   won 100% -> 100%
+# crates_gunner         2.49 ->  2.46  (-0.03)   won 100% ->  98%
+# plaza_ninja           2.91 ->  2.91  (+0.00)   won 100% -> 100%
+# plaza_1v4             2.67 ->  2.66  (-0.00)   won 100% -> 100%
+# hall_elite            2.58 ->  2.59  (+0.02)   won  99% ->  99%
+# hall_1v5              2.23 ->  2.18  (-0.05)   won  92% ->  89%
+# gunman_1v1            2.76 ->  2.76  (+0.00)   won 100% -> 100%
+# gunman_far            1.25 ->  1.13  (-0.11)   won  37% ->  31%
+# atrium_red            2.35 ->  2.35  (+0.00)   won  94% ->  94%
+# factory_ninja_pack    1.63 ->  1.70  (+0.07)   won  59% ->  62%
+# yard_elites           0.59 ->  0.58  (-0.01)   won   3% ->   3%
+# yard_mixed            2.64 ->  2.65  (+0.01)   won 100% -> 100%
+# mean                 2.320 -> 2.313
+# the footwork breeding:
+start: judged 2.517
+gen   0: center 2.464, variants 2.475 (best 2.529)
+gen   1: center 2.465, variants 2.430 (best 2.497)
+gen   2: center 2.524, variants 2.481 (best 2.532)
+gen   3: center 2.494, variants 2.484 (best 2.544)
+gen   4: center 2.432, variants 2.459 (best 2.496), judged 2.488
+gen   5: center 2.478, variants 2.457 (best 2.527)
+gen   6: center 2.434, variants 2.469 (best 2.524)
+gen   7: center 2.470, variants 2.469 (best 2.533)
+gen   8: center 2.472, variants 2.475 (best 2.525)
+gen   9: center 2.528, variants 2.509 (best 2.547), judged 2.539
+gen  10: center 2.497, variants 2.488 (best 2.532)
+gen  11: center 2.520, variants 2.524 (best 2.553)
+gen  12: center 2.528, variants 2.498 (best 2.543)
+gen  13: center 2.524, variants 2.514 (best 2.537)
+gen  14: center 2.527, variants 2.478 (best 2.536), judged 2.533
+gen  15: center 2.509, variants 2.506 (best 2.547)
+gen  16: center 2.529, variants 2.514 (best 2.528)
+gen  17: center 2.557, variants 2.528 (best 2.589)
+gen  18: center 2.518, variants 2.523 (best 2.574)
+gen  19: center 2.492, variants 2.509 (best 2.527), judged 2.547
