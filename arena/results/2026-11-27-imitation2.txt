@@ -1,0 +1,24 @@
+# 2026-11-27: imitation2: a net trained by imitation of the brawl as it judges blows now
+# (f301b0e: the facing she will strike with, every foe near): 87 -> 64 -> 64 -> 28, trained on
+# seeds 1001-1100 (the brawl, 373k decisions) and 1101-1200 (a first net playing, the rules
+# labelling: 742k in all); 98.7% of held-back decisions as the rules
+
+# seeds 1-50, all arenas, 2 waves: brawl -> imitation2
+warehouse_1v1         2.94 ->  2.93  (-0.01)   won 100% -> 100%
+warehouse_1v3         2.56 ->  2.51  (-0.05)   won 100% -> 100%
+crates_1v2            2.66 ->  2.67  (+0.00)   won 100% -> 100%
+crates_gunner         2.27 ->  2.29  (+0.01)   won  94% ->  98%
+plaza_ninja           2.76 ->  2.77  (+0.00)   won  98% ->  98%
+plaza_1v4             2.59 ->  2.57  (-0.01)   won 100% -> 100%
+hall_elite            2.34 ->  2.39  (+0.06)   won  94% ->  98%
+hall_1v5              1.96 ->  2.01  (+0.05)   won  78% ->  82%
+gunman_1v1            2.73 ->  2.68  (-0.06)   won 100% -> 100%
+gunman_far            0.89 ->  0.83  (-0.06)   won  16% ->  14%
+atrium_red            2.08 ->  1.96  (-0.12)   won  84% ->  74%
+factory_ninja_pack    1.26 ->  1.29  (+0.03)   won  36% ->  36%
+yard_elites           0.44 ->  0.49  (+0.05)   won   0% ->   2%
+yard_mixed            2.52 ->  2.57  (+0.04)   won  98% -> 100%
+mean                 2.144 -> 2.140
+
+# bred3 (bred on the old judging of blows) -> imitation2
+mean                 2.173 -> 2.140
