@@ -1,0 +1,87 @@
+# 2026-11-27: bred4: imitation2 (28 actions, no footwork) bred whole (breed.py, sigma 0.015),
+# 60 generations in three runs of 20, 15 rounds an arena a variant, 2 waves, seeds 30000 on;
+# judged on seeds 1-50 (bred4 = the best judged, gen 60):
+{"generation": 0, "judged": 2.36504353383459}
+{"generation": 0, "center": 2.4191992202729025, "variants": 2.3651939213797486, "best variant": 2.4261938596491217}
+{"generation": 1, "center": 2.34291917293233, "variants": 2.3566431843051356, "best variant": 2.4028268680961644}
+{"generation": 2, "center": 2.341545971410006, "variants": 2.336312290274297, "best variant": 2.4100508771929827}
+{"generation": 3, "center": 2.377414554905784, "variants": 2.349233994842876, "best variant": 2.3921766081871336}
+{"generation": 4, "center": 2.324524431448992, "variants": 2.344099038684674, "best variant": 2.3908982456140335, "judged": 2.3491844597605116}
+{"generation": 5, "center": 2.3875523809523815, "variants": 2.3743497261226425, "best variant": 2.4238734335839602}
+{"generation": 6, "center": 2.3332850588008474, "variants": 2.3501390074188317, "best variant": 2.400254051796157}
+{"generation": 7, "center": 2.383096208112875, "variants": 2.382257110867527, "best variant": 2.425340304464866}
+{"generation": 8, "center": 2.3279632924904856, "variants": 2.366891688188152, "best variant": 2.412216126855601}
+{"generation": 9, "center": 2.348378812415655, "variants": 2.3759014470828066, "best variant": 2.4164789473684207, "judged": 2.396862353104987}
+{"generation": 10, "center": 2.3867867585630735, "variants": 2.3731220192575453, "best variant": 2.418084210526315}
+{"generation": 11, "center": 2.3523730512177883, "variants": 2.3506015029226375, "best variant": 2.394099122807017}
+{"generation": 12, "center": 2.282922268634549, "variants": 2.351503383302451, "best variant": 2.389324686716793}
+{"generation": 13, "center": 2.380369298245613, "variants": 2.4015200300876836, "best variant": 2.431594129554656}
+{"generation": 14, "center": 2.390043692564745, "variants": 2.3532855100268475, "best variant": 2.4309676691729307, "judged": 2.4012641420859833}
+{"generation": 15, "center": 2.412177192982456, "variants": 2.410185265927015, "best variant": 2.444323846653669}
+{"generation": 16, "center": 2.3604391395154547, "variants": 2.3715977415716996, "best variant": 2.4336330827067667}
+{"generation": 17, "center": 2.380368161143599, "variants": 2.4101872375695286, "best variant": 2.467725981620718}
+{"generation": 18, "center": 2.342819404636948, "variants": 2.388473198822376, "best variant": 2.4155776524644943}
+{"generation": 19, "center": 2.3289258771929817, "variants": 2.3702369322299695, "best variant": 2.410674644945697, "judged": 2.4119673127262593}
+{"generation": 20, "center": 2.401726180836707, "variants": 2.397058434815671, "best variant": 2.443335964912278}
+{"generation": 21, "center": 2.41527543859649, "variants": 2.403958517487629, "best variant": 2.452489181286548}
+{"generation": 22, "center": 2.3698805396682596, "variants": 2.4064004778684605, "best variant": 2.461466666666666}
+{"generation": 23, "center": 2.4432456558061815, "variants": 2.411167051888982, "best variant": 2.4363175438596505}
+{"generation": 24, "center": 2.3955403926482868, "variants": 2.422931284050582, "best variant": 2.4781491228070163, "judged": 2.433406796157058}
+{"generation": 25, "center": 2.4091000000000005, "variants": 2.414430227935847, "best variant": 2.452810526315788}
+{"generation": 26, "center": 2.4803298245614025, "variants": 2.4250290677503945, "best variant": 2.469623684210527}
+{"generation": 27, "center": 2.413828237259819, "variants": 2.4190719784682506, "best variant": 2.4686929824561394}
+{"generation": 28, "center": 2.410207894736842, "variants": 2.418196572795503, "best variant": 2.4700210526315773}
+{"generation": 29, "center": 2.463363157894736, "variants": 2.4307675975015886, "best variant": 2.4925508771929827, "judged": 2.4186637997772213}
+{"generation": 30, "center": 2.414568003341688, "variants": 2.4425313947707585, "best variant": 2.4928298245614022}
+{"generation": 31, "center": 2.4241062078272604, "variants": 2.4241429209374936, "best variant": 2.4863754385964922}
+{"generation": 32, "center": 2.4320426575698506, "variants": 2.4480633389028124, "best variant": 2.508153508771929}
+{"generation": 33, "center": 2.4066512531328317, "variants": 2.4237055076928433, "best variant": 2.4689035087719287}
+{"generation": 34, "center": 2.4474376775271494, "variants": 2.4351023984908853, "best variant": 2.4735728070175425, "judged": 2.4655139473684193}
+{"generation": 35, "center": 2.4452219298245605, "variants": 2.4331321697227404, "best variant": 2.4589579365079373}
+{"generation": 36, "center": 2.4491078947368408, "variants": 2.428185899890395, "best variant": 2.4651596908939015}
+{"generation": 37, "center": 2.4657789473684213, "variants": 2.4422927364708067, "best variant": 2.470426315789474}
+{"generation": 38, "center": 2.4712640350877186, "variants": 2.435939229729416, "best variant": 2.4676248538011696}
+{"generation": 39, "center": 2.449328070175439, "variants": 2.437819876079087, "best variant": 2.472649122807018, "judged": 2.478652994987469}
+{"generation": 40, "center": 2.448493859649125, "variants": 2.4084758748723663, "best variant": 2.457352548036759}
+{"generation": 41, "center": 2.465440350877194, "variants": 2.447053124308278, "best variant": 2.498040610786225}
+{"generation": 42, "center": 2.495149122807017, "variants": 2.459799907643932, "best variant": 2.520925081221573}
+{"generation": 43, "center": 2.447059649122808, "variants": 2.4524156277780453, "best variant": 2.494790350877192}
+{"generation": 44, "center": 2.4811149122807015, "variants": 2.4712339468909104, "best variant": 2.520479281537177, "judged": 2.4561106641604047}
+{"generation": 45, "center": 2.41389870045484, "variants": 2.449010326341138, "best variant": 2.5183807017543858}
+{"generation": 46, "center": 2.4654730994152056, "variants": 2.470102621203114, "best variant": 2.4988078947368413}
+{"generation": 47, "center": 2.4882280701754382, "variants": 2.466361412356122, "best variant": 2.515833333333333}
+{"generation": 48, "center": 2.450895191682912, "variants": 2.457785843950153, "best variant": 2.4979421052631583}
+{"generation": 49, "center": 2.476679824561404, "variants": 2.4500348860041843, "best variant": 2.5129368421052627, "judged": 2.489286445279863}
+{"generation": 50, "center": 2.4333731219073327, "variants": 2.466358352768496, "best variant": 2.5088912280701763}
+{"generation": 51, "center": 2.4871078947368432, "variants": 2.45926468677927, "best variant": 2.503508771929827}
+{"generation": 52, "center": 2.4687188062749463, "variants": 2.4665078239580427, "best variant": 2.5187403508771933}
+{"generation": 53, "center": 2.493728863826233, "variants": 2.4757934385688225, "best variant": 2.508939933166249}
+{"generation": 54, "center": 2.448243859649123, "variants": 2.46501211930735, "best variant": 2.4993929824561416, "judged": 2.4698391555812607}
+{"generation": 55, "center": 2.4979789473684217, "variants": 2.493131436374501, "best variant": 2.5413228070175444}
+{"generation": 56, "center": 2.428372904483432, "variants": 2.4764231948505526, "best variant": 2.5124286224821324}
+{"generation": 57, "center": 2.470967543859649, "variants": 2.476704278926483, "best variant": 2.5226315789473697}
+{"generation": 58, "center": 2.5157833333333346, "variants": 2.4652831506963633, "best variant": 2.5106298245614025}
+{"generation": 59, "center": 2.4867368421052625, "variants": 2.500000752459853, "best variant": 2.5456001670843795, "judged": 2.5082020077972706}
+
+# fresh seeds, all arenas, 2 waves, 1,400 rounds each; paired difference, standard error:
+#   351-450: imitation2 2.101, gen 20 2.176, bred3 2.184 (bred3 -> gen 20 -0.008, se 0.015)
+#   451-550: bred3 2.206, gen 40 2.234 (+0.028, se 0.015)
+#   551-650: bred3 2.175, gen 40 2.226, gen 60 2.284 (bred3 -> gen 60 +0.109, se 0.015;
+#            gen 40 -> gen 60 +0.058, se 0.014)
+
+# fresh seeds 551-650: bred3 -> bred4
+warehouse_1v1         2.92 ->  2.95  (+0.03)   won 100% -> 100%
+warehouse_1v3         2.56 ->  2.63  (+0.06)   won  99% -> 100%
+crates_1v2            2.73 ->  2.79  (+0.06)   won 100% -> 100%
+crates_gunner         2.31 ->  2.45  (+0.14)   won  93% ->  98%
+plaza_ninja           2.84 ->  2.90  (+0.06)   won 100% -> 100%
+plaza_1v4             2.59 ->  2.61  (+0.02)   won 100% ->  98%
+hall_elite            2.46 ->  2.49  (+0.04)   won  99% ->  97%
+hall_1v5              1.97 ->  2.14  (+0.16)   won  78% ->  89%
+gunman_1v1            2.71 ->  2.77  (+0.06)   won 100% -> 100%
+gunman_far            0.92 ->  1.12  (+0.20)   won  19% ->  30%
+atrium_red            1.96 ->  2.25  (+0.29)   won  74% ->  87%
+factory_ninja_pack    1.39 ->  1.71  (+0.32)   won  44% ->  63%
+yard_elites           0.55 ->  0.56  (+0.01)   won   1% ->   2%
+yard_mixed            2.54 ->  2.62  (+0.08)   won 100% -> 100%
+mean                 2.175 -> 2.284

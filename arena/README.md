@@ -56,11 +56,13 @@ round with the same seed plays the same.
   (its bias set from recorded decisions), for `breed.py --rows` to breed a
   use for: only those rows nudged, a few hundred numbers.
   `nets/bred3.txt` is bred2 so grown and bred (~1 h): she ducks more and
-  steps right now and then; running off was bred out.
+  steps right now and then; running off was bred out. `nets/bred4.txt` is
+  imitation2 (the rules as they judge blows now) bred whole for 60
+  generations (~3 h), no footwork yet: on fresh seeds +0.11 over bred3.
 - **watch.py**: films one round to watch — the game's camera (`--far`: from
   high up), her action, health and wave as subtitles; opens the video:
 
-      python3 arena/watch.py hall_1v5 --seed 3            # the net (bred3)
+      python3 arena/watch.py hall_1v5 --seed 3            # the net (bred4)
       python3 arena/watch.py yard_elites --fighter brawl --speed 0.5 --far
 
 - **Reserve** arenas (`reserve = true`) are kept out of tuning and breeding:
