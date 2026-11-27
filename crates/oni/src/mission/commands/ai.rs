@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ai::goals::MoveMode;
+use crate::ai::perception::Alert;
 use crate::ai::Brain;
 
 pub(super) fn dispatch(
@@ -99,7 +100,14 @@ pub(super) fn dispatch(
             if let (Some(id), Some(mode)) = (fighter(host, a(0)), a(1).and_then(text)) {
                 let mode = MoveMode::from_script(&mode);
                 match host.world().fighters[id].ai.brain.as_mut() {
-                    Some(Brain::Agent(ag)) => ag.mode = mode,
+                    Some(Brain::Agent(ag)) => {
+                        // (At once, as `AI2rMovement_ChangeMovementMode`
+                        // tells the movement state: a passive AI too.)
+                        ag.mode = mode;
+                        if mode != MoveMode::ByAlert {
+                            ag.pace = mode.pace(Alert::Lull, false);
+                        }
+                    }
                     Some(Brain::Steer(s)) => s.mode = mode,
                     _ if id == PLAYER => state.warn(
                         "ai2_setmovementmode: cannot move the player without ai2_takecontrol 1"

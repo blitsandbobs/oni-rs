@@ -539,6 +539,9 @@ pub struct Agent {
     modifiers: Vec<Way>,
     modifier_avoid: Option<f32>,
     modifier_pace: Pace,
+    /// The pace its mode gave when its goals last ran (an AI made passive
+    /// keeps it; `ai2_setmovementmode` sets it anew).
+    pub pace: Pace,
     dest: Option<Dest>,
     look: Look,
     glance: Option<Glance>,
@@ -630,6 +633,7 @@ impl Agent {
             modifiers: Vec::new(),
             modifier_avoid: None,
             modifier_pace: Pace::Run,
+            pace: Pace::Walk,
             dest: None,
             look: Look::None,
             glance: None,
@@ -1160,6 +1164,7 @@ impl Agent {
         let hurry =
             matches!(&self.goal, Goal::Pursuit(p) if p.mode == PursuitMode::GoTo && p.running);
         let pace = self.mode.pace(cx.perception.alert, hurry);
+        self.pace = pace;
         if let Some(n) = self.nav.as_mut() {
             n.set_pace(pace);
         }
@@ -1185,6 +1190,13 @@ impl Agent {
             .as_ref()
             .is_some_and(|n| matches!(n.state, NavState::Following | NavState::Planning));
         if o.direction == Direction::Stopped && !walking {
+            // Standing, a creeping AI still holds crouch (`AI2rExecutor_Update`
+            // adds its mode's key whichever way it moves). (Walk's key, held
+            // standing, isn't: a melee fight overrides the keys there, and
+            // ours presses on top.)
+            if self.pace == Pace::Creep {
+                o.pace = Pace::Creep;
+            }
             let arrived_facing = self.dest.and_then(|d| d.face).filter(|_| {
                 matches!(self.nav.as_ref().map(|n| &n.state), Some(NavState::Arrived))
                     || self

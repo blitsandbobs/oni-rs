@@ -220,6 +220,10 @@ our own additions. Not affected by `--faithful`.
   or inside its turning circle (worked out from the generic turn rate and
   Konoko's speeds, not the class's), so characters don't orbit corners; the
   original slows to a walk when it would overturn.
+- A standing AI holds its movement mode's key only when creeping (it
+  crouches, `AI2rExecutor_Update`); the original holds walk's too, which
+  changes nothing standing but would, pressed with our melee AI's own keys
+  (the original's melee overrides them).
 - A dodge doesn't move a melee AI: the melee AI moves itself between its
   techniques too, where the original's dodge modifier would add on.
 - Pathfinding finds rooms by their volumes, not the octree. Doors a
