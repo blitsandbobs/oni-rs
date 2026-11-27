@@ -132,8 +132,10 @@ reserve = true
 level = "06"
 at = [456, 0, 1800]
 foes = [
-  { class = "elite_easy_1", at = [-50, 60] },
-  { class = "elite_med_1", at = [50, 60] },
+  # (At ±50 the left one, past x 405 or so, never saw her, nor she got to
+  # it: half the rounds ended in time with it untouched.)
+  { class = "elite_easy_1", at = [-30, 60] },
+  { class = "elite_med_1", at = [30, 60] },
   { class = "elite_easy_2", at = [0, 120], gun = "w1_tap" },
 ]
 
