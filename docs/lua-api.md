@@ -327,7 +327,7 @@ are logged once and do nothing.
 | Command | Description |
 |---|---|
 | `particle` | `particle tag command [event]`: sends the environmental particles tagged `tag` a command ("create", "kill", "reset", "do event", or an event name); warns on an unknown command. |
-| `sound_dialog_play`, `sound_dialog_play_block`, `sound_dialog_play_interrupt` | One dialogue voice: a line still on drops a plain play, holds a `_block` play until it is over, is cut off by `_interrupt`. Its subtitle shows for its length and a second. |
+| `sound_dialog_play`, `sound_dialog_play_block`, `sound_dialog_play_interrupt` | One dialogue voice: a line still on drops a plain play, holds a `_block` play until it is over, is cut off by `_interrupt`. Its subtitle shows for its length and a second. A `_block` with no line waits for the one on to end: `OSiDialog_Start` stalls on a line playing before it looks the name up (the scripts' "say this, then wait" — `sound_dialog_play x` then `sound_dialog_play_block`). |
 | `sound_dialog_play_pause` | (Called by a few scripts, but never an engine command: nothing.) |
 | `sound_music_start`, `sound_ambient_start` | Music and script ambients: one pool of 16 unplaced slots. |
 | `sound_music_stop`, `sound_ambient_stop` | `sound_music_stop` / `sound_ambient_stop name`: the first slot playing that sound plays out its end. |

@@ -34,9 +34,15 @@ pub(super) fn dispatch(
         // --- sound ---------------------------------
         // One dialogue voice: a line still on drops a plain play, holds a
         // `_block` play until it is over, is cut off by `_interrupt`. Its
-        // subtitle shows for its length and a second.
+        // subtitle shows for its length and a second. A `_block` with no line
+        // waits for the one on to end: `OSiDialog_Start` stalls on a line
+        // playing before it looks the name up (the scripts' "say this, then
+        // wait" — `sound_dialog_play x` then `sound_dialog_play_block`).
         "sound_dialog_play" | "sound_dialog_play_block" | "sound_dialog_play_interrupt" => {
             let Some(line) = a(0).and_then(text) else {
+                if name.ends_with("_block") && host.world().audio.dialog_playing() {
+                    return Ok(Reply::again());
+                }
                 return nil();
             };
             match host

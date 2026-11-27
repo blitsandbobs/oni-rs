@@ -34,6 +34,7 @@ F.t_fill = function() C.ui_fill_element("all", 1) end
 F.t_hide = function() C.ui_show_element("left", 0) end
 F.t_say = function() C.sound_dialog_play("c00_01_29Shinatama") end
 F.t_brain = function() C.sound_dialog_play("brain07final") end
+F.t_say_wait = function() C.sound_dialog_play("brain07final") C.sound_dialog_play_block() end
 ]])
 
 -- A message with a time: up, then gone (after its time; the last 64 ticks
@@ -147,6 +148,22 @@ local brain_gone
 for t = 1, 2400 do step(1) if #hud().subtitles == 0 then brain_gone = t break end end
 print("the brain's subtitle went after", brain_gone)
 assert(brain_gone and brain_gone >= 123 + 60 - 2, "up for the line and a second more")
+
+-- A line, then `sound_dialog_play_block` with none: the script waits for the
+-- line to end (level 10's Shinatama scene says each line so).
+local function waiting_on(fn)
+    for _, w in ipairs(mission_info().waiting or {}) do
+        if string.find(w, fn, 1, true) then return true end
+    end
+    return false
+end
+mission_call("t_say_wait")
+step(2)
+assert(dialog() and waiting_on("t_say_wait"), "the script waits on the line")
+local waited
+for t = 1, 400 do step(1) if not waiting_on("t_say_wait") then waited = t break end end
+print("the script went on after", waited)
+assert(waited and waited >= 120 and not dialog(), "and goes on once it is over")
 
 -- Scripts fill and hide parts of it.
 mission_call("t_fill")
