@@ -76,6 +76,8 @@ pub struct Bot {
     /// A net that picks her brawl's actions in place of its rules
     /// (`bot_net`).
     pub net: Option<Rc<oni_net::Net>>,
+    /// Her brawl's last action (for watching: `bot_action`).
+    pub(crate) last: std::cell::Cell<Option<brawl::actions::Action>>,
     /// Its melee AI's profile: her class's, its reflexes at their best.
     profile: Option<Rc<Profile>>,
     /// Her headway (`walk.rs`).
@@ -102,6 +104,7 @@ impl Bot {
             knobs: brawl::Knobs::default(),
             record: None,
             net: None,
+            last: std::cell::Cell::new(None),
             profile: None,
             progress: walk::Progress::default(),
             items: items::Items::default(),

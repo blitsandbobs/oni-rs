@@ -147,6 +147,9 @@ pub(super) fn decide(w: &World, foe: usize, bot: &Bot) -> Output {
         }
         let _ = writeln!(r.borrow_mut(), "{line}");
     }
+    if free {
+        bot.last.set(Some(action));
+    }
     let foe_yaw = yaw_toward(me.feet, them.feet);
     action.output(actions::Aim {
         foe: foe_yaw,

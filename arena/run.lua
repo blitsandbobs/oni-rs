@@ -119,6 +119,29 @@ local function note_wounds()
     end
 end
 
+-- (WATCH: a directory to film the round into, `arena.py --watch`: a frame
+-- every other tick, the game's camera, and a line a frame of what she was
+-- doing — her brawl's last action, her health, the wave; WATCH_FAR: from
+-- high up.)
+local watch = os.getenv("WATCH")
+local film, frame = nil, 0
+if watch then
+    film = assert(io.open(watch .. "/frames.txt", "w"))
+end
+local function shoot(t)
+    if not film or t % 2 ~= 0 then
+        return
+    end
+    frame = frame + 1
+    if os.getenv("WATCH_FAR") then
+        -- (From high up behind where she started: the whole fight.)
+        local x, y, z = pos()
+        cam(x, y + 135, z - 95, x, y, z + 20)
+    end
+    screenshot(string.format("%s/%05d.png", watch, frame), 960, 540)
+    film:write(string.format("%d %d %s %d %d\n", frame, t, bot_action() or "-", math.max(hp(0), 0), cleared + 1))
+end
+
 local outcome, t = "time", 0
 while t < A.ticks * (A.waves or 1) do
     local before = {}
@@ -128,6 +151,7 @@ while t < A.ticks * (A.waves or 1) do
     end
     step(1)
     t = t + 1
+    shoot(t)
     local a = anim_of(0)
     if a ~= last and (a:find("^KONPISthrow") or a:find("^KONRIFthrow")) and not a:find("_tgt$") then
         disarms = disarms + 1
@@ -190,6 +214,9 @@ while t < A.ticks * (A.waves or 1) do
         wave()
         held = {}
     end
+end
+if film then
+    film:close()
 end
 local n, sum = left()
 local parts = {}

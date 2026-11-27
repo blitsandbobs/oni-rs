@@ -67,6 +67,18 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
         Ok(t)
     })?;
 
+    // bot_action(): the playthrough bot's last brawl action, by name
+    // ("PunchCombo", "Block", "StepRight", …; the last she was free to
+    // choose), or nil: none yet (for watching her, `arena.py --watch`).
+    r.def("bot_action", |_, host, ()| {
+        Ok(host
+            .world
+            .bot
+            .as_ref()
+            .and_then(|b| b.last.get())
+            .map(|a| format!("{a:?}")))
+    })?;
+
     // lift(id, by, ticks): fighter `id` is lifted toward `by` as a weapon's
     // "picked up" damage does, for `ticks` (at most 60).
     r.def("lift", |_, host, (id, by, ticks): (usize, usize, u16)| {
