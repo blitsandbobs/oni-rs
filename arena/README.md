@@ -53,6 +53,8 @@ round with the same seed plays the same.
 - **grow.py**: gives a net new outputs (actions), each taken now and then
   (its bias set from recorded decisions), for `breed.py --rows` to breed a
   use for: only those rows nudged, a few hundred numbers.
+  `nets/bred3.txt` is bred2 so grown and bred (~1 h): she ducks more and
+  steps right now and then; running off was bred out.
 - **Reserve** arenas (`reserve = true`) are kept out of tuning and breeding:
   run them now and then to see whether what helps holds elsewhere.
 - **Results** worth keeping go in `results/`, dated.

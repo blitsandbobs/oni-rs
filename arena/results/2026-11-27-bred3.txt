@@ -1,0 +1,46 @@
+# 2026-11-27: bred3: bred2 grown three outputs (arena/grow.py: StepLeft, StepRight,
+# Evade, each taken ~3% of decisions), then only the last-layer rows of those and
+# CrouchBlock bred (breed.py --rows 16,28,29,30 --sigma 0.11): 20 generations,
+# 15 rounds an arena a variant, 2 waves, seeds 20000 on; judged on seeds 1-50:
+{"generation": 0, "judged": 2.3497158980785295}
+{"generation": 0, "center": 2.3855798245614026, "variants": 2.3390475953059284, "best variant": 2.40059873294347}
+{"generation": 1, "center": 2.304499749373433, "variants": 2.302432805058407, "best variant": 2.3499105263157882}
+{"generation": 2, "center": 2.3520393437296945, "variants": 2.3278908405272443, "best variant": 2.402731578947369}
+{"generation": 3, "center": 2.3732114359974, "variants": 2.3617032324177605, "best variant": 2.417067836257309}
+{"generation": 4, "center": 2.3602456140350863, "variants": 2.3588193221881264, "best variant": 2.3933309941520458, "judged": 2.3617169514062946}
+{"generation": 5, "center": 2.3786958646616534, "variants": 2.35624588439805, "best variant": 2.4103245614035087}
+{"generation": 6, "center": 2.3881597840755724, "variants": 2.383739133858952, "best variant": 2.418311403508771}
+{"generation": 7, "center": 2.348143729694606, "variants": 2.3653556587560423, "best variant": 2.420214262508122}
+{"generation": 8, "center": 2.3737395711500993, "variants": 2.3771586271813803, "best variant": 2.4206701754385977}
+{"generation": 9, "center": 2.35588206163557, "variants": 2.361742031672843, "best variant": 2.430831578947369, "judged": 2.396411543281282}
+{"generation": 10, "center": 2.427159324236517, "variants": 2.4226436337014188, "best variant": 2.482843859649123}
+{"generation": 11, "center": 2.3955532395804315, "variants": 2.384556375134774, "best variant": 2.444600877192982}
+{"generation": 12, "center": 2.348143639726095, "variants": 2.383988524864512, "best variant": 2.446801754385965}
+{"generation": 13, "center": 2.4167533416875524, "variants": 2.380594101885768, "best variant": 2.438441938178778}
+{"generation": 14, "center": 2.4175063027940227, "variants": 2.3749651908662326, "best variant": 2.406880376868094, "judged": 2.397118911166806}
+{"generation": 15, "center": 2.379162712336397, "variants": 2.350815288912273, "best variant": 2.385411988304093}
+{"generation": 16, "center": 2.3995913855150697, "variants": 2.3927420798925727, "best variant": 2.4401342105263155}
+{"generation": 17, "center": 2.3642500324886284, "variants": 2.3556580278598913, "best variant": 2.3908697705802964}
+{"generation": 18, "center": 2.3837947368421055, "variants": 2.3924901292583307, "best variant": 2.451927452891487}
+{"generation": 19, "center": 2.352992648287385, "variants": 2.3760506267895516, "best variant": 2.4112950292397652, "judged": 2.4091476051239202}
+
+# share of recorded decisions (3,000, the rules playing) each takes, grown -> bred3:
+# CrouchBlock 3.3% -> 11.9%, StepLeft 0.5% -> 0.1%, StepRight 0.9% -> 5.5%, Evade 1.1% -> 0.0%
+
+# fresh seeds 251-350, all arenas, 2 waves: bred2 -> bred3 (gen 20, judged best);
+# paired over 1,400 rounds +0.044, standard error 0.014
+warehouse_1v1         2.92 ->  2.91  (-0.01)   won 100% -> 100%
+warehouse_1v3         2.53 ->  2.55  (+0.02)   won 100% ->  99%
+crates_1v2            2.70 ->  2.72  (+0.02)   won 100% -> 100%
+crates_gunner         2.31 ->  2.37  (+0.06)   won  98% ->  98%
+plaza_ninja           2.84 ->  2.84  (+0.00)   won 100% -> 100%
+plaza_1v4             2.55 ->  2.58  (+0.03)   won  98% ->  98%
+hall_elite            2.31 ->  2.42  (+0.11)   won  90% ->  97%
+hall_1v5              1.83 ->  1.90  (+0.07)   won  70% ->  74%
+gunman_1v1            2.69 ->  2.71  (+0.01)   won  99% -> 100%
+gunman_far            0.80 ->  0.86  (+0.06)   won  12% ->  15%
+atrium_red            2.04 ->  2.12  (+0.08)   won  80% ->  82%
+factory_ninja_pack    1.25 ->  1.35  (+0.10)   won  35% ->  40%
+yard_elites           0.40 ->  0.43  (+0.03)   won   0% ->   0%
+yard_mixed            2.51 ->  2.54  (+0.03)   won  98% -> 100%
+mean                 2.121 -> 2.165
