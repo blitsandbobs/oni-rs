@@ -445,5 +445,25 @@ pub(super) fn register(r: &Reg) -> mlua::Result<()> {
             .map(|f| f.motion.name().to_string())
             .unwrap_or_default())
     })?;
+
+    // attack_of(id): fighter `id`'s current clip if it is an attack (has
+    // blows) → its name, the frame it is at and its first blow's first
+    // frame; nil otherwise.
+    r.def("attack_of", |_, host, id: usize| {
+        let swing = host.world.fighters.get(id).and_then(|f| {
+            let m = &f.motion;
+            let first = m
+                .current()
+                .attacks
+                .iter()
+                .map(|a| a.first_damage_frame)
+                .min()?;
+            Some((m.name().to_string(), m.frame, first))
+        });
+        Ok(match swing {
+            Some((name, frame, first)) => (Some(name), Some(frame), Some(first)),
+            None => (None, None, None),
+        })
+    })?;
     Ok(())
 }

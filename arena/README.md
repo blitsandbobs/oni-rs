@@ -30,7 +30,9 @@ round with the same seed plays the same.
 - **--wounds**: the damage she took, by how (blow, shot, throw, fall),
   from which side, what she was doing, and, for a blow she didn't block,
   why not (`busy`: neither still nor backing off; `facing` away; …); her
-  blows landed and blocked; and by foe. From the engine's wound log
+  blows landed and blocked; her swings (attack clips started), and the
+  share that missed (reached their blow's frame, touched no one) or were
+  cut short; and by foe. From the engine's wound log
   (`log_wounds`, `wounds`), which watches without changing play.
 - **--record DIR**: her brawl's choices, a file a round: a line each time
   she may act — the action's number, then what she saw (`bot_record`).

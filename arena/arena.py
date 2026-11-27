@@ -202,7 +202,10 @@ def wounds(rounds: list[dict]) -> str:
             out.append(row)
     out += [
         "",
-        f"{'her blows':<20}{'landed':>8}{'blocked':>8}{'dmg/hit':>8}{'throws':>8}",
+        (
+            f"{'her blows':<20}{'landed':>8}{'blocked':>8}{'dmg/hit':>8}{'throws':>8}"
+            f"{'swings':>8}{'missed':>8}{'cut':>8}"
+        ),
     ]
     for name, (n, tot) in totals.items():
         hits = tot.get("dealt:n:blow", 0)
@@ -211,6 +214,9 @@ def wounds(rounds: list[dict]) -> str:
             f"{name:<20}{hits / n:>8.1f}{blocked / n:>8.1f}"
             f"{tot.get('dealt:blow', 0) / max(hits, 1):>8.1f}"
             f"{tot.get('dealt:n:throw', 0) / n:>8.1f}"
+            f"{tot.get('swing:n', 0) / n:>8.1f}"
+            f"{tot.get('whiff:missed', 0) / max(tot.get('swing:n', 0), 1):>8.0%}"
+            f"{tot.get('whiff:cut', 0) / max(tot.get('swing:n', 0), 1):>8.0%}"
         )
     out += ["", "by foe (0: none; as in arenas.toml):"]
     for name, (_, tot) in totals.items():

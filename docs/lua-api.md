@@ -89,6 +89,7 @@ Globals a scenario (`--script file.lua`) can call. Types: `int`,
 | `hp(id: int)` | Fighter `id`'s hit points (0: no such fighter). |
 | `pos_of(id: int)` | Fighter `id`'s feet → x, y, z (0, 0, 0: no such fighter). |
 | `anim_of(id: int)` | Fighter `id`'s current clip name ("": no such fighter). |
+| `attack_of(id: int)` | fighter `id`'s current clip if it is an attack (has blows) → its name, the frame it is at and its first blow's first frame; nil otherwise. |
 
 ### The AI: orders, goals, perception, melee, pathfinding
 

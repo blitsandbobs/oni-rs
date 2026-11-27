@@ -83,6 +83,8 @@ pub struct Knobs {
     /// Among a group (another on its feet near her), she leaves a foe on
     /// the floor for one standing (1; 0: she keeps hitting it).
     pub leave: f32,
+    /// Ticks before a clip ends that her next attack may be pressed.
+    pub queue: f32,
 }
 
 impl Default for Knobs {
@@ -92,6 +94,7 @@ impl Default for Knobs {
             hand: 30.0,
             recover: 0.0,
             leave: 1.0,
+            queue: f32::from(QUEUE),
         }
     }
 }
@@ -104,6 +107,7 @@ impl Knobs {
             "hand" => &mut self.hand,
             "recover" => &mut self.recover,
             "leave" => &mut self.leave,
+            "queue" => &mut self.queue,
             _ => return false,
         };
         *knob = v;
@@ -123,8 +127,17 @@ pub(super) fn decide(w: &World, foe: usize, bot: &Bot) -> Output {
     let threat = threat(w, &me, &env);
     let mo = me.motion;
     let left = mo.length().saturating_sub(mo.frame);
-    let free = !mo.current().is_atomic(mo.frame) || left <= QUEUE;
-    let blows = if free { blows(&me, &them) } else { Vec::new() };
+    let free = !mo.current().is_atomic(mo.frame) || f32::from(left) <= bot.knobs.queue;
+    let blows = if free {
+        let turn = turn(w);
+        let mut out = blows(&me, &them, turn);
+        for j in others_near(w, &me, foe) {
+            out.extend(blows(&me, &view(&w.fighters, nav, &env, j, PLAYER), turn));
+        }
+        out
+    } else {
+        Vec::new()
+    };
     let seen = (free && (bot.net.is_some() || bot.record.is_some()))
         .then(|| observe::observe(w, &me, &them, threat, &blows, free));
     let action = match (&bot.net, &seen) {
@@ -151,8 +164,14 @@ pub(super) fn decide(w: &World, foe: usize, bot: &Bot) -> Output {
         bot.last.set(Some(action));
     }
     let foe_yaw = yaw_toward(me.feet, them.feet);
+    // (A strike that lands, on whomever: facing as it was judged.)
+    let aim = blows
+        .iter()
+        .filter(|b| Action::of_rule(&b.rule) == action)
+        .min_by_key(|b| b.ticks)
+        .map_or(foe_yaw, |b| b.aim);
     action.output(actions::Aim {
-        foe: foe_yaw,
+        foe: aim,
         threat: threat.map(|(at, _)| yaw_toward(me.feet, at)),
         away: if action.evades() {
             away(w, &me)
@@ -160,6 +179,33 @@ pub(super) fn decide(w: &World, foe: usize, bot: &Bot) -> Output {
             foe_yaw
         },
     })
+}
+
+/// The other foes on their feet within `WATCH` of her (besides her foe):
+/// her blows may land on them too.
+fn others_near(w: &World, me: &View, foe: usize) -> Vec<usize> {
+    let team = w.fighters[PLAYER].team();
+    (0..w.fighters.len())
+        .filter(|&j| j != PLAYER && j != foe)
+        .filter(|&j| {
+            let f = &w.fighters[j];
+            f.alive()
+                && f.team().regards(team) == Relation::Hostile
+                && MeleeState::from_anim_state(f.motion.state) != MeleeState::Prone
+                && f.feet().distance(me.feet) <= WATCH
+        })
+        .collect()
+}
+
+/// How far she turns in a tick (her AI's turn, `Fighter::follow`): none
+/// in a move she can't turn in.
+fn turn(w: &World) -> f32 {
+    let f = &w.fighters[PLAYER];
+    if crate::anim::decide::cannot_turn(&f.motion, false) {
+        0.0
+    } else {
+        crate::ai::MAX_TURN * f.class.class_combat.turning_nimbleness
+    }
 }
 
 /// The way off from the foes near her (each pushing her the harder the

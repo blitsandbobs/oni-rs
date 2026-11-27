@@ -189,6 +189,12 @@ impl Action {
         }
     }
 
+    /// Whether she turns for it (to her foe, a threat, the way off); else
+    /// it is done as she faces.
+    pub fn turns(self) -> bool {
+        self.keys().3 != Face::Keep
+    }
+
     /// Whether it needs the way off (`Aim::away`).
     pub fn evades(self) -> bool {
         self.keys().3 == Face::Away

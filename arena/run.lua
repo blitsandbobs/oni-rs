@@ -142,6 +142,61 @@ local function shoot(t)
     film:write(string.format("%d %d %s %d %d\n", frame, t, bot_action() or "-", math.max(hp(0), 0), cleared + 1))
 end
 
+-- (Her swings: each attack clip she starts, and whether it landed — a blow
+-- or a blow blocked on any foe — else a whiff: "swing:n", "swing:hit",
+-- "swing:blocked", "whiff:n" — "whiff:cut" before its first blow's frame,
+-- "whiff:missed" after; a whiff by her action, by how far the
+-- nearest foe stood and where.)
+local swing, swing_clip, swing_frame = nil, nil, 0
+local function nearest()
+    local mx, _, mz = pos()
+    local best, bd, bb = nil, 1e9, nil
+    for _, d in ipairs(foes) do
+        if hp(d) > 0 then
+            local x, _, z = pos_of(d)
+            local dist = math.sqrt((x - mx) ^ 2 + (z - mz) ^ 2)
+            if dist < bd then
+                local b = math.deg(math.atan(x - mx, z - mz)) - facing_of(0)
+                best, bd, bb = d, dist, (b + 180) % 360 - 180
+            end
+        end
+    end
+    return best, bd, bb
+end
+local function swing_done()
+    if not swing then
+        return
+    end
+    add("swing:n", 1)
+    if swing.hit then
+        add("swing:hit", 1)
+    elseif swing.blocked then
+        add("swing:blocked", 1)
+    else
+        add("whiff:n", 1)
+        add("whiff:" .. (swing.reached and "missed" or "cut"), 1)
+        add("whiff:act:" .. swing.action, 1)
+        local d = swing.near
+        add("whiff:near:" .. (d < 10 and "0-10" or d < 20 and "10-20" or d < 30 and "20-30" or "30+"), 1)
+        add("whiff:side:" .. side(swing.bearing), 1)
+    end
+    swing = nil
+end
+local function swings()
+    local clip, fr, first = attack_of(0)
+    if clip and (clip ~= swing_clip or fr < swing_frame) then
+        swing_done()
+        local _, d, b = nearest()
+        swing = { action = bot_action() or "-", near = d, bearing = b }
+    elseif not clip then
+        swing_done()
+    end
+    if swing and fr and fr >= first then
+        swing.reached = true
+    end
+    swing_clip, swing_frame = clip, fr or 0
+end
+
 local outcome, t = "time", 0
 while t < A.ticks * (A.waves or 1) do
     local before = {}
@@ -152,6 +207,7 @@ while t < A.ticks * (A.waves or 1) do
     step(1)
     t = t + 1
     shoot(t)
+    swings()
     local a = anim_of(0)
     if a ~= last and (a:find("^KONPISthrow") or a:find("^KONRIFthrow")) and not a:find("_tgt$") then
         disarms = disarms + 1
@@ -181,6 +237,11 @@ while t < A.ticks * (A.waves or 1) do
     for _, d in ipairs(foes) do
         for _, w in ipairs(wounds(d)) do
             if w.by == 0 then
+                if swing and (w.how == "blow" or w.how == "throw") then
+                    swing.hit = true
+                elseif swing and w.how == "blocked" then
+                    swing.blocked = true
+                end
                 add("dealt:" .. w.how, w.how == "blocked" and 1 or w.damage)
                 if w.how ~= "blocked" then
                     add("dealt:n:" .. w.how, 1)
@@ -215,6 +276,7 @@ while t < A.ticks * (A.waves or 1) do
         held = {}
     end
 end
+swing_done()
 if film then
     film:close()
 end
