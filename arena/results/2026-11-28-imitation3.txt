@@ -2,24 +2,6 @@
 # (59f49c8, 5a73dc8): 95 -> 64 -> 64 -> 35, trained on seeds 1001-1100 (the brawl)
 # and 1101-1200 (a first net playing, the rules labelling), two waves, the 14 training arenas;
 # 98.7% of held-back decisions as the rules
-98.1% right
-98.4% right
-98.3% right
-98.3% right
-97.7% right
-98.6% right
-98.6% right
-98.6% right
-98.6% right
-98.6% right
-98.6% right
-98.7% right
-98.5% right
-98.5% right
-98.6% right
-98.7% right
-98.7% right
-98.5% right
 98.7% right of held-back decisions as the rules
 
 # seeds 1-50, all arenas, 2 waves: brawl -> imitation3
