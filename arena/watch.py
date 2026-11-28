@@ -1,7 +1,7 @@
 """Films one arena round to watch: a video through the game's camera, her
 action, health and the wave as subtitles.
 
-    python3 arena/watch.py hall_1v5 --seed 3 --net arena/nets/bred4.txt
+    python3 arena/watch.py hall_1v5 --seed 3 --net arena/nets/imitation4.txt
     python3 arena/watch.py yard_elites --fighter brawl --waves 2 --speed 0.5 --far
 
 The round is the one `arena.py` runs for that arena and seed (the same foes,
@@ -50,7 +50,7 @@ def main() -> None:
     ap.add_argument("arena", help="an arena's name (arena/arenas.toml)")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--fighter", default="net", help="as arena.py's (default net)")
-    ap.add_argument("--net", type=Path, default=Path("arena/nets/bred4.txt"))
+    ap.add_argument("--net", type=Path, default=Path("arena/nets/imitation4.txt"))
     ap.add_argument("--waves", type=int)
     ap.add_argument("--speed", type=float, default=1.0, help="0.5: half speed")
     ap.add_argument("--out", type=Path, help="the video (default: the temp folder)")

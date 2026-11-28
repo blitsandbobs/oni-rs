@@ -1,0 +1,111 @@
+# 2026-11-28: imitation4 bred whole 60 generations (bred7); not kept: imitation4 is the net.
+# sigma 0.015, 15 seeds a generation, seeds 60000 on; judged 2.500 -> 2.516, flat throughout.
+# fresh seeds 2001-2100, all arenas, 2 waves (paired, se):
+#   bred4 -> imitation4  +0.054 (0.012); training +0.065 (0.014), reserve +0.023 (0.027)
+#   bred4 -> bred7       +0.046 (0.013); training +0.069 (0.015), reserve -0.017 (0.026)
+#   imitation4 -> bred7  -0.008 (0.011); training +0.004 (0.012), reserve -0.040 (0.027)
+# Taught bred4's fighting, the net is already where breeding takes it; what it adds is the gun.
+# per arena, bred4 -> imitation4:
+# warehouse_1v1         2.94 ->  2.94  (+0.01)   won 100% -> 100%
+# warehouse_1v3         2.64 ->  2.65  (+0.01)   won 100% -> 100%
+# crates_1v2            2.79 ->  2.80  (+0.00)   won 100% -> 100%
+# crates_gunner         2.46 ->  2.45  (-0.02)   won  99% ->  98%
+# plaza_ninja           2.90 ->  2.90  (-0.00)   won 100% -> 100%
+# plaza_1v4             2.68 ->  2.70  (+0.02)   won 100% -> 100%
+# hall_elite            2.53 ->  2.55  (+0.01)   won  99% -> 100%
+# hall_1v5              2.21 ->  2.17  (-0.04)   won  91% ->  89%
+# gunman_1v1            2.78 ->  2.77  (-0.01)   won 100% -> 100%
+# gunman_far            1.30 ->  1.20  (-0.10)   won  43% ->  34%
+# pistol_gunmen         2.79 ->  2.88  (+0.08)   won 100% -> 100%
+# rifle_pack            2.01 ->  2.22  (+0.20)   won  80% ->  89%
+# pistol_hall           1.61 ->  2.29  (+0.68)   won  57% ->  93%
+# phase_plaza           2.38 ->  2.43  (+0.05)   won  96% ->  97%
+# atrium_red            2.38 ->  2.31  (-0.07)   won  94% ->  93%
+# factory_ninja_pack    1.71 ->  1.78  (+0.07)   won  63% ->  67%
+# yard_elites           0.58 ->  0.61  (+0.03)   won   2% ->   4%
+# yard_pistol           0.49 ->  0.62  (+0.13)   won   0% ->   5%
+# yard_mixed            2.64 ->  2.60  (-0.04)   won 100% ->  99%
+# mean                 2.201 -> 2.255
+# per arena, imitation4 -> bred7:
+# warehouse_1v1         2.94 ->  2.94  (+0.00)   won 100% -> 100%
+# warehouse_1v3         2.65 ->  2.62  (-0.03)   won 100% -> 100%
+# crates_1v2            2.80 ->  2.75  (-0.05)   won 100% -> 100%
+# crates_gunner         2.45 ->  2.46  (+0.01)   won  98% ->  99%
+# plaza_ninja           2.90 ->  2.89  (-0.01)   won 100% -> 100%
+# plaza_1v4             2.70 ->  2.66  (-0.04)   won 100% ->  99%
+# hall_elite            2.55 ->  2.55  (+0.00)   won 100% ->  98%
+# hall_1v5              2.17 ->  2.20  (+0.03)   won  89% ->  91%
+# gunman_1v1            2.77 ->  2.81  (+0.05)   won 100% -> 100%
+# gunman_far            1.20 ->  1.21  (+0.02)   won  34% ->  34%
+# pistol_gunmen         2.88 ->  2.88  (+0.00)   won 100% -> 100%
+# rifle_pack            2.22 ->  2.22  (-0.00)   won  89% ->  91%
+# pistol_hall           2.29 ->  2.39  (+0.11)   won  93% ->  96%
+# phase_plaza           2.43 ->  2.41  (-0.03)   won  97% ->  96%
+# atrium_red            2.31 ->  2.33  (+0.02)   won  93% ->  94%
+# factory_ninja_pack    1.78 ->  1.60  (-0.18)   won  67% ->  55%
+# yard_elites           0.61 ->  0.53  (-0.08)   won   4% ->   1%
+# yard_pistol           0.62 ->  0.59  (-0.02)   won   5% ->   5%
+# yard_mixed            2.60 ->  2.65  (+0.06)   won  99% -> 100%
+# mean                 2.255 -> 2.247
+# the breeding:
+start: judged 2.500
+gen   0: center 2.477, variants 2.485 (best 2.512)
+gen   1: center 2.458, variants 2.480 (best 2.510)
+gen   2: center 2.503, variants 2.504 (best 2.553)
+gen   3: center 2.558, variants 2.513 (best 2.542)
+gen   4: center 2.521, variants 2.499 (best 2.543), judged 2.484
+gen   5: center 2.460, variants 2.485 (best 2.515)
+gen   6: center 2.504, variants 2.488 (best 2.528)
+gen   7: center 2.424, variants 2.471 (best 2.500)
+gen   8: center 2.491, variants 2.488 (best 2.522)
+gen   9: center 2.517, variants 2.503 (best 2.538), judged 2.513
+gen  10: center 2.491, variants 2.492 (best 2.524)
+gen  11: center 2.489, variants 2.496 (best 2.556)
+gen  12: center 2.470, variants 2.483 (best 2.506)
+gen  13: center 2.495, variants 2.491 (best 2.518)
+gen  14: center 2.500, variants 2.491 (best 2.527), judged 2.516
+gen  15: center 2.486, variants 2.495 (best 2.521)
+gen  16: center 2.492, variants 2.504 (best 2.538)
+gen  17: center 2.537, variants 2.518 (best 2.557)
+gen  18: center 2.516, variants 2.498 (best 2.532)
+gen  19: center 2.472, variants 2.477 (best 2.523), judged 2.506
+gen  20: center 2.524, variants 2.510 (best 2.548)
+gen  21: center 2.471, variants 2.475 (best 2.528)
+gen  22: center 2.476, variants 2.486 (best 2.518)
+gen  23: center 2.463, variants 2.470 (best 2.498)
+gen  24: center 2.487, variants 2.477 (best 2.519), judged 2.480
+gen  25: center 2.486, variants 2.504 (best 2.552)
+gen  26: center 2.502, variants 2.500 (best 2.560)
+gen  27: center 2.506, variants 2.493 (best 2.530)
+gen  28: center 2.477, variants 2.495 (best 2.525)
+gen  29: center 2.509, variants 2.500 (best 2.531), judged 2.524
+gen  30: center 2.486, variants 2.508 (best 2.546)
+gen  31: center 2.460, variants 2.493 (best 2.545)
+gen  32: center 2.524, variants 2.504 (best 2.538)
+gen  33: center 2.522, variants 2.512 (best 2.536)
+gen  34: center 2.487, variants 2.500 (best 2.529), judged 2.498
+gen  35: center 2.492, variants 2.486 (best 2.520)
+gen  36: center 2.515, variants 2.519 (best 2.556)
+gen  37: center 2.507, variants 2.497 (best 2.523)
+gen  38: center 2.538, variants 2.521 (best 2.568)
+gen  39: center 2.490, variants 2.488 (best 2.527), judged 2.503
+gen  40: center 2.535, variants 2.521 (best 2.552)
+gen  41: center 2.553, variants 2.537 (best 2.561)
+gen  42: center 2.484, variants 2.503 (best 2.536)
+gen  43: center 2.509, variants 2.495 (best 2.525)
+gen  44: center 2.513, variants 2.490 (best 2.525), judged 2.517
+gen  45: center 2.477, variants 2.484 (best 2.519)
+gen  46: center 2.436, variants 2.477 (best 2.517)
+gen  47: center 2.536, variants 2.516 (best 2.554)
+gen  48: center 2.517, variants 2.470 (best 2.501)
+gen  49: center 2.491, variants 2.504 (best 2.551), judged 2.518
+gen  50: center 2.541, variants 2.504 (best 2.532)
+gen  51: center 2.495, variants 2.498 (best 2.540)
+gen  52: center 2.513, variants 2.505 (best 2.554)
+gen  53: center 2.521, variants 2.513 (best 2.564)
+gen  54: center 2.474, variants 2.505 (best 2.532), judged 2.506
+gen  55: center 2.489, variants 2.505 (best 2.536)
+gen  56: center 2.561, variants 2.506 (best 2.534)
+gen  57: center 2.468, variants 2.487 (best 2.527)
+gen  58: center 2.493, variants 2.500 (best 2.549)
+gen  59: center 2.505, variants 2.518 (best 2.544), judged 2.516

@@ -76,11 +76,13 @@ round with the same seed plays the same.
   brawl as it shoots, stows, draws and drops (95 inputs, 35 actions): as
   good as the brawl; bred 60 generations it was no better than bred4
   (`results/2026-11-28-bred6.txt`). `nets/imitation4.txt` imitates bred4
-  taught the brawl's gun actions (`TEACHER`): +0.08 over bred4.
+  taught the brawl's gun actions (`TEACHER`): on fresh seeds +0.05 over
+  bred4, the net now; bred 60 generations it gained nothing
+  (`results/2026-11-28-bred7.txt`).
 - **watch.py**: films one round to watch — the game's camera (`--far`: from
   high up), her action, health and wave as subtitles; opens the video:
 
-      python3 arena/watch.py hall_1v5 --seed 3            # the net (bred4)
+      python3 arena/watch.py hall_1v5 --seed 3            # the net (imitation4)
       python3 arena/watch.py yard_elites --fighter brawl --speed 0.5 --far
 
 - **Reserve** arenas (`reserve = true`) are kept out of tuning and breeding:
