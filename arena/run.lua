@@ -34,10 +34,18 @@ local px, py, pz = pos()
 -- With `A.waves` more than 1 they come again as each wave falls, her
 -- health as the last left it: what she keeps counts.)
 local foes, full, foe_of = {}, 0, {}
+local first = true
 local function wave()
     full = 0
     for k, f in ipairs(A.foes) do
-        local d = spawn(f.at[1], py + 5, f.at[2], f.facing, f.class)
+        -- (A later wave may come from elsewhere: `again`, facing her.)
+        local at, facing = f.at, f.facing
+        if f.again and not first then
+            local mx, _, mz = pos()
+            at = f.again
+            facing = math.deg(math.atan(mx - at[1], mz - at[2])) % 360
+        end
+        local d = spawn(at[1], py + 5, at[2], facing, f.class)
         goals(d)
         team(d, "syndicate")
         if f.gun then
@@ -48,8 +56,14 @@ local function wave()
         log_wounds(d)
         full = full + hp(d)
     end
+    first = false
 end
 wave()
+-- (Her own gun: `A.gun`, with `A.clips` clips and `A.cells` cells.)
+if A.gun then
+    give_weapon(0, A.gun)
+    give_ammo(0, A.clips or 0, A.cells or 0)
+end
 local waves, cleared = A.waves or 1, 0
 seed(A.seed)
 local hp0 = hp(0)
@@ -80,7 +94,7 @@ local held = {}
 -- the damage she dealt so, "dealt:n:blow" how many, "dealt:blocked" her
 -- blows blocked.)
 local hurt = {}
-local had_gun, was_lying = false, false
+local had_gun, was_lying, last_ammo = false, false, nil
 local function add(key, n)
     hurt[key] = (hurt[key] or 0) + n
 end
@@ -214,16 +228,21 @@ while t < A.ticks * (A.waves or 1) do
     end
     last = a
     note_wounds()
-    -- (Her own gun: ticks held, rounds in it when she got it.)
+    -- (Her own gun: ticks held, rounds in it when she got it, shots fired
+    -- — a round gone — and reloads.)
     local _, ammo = weapon(0)
     if ammo then
         add("gun:ticks", 1)
         if not had_gun then
             add("gun:got", 1)
             add("gun:ammo", ammo)
+        elseif ammo < last_ammo then
+            add("gun:shots", last_ammo - ammo)
+        elseif ammo > last_ammo then
+            add("gun:reloads", 1)
         end
     end
-    had_gun = ammo ~= nil
+    had_gun, last_ammo = ammo ~= nil, ammo
     -- (Her time lying on the floor, and how many times she went down.)
     local st = state_of(0)
     local lying = st == FALLEN_BACK or st == FALLEN_FRONT

@@ -69,8 +69,16 @@ def round_of(name: str, a: dict, seed: int) -> tuple[list[float], dict]:
         foe["facing"] = round(facing, 1)
         if "gun" in f:
             foe["gun"] = f["gun"]
+        # (Where it stands in the later waves, if not where it first did.)
+        if "again" in f:
+            ax, az = x + f["again"][0] + shift(), z + f["again"][1] + shift()
+            foe["again"] = [round(ax, 1), round(az, 1)]
         foes.append(foe)
     r = {"seed": seed, "ticks": a["ticks"], "reach": a["reach"], "foes": foes}
+    # (Her own gun, and the clips and cells she carries for it.)
+    for k in ("gun", "clips", "cells"):
+        if k in a:
+            r[k] = a[k]
     r["waves"] = a.get("waves", 1)
     return me, r
 

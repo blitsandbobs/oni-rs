@@ -832,6 +832,14 @@ impl World {
         let mut gun_controls = self.ai_guns();
         if let Some(c) = gun_controls.first_mut() {
             *c = controls;
+            // (The AI driving the player pulls her trigger and reloads as
+            // her buttons would.)
+            if self.input.ai_control {
+                if let Some(d) = decisions.get(PLAYER).copied().flatten() {
+                    let gun = key::FIRE1 | key::FIRE2 | key::RELOAD;
+                    *c |= (d.held | d.pressed) & gun;
+                }
+            }
         }
         // (A film's buttons fire its actor's gun.)
         for (c, f) in gun_controls.iter_mut().zip(&self.fighters) {

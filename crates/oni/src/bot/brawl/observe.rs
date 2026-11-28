@@ -20,7 +20,7 @@ use super::actions::Action;
 use super::strikes::{Blow, Incoming};
 
 /// How many numbers.
-pub const SIZE: usize = SELF + THREAT + OPTIONS + FOE + OTHERS * OTHER + WALLS;
+pub const SIZE: usize = SELF + THREAT + OPTIONS + FOE + OTHERS * OTHER + WALLS + GUN;
 const SELF: usize = 13;
 const THREAT: usize = 4;
 /// The actions that can be blows — the strikes, the slide, the flip — and
@@ -50,6 +50,8 @@ const FOE: usize = 14;
 const OTHERS: usize = 2;
 const OTHER: usize = 7;
 const WALLS: usize = 8;
+/// Her gun (last: a net from before it reads the numbers before them).
+const GUN: usize = 6;
 
 /// Distances are seen in these units.
 const NEAR: f32 = 50.0;
@@ -60,6 +62,8 @@ const SOON: f32 = 30.0;
 const SEEN: f32 = 80.0;
 /// Walls this far off are as none.
 const WALL: f32 = 40.0;
+/// A foe's distance, for shooting, is seen in these.
+const RANGE: f32 = 300.0;
 
 /// What she sees: `me` and `them` (her foe), the first foe blow coming at
 /// her, her blows that would land now, and whether she is free to act.
@@ -78,6 +82,7 @@ pub fn observe(
     foe(&mut o, w, me, them);
     others(&mut o, w, me, them.index);
     walls(&mut o, me);
+    gun(&mut o, w, me, them);
     debug_assert_eq!(o.len(), SIZE);
     o
 }
@@ -251,4 +256,25 @@ fn walls(o: &mut Vec<f32>, me: &View) {
         let d = p.ledge.map_or(p.free, |l| l.min(p.free));
         o.push((d / WALL).clamp(0.0, 1.0));
     }
+}
+
+/// Her gun: whether she can shoot (loaded, or a reload with her), the
+/// rounds in it (a share of a full load), whether she has a reload,
+/// whether it is ready to fire now, whether her foe is in her line of
+/// fire, and how far off it is (in `RANGE`).
+fn gun(o: &mut Vec<f32>, w: &World, me: &View, them: &View) {
+    let f = &w.fighters[PLAYER];
+    let Some(i) = f.hand else {
+        o.extend([0.0; GUN]);
+        return;
+    };
+    let g = &w.armory.weapons[i];
+    o.extend([
+        flag(w.can_shoot(PLAYER)),
+        f32::from(g.ammo) / f32::from(g.class.max_ammo.max(1)),
+        flag(w.has_reload(PLAYER, i)),
+        flag(super::super::guns::ready(w)),
+        flag(super::super::guns::clear(w, them.index)),
+        (me.feet.distance(them.feet) / RANGE).min(1.0),
+    ]);
 }

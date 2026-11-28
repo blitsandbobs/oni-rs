@@ -21,8 +21,14 @@ round with the same seed plays the same.
   AI, `src/bot/brawl/`). Knobs follow a name: `brawl+mode=1+quick=99`
   sets her brawl's tunables (`bot_knob`), so variants run side by side.
 - **--waves N**: the foes come again N times, her health carried over (in
-  the game she must win the next fight too); **--ticks**: a wave's time
-  limit.
+  the game she must win the next fight too); a foe's `again` is where it
+  stands in the later waves (further off); **--ticks**: a wave's time
+  limit (an arena's `ticks`: longer where she must go to them).
+- **Her gun**: an arena's `gun`, with `clips` and `cells` to reload it.
+  Her brawl shoots (`Shoot`) whenever no blow of hers lands and her foe is
+  in her line of fire, her aim on its chest as a player's mouse would put
+  it; a gun she picks up she shoots too. The round counts her shots and
+  reloads (`gun:shots`, `gun:reloads`).
 - **Score**, 0 to 3: the share of the foes' health she took, plus 1 for a win
   and her share of health left.
 - **floor**: the damage foes took lying on the floor, a round; **gun s**:

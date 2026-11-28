@@ -1,6 +1,8 @@
 # The arenas: spots on the levels' own floors where Konoko fights. `at` is
 # her feet; each foe stands at an offset `[dx, dz]` from her, facing her.
 # The seed shifts every start by up to `jitter` and varies every roll.
+# `gun`: hers, with `clips` and `cells`; a foe's `again`: its offset in the
+# later waves.
 #
 # `reserve = true`: kept out of the runs we tune and breed against, to see
 # whether what is learned holds up elsewhere (`arena.py --reserve`).
@@ -103,6 +105,62 @@ foes = [
   { class = "striker_med_2", at = [35, 40] },
 ]
 
+# ---- with her own gun (`gun`, `clips`, `cells`); `again`: where a foe
+# stands in the later waves (further off) ----------------------------------
+
+[pistol_gunmen]
+about = "level 1, the open warehouse floor: her pistol; two thugs with pistols far off"
+level = "01"
+at = [-671, -21, 0]
+gun = "w1_tap"
+clips = 3
+ticks = 5400
+foes = [
+  { class = "thug_wh_2", at = [-60, 150], gun = "w1_tap", again = [-90, 220] },
+  { class = "thug_wh_2", at = [60, 150], gun = "w1_tap", again = [90, 220] },
+]
+
+[rifle_pack]
+about = "level 1, the open warehouse floor: her plasma rifle; three strikers, then from afar"
+level = "01"
+at = [-671, -21, 0]
+gun = "w2_sap"
+cells = 3
+ticks = 5400
+foes = [
+  { class = "striker_med_1", at = [-50, 60], again = [-100, 200] },
+  { class = "striker_med_2", at = [0, 75], again = [0, 250] },
+  { class = "striker_med_3", at = [50, 60], again = [100, 200] },
+]
+
+[pistol_hall]
+about = "level 3, the big hall: her pistol; five easy strikers, then from both ends"
+level = "03"
+at = [1481, -27, -524]
+gun = "w1_tap"
+clips = 3
+ticks = 5400
+foes = [
+  { class = "striker_easy_1", at = [-80, 50], again = [-150, 0] },
+  { class = "striker_easy_2", at = [-40, 80], again = [-100, 150] },
+  { class = "striker_easy_3", at = [0, 90], again = [0, 200] },
+  { class = "striker_easy_1", at = [40, 80], again = [100, 150] },
+  { class = "striker_easy_2", at = [80, 50], again = [150, 0] },
+]
+
+[phase_plaza]
+about = "level 11, the open plaza: her phase rifle; an elite with a pistol far off, two thugs close"
+level = "11"
+at = [-262, -2, -760]
+gun = "w3_phr"
+cells = 3
+ticks = 5400
+foes = [
+  { class = "elite_easy_2", at = [0, 150], gun = "w1_tap", again = [0, -150] },
+  { class = "thug_wh_1", at = [-40, 45], again = [-100, -100] },
+  { class = "thug_wh_3", at = [40, 45], again = [100, 100] },
+]
+
 # ---- in reserve ---------------------------------------------------------
 
 [atrium_red]
@@ -134,6 +192,20 @@ at = [456, 0, 1800]
 foes = [
   # (At ±50 the left one, past x 405 or so, never saw her, nor she got to
   # it: half the rounds ended in time with it untouched.)
+  { class = "elite_easy_1", at = [-30, 60] },
+  { class = "elite_med_1", at = [30, 60] },
+  { class = "elite_easy_2", at = [0, 120], gun = "w1_tap" },
+]
+
+[yard_pistol]
+about = "level 6, the open ground: her pistol; three elites, one with a pistol"
+reserve = true
+level = "06"
+at = [456, 0, 1800]
+gun = "w1_tap"
+clips = 3
+ticks = 5400
+foes = [
   { class = "elite_easy_1", at = [-30, 60] },
   { class = "elite_med_1", at = [30, 60] },
   { class = "elite_easy_2", at = [0, 120], gun = "w1_tap" },

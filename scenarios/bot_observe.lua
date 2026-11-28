@@ -10,8 +10,8 @@
 --     --char-pos -671,-13,0 --script scenarios/bot_observe.lua
 
 -- (Where in a line: 1 the action, then what she saw from 2 on.)
-local HEALTH, FOE_X, FOE_Z, FOE_DIST, WALLS = 2, 53, 54, 55, 81
-local SIZE, ACTIONS = 88, 28
+local HEALTH, FOE_X, FOE_Z, FOE_DIST, WALLS, GUN = 2, 53, 54, 55, 81, 89
+local SIZE, ACTIONS = 94, 32
 
 mission_begin(false)
 step(10)
@@ -58,4 +58,7 @@ assert(first[HEALTH] == 1, "full health at first")
 assert(first[FOE_Z] > 0.3 and math.abs(first[FOE_X]) < 0.3, "the foe straight ahead")
 assert(first[FOE_DIST] > 0.1 and first[FOE_DIST] < 0.4, "the foe near")
 assert(first[WALLS] > 0.9, "open floor ahead")
+for k = GUN, SIZE do
+    assert(first[k] == 0, "no gun: its numbers nought")
+end
 print("ok")

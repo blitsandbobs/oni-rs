@@ -2059,7 +2059,7 @@ impl World {
         })
     }
 
-    fn has_reload(&self, who: usize, w: usize) -> bool {
+    pub(crate) fn has_reload(&self, who: usize, w: usize) -> bool {
         let f = &self.fighters[who];
         if f.infinite_ammo {
             return true;

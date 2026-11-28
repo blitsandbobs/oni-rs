@@ -53,12 +53,15 @@ pub enum Action {
     StepLeft,
     StepRight,
     Evade,
+    /// Her gun, at her foe: the trigger pulled as it is ready, a reload
+    /// when it is empty (`guns::trigger`).
+    Shoot,
 }
 
 use Action::*;
 
 /// Every action, in the order a net's outputs are.
-pub const ALL: [Action; 31] = [
+pub const ALL: [Action; 32] = [
     PunchCombo,
     Punch,
     KickCombo,
@@ -90,6 +93,7 @@ pub const ALL: [Action; 31] = [
     StepLeft,
     StepRight,
     Evade,
+    Shoot,
 ];
 
 /// Where she faces for an action.
@@ -186,6 +190,7 @@ impl Action {
             StepLeft => (k::STEP_LEFT, 0, false, Face::Foe),
             StepRight => (k::STEP_RIGHT, 0, false, Face::Foe),
             Evade => (k::FORWARD, 0, false, Face::Away),
+            Shoot => (k::FIRE1, 0, false, Face::Foe),
         }
     }
 

@@ -13,7 +13,10 @@
 //!    or punch in the air, judged as any blow; with none that lands, she
 //!    flips over a foe set to block her, to come down behind its guard,
 //!    where her back blows land);
-//! 4. else closes in, facing it (standing, she blocks by herself); on a
+//! 4. else, her gun ready (or empty, to reload) and her foe in her line
+//!    of fire, shoots it (`Knobs::shoot`: from this far) — between shots
+//!    (a slow gun's chambering) she moves on as below;
+//! 5. else closes in, facing it (standing, she blocks by herself); on a
 //!    gunman, rolling aside when his gun is ready and aimed at her.
 //!
 //! Her tactics (`tactics.rs`) choose the foe — among a group, not one on
@@ -85,6 +88,9 @@ pub struct Knobs {
     pub leave: f32,
     /// Ticks before a clip ends that her next attack may be pressed.
     pub queue: f32,
+    /// Her gun loaded and her foe in her line of fire this far off or more
+    /// (and no blow of hers landing), she shoots it.
+    pub shoot: f32,
 }
 
 impl Default for Knobs {
@@ -95,6 +101,7 @@ impl Default for Knobs {
             recover: 0.0,
             leave: 1.0,
             queue: f32::from(QUEUE),
+            shoot: 0.0,
         }
     }
 }
@@ -108,6 +115,7 @@ impl Knobs {
             "recover" => &mut self.recover,
             "leave" => &mut self.leave,
             "queue" => &mut self.queue,
+            "shoot" => &mut self.shoot,
             _ => return false,
         };
         *knob = v;
@@ -170,7 +178,7 @@ pub(super) fn decide(w: &World, foe: usize, bot: &Bot) -> Output {
         .filter(|b| Action::of_rule(&b.rule) == action)
         .min_by_key(|b| b.ticks)
         .map_or(foe_yaw, |b| b.aim);
-    action.output(actions::Aim {
+    let mut out = action.output(actions::Aim {
         foe: aim,
         threat: threat.map(|(at, _)| yaw_toward(me.feet, at)),
         away: if action.evades() {
@@ -178,7 +186,12 @@ pub(super) fn decide(w: &World, foe: usize, bot: &Bot) -> Output {
         } else {
             foe_yaw
         },
-    })
+    });
+    if action == Action::Shoot {
+        (out.held, out.pressed) = super::guns::trigger(w, foe);
+        out.face = super::guns::facing(w, foe).or(out.face);
+    }
+    out
 }
 
 /// The other foes on their feet within `WATCH` of her (besides her foe):
@@ -283,6 +296,8 @@ fn choose(
         } else {
             Action::Wait
         }
+    } else if d >= knobs.shoot && shoots(w, foe) {
+        Action::Shoot
     } else if jump_in(me, them) {
         Action::JumpIn
     } else if MeleeState::from_anim_state(mo.state) == MeleeState::Prone {
@@ -342,6 +357,13 @@ fn dodge(w: &World, foe: usize) -> Action {
     } else {
         Action::RollRight
     }
+}
+
+/// Whether she shoots `foe`: her gun ready to fire, or empty with a
+/// reload (between shots she moves as she would unarmed), it in her line
+/// of fire (`guns::clear`).
+fn shoots(w: &World, foe: usize) -> bool {
+    w.can_shoot(PLAYER) && super::guns::wants(w) && super::guns::clear(w, foe)
 }
 
 /// Whether she jumps at `them`: running at it, squarely, from the jumping

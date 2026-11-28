@@ -142,8 +142,12 @@ pub(super) fn fight(w: &mut World, bot: &mut Bot, foe: usize) {
             w.fighters[foe].sight_points().head,
         )
         && open_floor(w, foe);
+    // (Her gun loaded and it in her line of fire, she fights it by her
+    // own judgement from afar: she may shoot.)
+    let shoot = bot.brawl && w.can_shoot(PLAYER) && super::guns::clear(w, foe);
     let hand = if bot.brawl { bot.knobs.hand } else { CLOSE };
     let hand = rush
+        || shoot
         || match bot.fighting {
             Some((f, true)) if f == foe => d <= APART.max(hand) || (bot.brawl && d <= BRAWL_APART),
             _ => d <= hand,
@@ -163,8 +167,10 @@ pub(super) fn fight(w: &mut World, bot: &mut Bot, foe: usize) {
         let at = w.fighters[foe].feet();
         walk::head_for(w, at, 3.0);
     } else if bot.brawl {
-        // (Her own judgement: `brawl/`, asked by the world's step.)
+        // (Her own judgement: `brawl/`, asked by the world's step; her gun
+        // aimed at her foe.)
         w.fighters[PLAYER].ai.brain = None;
+        super::guns::aim(w, foe);
     } else if let Some(profile) = profile(w, bot) {
         let f = &mut w.fighters[PLAYER];
         if !matches!(f.ai.brain.as_ref().and_then(|b| b.melee()), Some(m) if m.target == foe) {
