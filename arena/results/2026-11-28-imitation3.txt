@@ -1,8 +1,7 @@
 # 2026-11-28: imitation3: a net trained by imitation of the brawl as it shoots, stows, draws and drops
-# (59f49c8, 5a73dc8): 95-64-64-35 ; trained on seeds 1001-1100 (the brawl)
+# (59f49c8, 5a73dc8): 95 -> 64 -> 64 -> 35, trained on seeds 1001-1100 (the brawl)
 # and 1101-1200 (a first net playing, the rules labelling), two waves, the 14 training arenas;
-# 97.4% right
-97.9% right
+# 98.7% of held-back decisions as the rules
 98.1% right
 98.4% right
 98.3% right

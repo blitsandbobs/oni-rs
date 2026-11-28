@@ -70,7 +70,7 @@ round with the same seed plays the same.
   generations (~3 h): on fresh seeds +0.11 over bred3. Twenty more gained
   nothing to speak of, nor footwork grown on and bred
   (`results/2026-11-27-plateau.txt`). `nets/imitation3.txt` imitates the
-  brawl as it shoots, stows, draws and drops (96 inputs, 35 actions): as
+  brawl as it shoots, stows, draws and drops (95 inputs, 35 actions): as
   good as the brawl; the start for breeding with guns.
 - **watch.py**: films one round to watch — the game's camera (`--far`: from
   high up), her action, health and wave as subtitles; opens the video:
