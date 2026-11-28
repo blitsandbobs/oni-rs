@@ -74,7 +74,9 @@ round with the same seed plays the same.
   nothing to speak of, nor footwork grown on and bred
   (`results/2026-11-27-plateau.txt`). `nets/imitation3.txt` imitates the
   brawl as it shoots, stows, draws and drops (95 inputs, 35 actions): as
-  good as the brawl; the start for breeding with guns.
+  good as the brawl; bred 60 generations it was no better than bred4
+  (`results/2026-11-28-bred6.txt`). `nets/imitation4.txt` imitates bred4
+  taught the brawl's gun actions (`TEACHER`): +0.08 over bred4.
 - **watch.py**: films one round to watch — the game's camera (`--far`: from
   high up), her action, health and wave as subtitles; opens the video:
 
