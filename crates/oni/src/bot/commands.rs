@@ -93,6 +93,22 @@ pub(super) fn dispatch(
             }
             nil()
         }
+        // `bot_teacher path`: a net (`oni-net`) whose choices her brawl
+        // takes and records in place of its rules' — but for her rules' gun
+        // actions (Shoot, Stow, Draw, Drop). A net that learns from these
+        // learns the teacher's fighting and the rules' gun handling.
+        "bot_teacher" => {
+            let path = a(0).and_then(text).unwrap_or_default();
+            match (
+                oni_net::Net::load(std::path::Path::new(&path)),
+                host.world().bot.as_mut(),
+            ) {
+                (Ok(net), Some(b)) => b.teacher = Some(std::rc::Rc::new(net)),
+                (Err(e), _) => state.warn(format!("bot_teacher: {e}")),
+                _ => state.warn("bot_teacher: no bot (bot_on first)".into()),
+            }
+            nil()
+        }
         // `bot_off`: the bot lets her go.
         "bot_off" => {
             let world = host.world();

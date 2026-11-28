@@ -76,6 +76,9 @@ pub struct Bot {
     /// A net that picks her brawl's actions in place of its rules
     /// (`bot_net`).
     pub net: Option<Rc<oni_net::Net>>,
+    /// A net whose choices she is taught in place of her rules', but for
+    /// her rules' gun actions (`bot_teacher`).
+    pub teacher: Option<Rc<oni_net::Net>>,
     /// Her brawl's last action (for watching: `bot_action`).
     pub(crate) last: std::cell::Cell<Option<brawl::actions::Action>>,
     /// Its melee AI's profile: her class's, its reflexes at their best.
@@ -104,6 +107,7 @@ impl Bot {
             knobs: brawl::Knobs::default(),
             record: None,
             net: None,
+            teacher: None,
             last: std::cell::Cell::new(None),
             profile: None,
             progress: walk::Progress::default(),

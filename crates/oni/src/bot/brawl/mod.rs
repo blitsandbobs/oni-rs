@@ -132,9 +132,9 @@ impl Knobs {
 }
 
 /// Her decision this tick, fighting `foe`: the action she takes, as keys —
-/// by her rules, or by the bot's net if it has one (`bot_net`); and,
-/// recording, what she saw and what her rules would do, a line
-/// (`observe.rs`).
+/// by her rules (or a teacher net and her rules' gun actions,
+/// `bot_teacher`), or by the bot's net if it has one (`bot_net`); and,
+/// recording, what she saw and what she is taught, a line (`observe.rs`).
 pub(super) fn decide(w: &World, foe: usize, bot: &Bot) -> Output {
     let env = Env::new(&w.quads, &w.doors.boxes);
     let nav = w.nav.as_deref();
@@ -154,23 +154,35 @@ pub(super) fn decide(w: &World, foe: usize, bot: &Bot) -> Output {
     } else {
         Vec::new()
     };
-    let seen = (free && (bot.net.is_some() || bot.record.is_some()))
+    let seen = (free && (bot.net.is_some() || bot.teacher.is_some() || bot.record.is_some()))
         .then(|| observe::observe(w, &me, &them, threat, &blows, free));
-    let action = match (&bot.net, &seen) {
-        (Some(net), Some(seen)) => net
-            .choose(seen, |i| i < actions::ALL.len())
-            .map_or(Action::Wait, |i| actions::ALL[i]),
+    let pick = |net: &oni_net::Net, seen: &[f32]| {
+        net.choose(seen, |i| i < actions::ALL.len())
+            .map_or(Action::Wait, |i| actions::ALL[i])
+    };
+    let rules = || choose(w, foe, &bot.knobs, &me, &them, threat, &blows, free);
+    // What she is taught: her rules' action; or, with a teacher net
+    // (`bot_teacher`), its — but her rules' where they take a gun action.
+    let taught = || match (&bot.teacher, &seen) {
+        (Some(t), Some(seen)) => Some(rules())
+            .filter(|a| a.gun())
+            .unwrap_or_else(|| pick(t, seen)),
         (Some(_), None) => Action::Wait,
-        _ => choose(w, foe, &bot.knobs, &me, &them, threat, &blows, free),
+        _ => rules(),
+    };
+    let action = match (&bot.net, &seen) {
+        (Some(net), Some(seen)) => pick(net, seen),
+        (Some(_), None) => Action::Wait,
+        _ => taught(),
     };
     if let (Some(r), Some(seen)) = (&bot.record, &seen) {
-        // (The label is what her rules would do — the net playing or not:
-        // where the net leads her, the rules say what was right.)
-        let rules = match bot.net {
-            Some(_) => choose(w, foe, &bot.knobs, &me, &them, threat, &blows, free),
+        // (The label is what she is taught — the net playing or not: where
+        // the net leads her, the teacher says what was right.)
+        let label = match bot.net {
+            Some(_) => taught(),
             None => action,
         };
-        let mut line = rules.index().to_string();
+        let mut line = label.index().to_string();
         for x in seen {
             line.push_str(&format!(" {x:.3}"));
         }

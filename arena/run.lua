@@ -26,6 +26,13 @@ local record = os.getenv("RECORD")
 if record then
     route = route:gsub(" C%.bot_fight", string.format(" C.bot_record(%q) C.bot_fight", record))
 end
+-- (TEACHER: a net she is taught by, but for her rules' gun actions,
+-- `bot_teacher`: the brawl fighter fights as it says, the net fighter's
+-- recording takes its labels.)
+local teacher = os.getenv("TEACHER")
+if teacher then
+    route = route:gsub(" C%.bot_fight", string.format(" C.bot_teacher(%q) C.bot_fight", teacher))
+end
 
 mission_begin(false)
 step(10)

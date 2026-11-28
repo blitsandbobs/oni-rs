@@ -54,7 +54,10 @@ round with the same seed plays the same.
       cargo run --release -p oni-net --bin train -- /tmp/rec /tmp/net.txt
       NET=/tmp/net.txt python3 arena/arena.py --compare brawl net --reserve --seeds 50
 
-  (Train on seeds of their own, judge on 1-50.)
+  (Train on seeds of their own, judge on 1-50.) With `TEACHER` a net's
+  file (`bot_teacher`), the brawl fights as that net says but for its
+  rules' gun actions, and recordings take their labels so: a new net
+  learns an old one's fighting and the rules' gun handling.
 - **breed.py**: breeds a net by an evolution strategy — nudged variants
   fight the same fresh two-wave rounds, the weights move toward the better;
   the net is judged on fixed rounds every few generations and the best kept.

@@ -212,6 +212,11 @@ impl Action {
         self.keys().3 != Face::Keep
     }
 
+    /// Whether it is done with her gun (Shoot, Stow, Draw, Drop).
+    pub fn gun(self) -> bool {
+        matches!(self, Shoot | Stow | Draw | Drop)
+    }
+
     /// Whether it needs the way off (`Aim::away`).
     pub fn evades(self) -> bool {
         self.keys().3 == Face::Away

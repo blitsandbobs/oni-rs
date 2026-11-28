@@ -458,6 +458,7 @@ are logged once and do nothing.
 | `bot_knob` | `bot_knob name value`: sets a tunable of her brawl (`bot/brawl/` `Knobs`), for trying variants side by side: `mode` (footwork among a group: 0 none, 1 back off, 2 line them up), `quick`, `group`, `lined`. |
 | `bot_record` | `bot_record path`: writes her brawl's choices to `path` (made afresh), a line each time she may act: the number of the action her rules take (`bot/brawl/actions.rs` `ALL`; with a net playing, the one they would) and what she saw (`bot/brawl/observe.rs`) — the examples a net learns from. |
 | `bot_net` | `bot_net path`: a net (`oni-net`, trained on `bot_record`s) picks her brawl's actions from what she sees, in place of its rules. |
+| `bot_teacher` | `bot_teacher path`: a net (`oni-net`) whose choices her brawl takes and records in place of its rules' — but for her rules' gun actions (Shoot, Stow, Draw, Drop). A net that learns from these learns the teacher's fighting and the rules' gun handling. |
 | `bot_off` | `bot_off`: the bot lets her go. |
 | `bot_start` | `bot_start x y z`: where a route's stage begins (its save point's place): she is put there if she is more than 50 from it (no save was restored). |
 | `bot_goto` | `bot_goto x y z [near]` / `bot_goto flag [near]`: waits while the bot takes her to the point or flag (within `near`, default 8), fighting on the way. |
