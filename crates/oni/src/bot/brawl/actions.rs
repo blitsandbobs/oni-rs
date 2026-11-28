@@ -56,12 +56,18 @@ pub enum Action {
     /// Her gun, at her foe: the trigger pulled as it is ready, a reload
     /// when it is empty (`guns::trigger`).
     Shoot,
+    /// Her gun into her holster (Swap), out of a knockdown's or a disarm's
+    /// reach; and back out of it.
+    Stow,
+    Draw,
+    /// Her gun let go of (Drop): one with nothing left to shoot.
+    Drop,
 }
 
 use Action::*;
 
 /// Every action, in the order a net's outputs are.
-pub const ALL: [Action; 32] = [
+pub const ALL: [Action; 35] = [
     PunchCombo,
     Punch,
     KickCombo,
@@ -94,6 +100,9 @@ pub const ALL: [Action; 32] = [
     StepRight,
     Evade,
     Shoot,
+    Stow,
+    Draw,
+    Drop,
 ];
 
 /// Where she faces for an action.
@@ -191,6 +200,9 @@ impl Action {
             StepRight => (k::STEP_RIGHT, 0, false, Face::Foe),
             Evade => (k::FORWARD, 0, false, Face::Away),
             Shoot => (k::FIRE1, 0, false, Face::Foe),
+            // (Their keys only when they can be done: `guns::swap_keys`.)
+            Stow | Draw => (0, 0, false, Face::Foe),
+            Drop => (0, k::DROP, false, Face::Foe),
         }
     }
 

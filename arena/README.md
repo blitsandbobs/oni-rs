@@ -27,8 +27,11 @@ round with the same seed plays the same.
 - **Her gun**: an arena's `gun`, with `clips` and `cells` to reload it.
   Her brawl shoots (`Shoot`) whenever no blow of hers lands and her foe is
   in her line of fire, her aim on its chest as a player's mouse would put
-  it; a gun she picks up she shoots too. The round counts her shots and
-  reloads (`gun:shots`, `gun:reloads`).
+  it; a gun she picks up she shoots too. She stows hers (`Stow`) with a foe
+  close, out of a knockdown's or a disarm's reach, and draws it (`Draw`)
+  with none; one with nothing left to shoot she drops (`Drop`). The round
+  counts her shots, reloads, stows, and guns dropped empty or lost
+  (`gun:shots`, `gun:reloads`, `gun:stowed`, `gun:dropped`, `gun:lost`).
 - **Score**, 0 to 3: the share of the foes' health she took, plus 1 for a win
   and her share of health left.
 - **floor**: the damage foes took lying on the floor, a round; **gun s**:

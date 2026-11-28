@@ -1551,7 +1551,7 @@ impl World {
     }
 
     /// The nearest powerup fighter `who` could take, within reach.
-    pub(super) fn powerup_in_reach(&self, who: usize) -> Option<usize> {
+    pub(crate) fn powerup_in_reach(&self, who: usize) -> Option<usize> {
         let feet = self.fighters.get(who)?.feet();
         self.armory
             .powerups

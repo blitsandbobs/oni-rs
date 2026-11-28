@@ -11,7 +11,7 @@
 
 -- (Where in a line: 1 the action, then what she saw from 2 on.)
 local HEALTH, FOE_X, FOE_Z, FOE_DIST, WALLS, GUN = 2, 53, 54, 55, 81, 89
-local SIZE, ACTIONS = 94, 32
+local SIZE, ACTIONS = 96, 35
 
 mission_begin(false)
 step(10)

@@ -1,7 +1,8 @@
 -- The playthrough bot shoots (`bot_brawl`, `Shoot`): her pistol in hand, an
 -- elite with a pistol far off on the open warehouse floor in her line of
 -- fire, she aims at its chest and fires — shots land, though it dodges
--- most — reloads when it is empty, and wins.
+-- most — reloads when it is empty, and wins. With no clip to reload it, an
+-- empty gun she lets go of (`Drop`) and leaves lying.
 --
 --   cargo run --release -p oni -- \
 --     ../generated/oni/levels/01/environment.glb \
@@ -55,4 +56,22 @@ assert(shots >= 5, "she fires")
 assert(hits >= 3, "her shots land")
 assert(reloaded, "she reloads when empty")
 assert(hp(g) <= 0 and hp(0) > 0, "and wins")
+
+-- Her pistol emptied, no clips: she drops it and fights on unarmed.
+local e = spawn(px, py + 5, pz + 150, 180, "elite_easy_2")
+goals(e)
+team(e, "syndicate")
+give_weapon(e, "w1_tap")
+local dropped
+for t = 1, 1800 do
+    step(1)
+    if not weapon(0) and not holster_of(0) then
+        dropped = t
+        break
+    end
+end
+print("dropped after " .. tostring(dropped))
+assert(dropped, "she drops the empty gun")
+step(120)
+assert(not weapon(0), "and leaves it")
 print("ok")

@@ -832,11 +832,11 @@ impl World {
         let mut gun_controls = self.ai_guns();
         if let Some(c) = gun_controls.first_mut() {
             *c = controls;
-            // (The AI driving the player pulls her trigger and reloads as
-            // her buttons would.)
+            // (The AI driving the player pulls her trigger, reloads, stows,
+            // draws and drops as her buttons would.)
             if self.input.ai_control {
                 if let Some(d) = decisions.get(PLAYER).copied().flatten() {
-                    let gun = key::FIRE1 | key::FIRE2 | key::RELOAD;
+                    let gun = key::FIRE1 | key::FIRE2 | key::RELOAD | key::SWAP | key::DROP;
                     *c |= (d.held | d.pressed) & gun;
                 }
             }

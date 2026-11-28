@@ -13,10 +13,12 @@
 //!    or punch in the air, judged as any blow; with none that lands, she
 //!    flips over a foe set to block her, to come down behind its guard,
 //!    where her back blows land);
-//! 4. else, her gun ready (or empty, to reload) and her foe in her line
+//! 4. else drops a gun with nothing left to shoot; stows hers with a foe
+//!    close (`Knobs::stow`), draws it again with none;
+//! 5. else, her gun ready (or empty, to reload) and her foe in her line
 //!    of fire, shoots it (`Knobs::shoot`: from this far) — between shots
 //!    (a slow gun's chambering) she moves on as below;
-//! 5. else closes in, facing it (standing, she blocks by herself); on a
+//! 6. else closes in, facing it (standing, she blocks by herself); on a
 //!    gunman, rolling aside when his gun is ready and aimed at her.
 //!
 //! Her tactics (`tactics.rs`) choose the foe — among a group, not one on
@@ -91,6 +93,10 @@ pub struct Knobs {
     /// Her gun loaded and her foe in her line of fire this far off or more
     /// (and no blow of hers landing), she shoots it.
     pub shoot: f32,
+    /// A foe on its feet this near, she stows her gun (0: never); none
+    /// within half as far again, she draws it. (Measured even with never,
+    /// 12–20; worse at 30: kept for a net to learn a use for.)
+    pub stow: f32,
 }
 
 impl Default for Knobs {
@@ -102,6 +108,7 @@ impl Default for Knobs {
             leave: 1.0,
             queue: f32::from(QUEUE),
             shoot: 0.0,
+            stow: 12.0,
         }
     }
 }
@@ -116,6 +123,7 @@ impl Knobs {
             "leave" => &mut self.leave,
             "queue" => &mut self.queue,
             "shoot" => &mut self.shoot,
+            "stow" => &mut self.stow,
             _ => return false,
         };
         *knob = v;
@@ -187,9 +195,15 @@ pub(super) fn decide(w: &World, foe: usize, bot: &Bot) -> Output {
             foe_yaw
         },
     });
-    if action == Action::Shoot {
-        (out.held, out.pressed) = super::guns::trigger(w, foe);
-        out.face = super::guns::facing(w, foe).or(out.face);
+    match action {
+        Action::Shoot => {
+            (out.held, out.pressed) = super::guns::trigger(w, foe);
+            out.face = super::guns::facing(w, foe).or(out.face);
+        }
+        Action::Stow | Action::Draw => {
+            out.pressed = super::guns::swap_keys(w, action == Action::Stow);
+        }
+        _ => {}
     }
     out
 }
@@ -296,6 +310,8 @@ fn choose(
         } else {
             Action::Wait
         }
+    } else if let Some(a) = gun_in_hand(w, me, foe, knobs) {
+        a
     } else if d >= knobs.shoot && shoots(w, foe) {
         Action::Shoot
     } else if jump_in(me, them) {
@@ -356,6 +372,30 @@ fn dodge(w: &World, foe: usize) -> Action {
         Action::RollLeft
     } else {
         Action::RollRight
+    }
+}
+
+/// Her gun handled: one with nothing left to shoot dropped; a loaded one
+/// stowed with a foe on its feet within `Knobs::stow`, drawn again with
+/// none within half as far again and her foe in her line of fire.
+fn gun_in_hand(w: &World, me: &View, foe: usize, knobs: &Knobs) -> Option<Action> {
+    let f = &w.fighters[PLAYER];
+    if f.hand.is_some() && !w.can_shoot(PLAYER) {
+        return Some(Action::Drop);
+    }
+    if knobs.stow <= 0.0 {
+        return None;
+    }
+    if f.hand.is_some() && crowd(w, me, knobs.stow) > 0 {
+        Some(Action::Stow)
+    } else if f.hand.is_none()
+        && super::guns::stowed_loaded(w)
+        && crowd(w, me, knobs.stow * 1.5) == 0
+        && super::guns::clear(w, foe)
+    {
+        Some(Action::Draw)
+    } else {
+        None
     }
 }
 

@@ -94,7 +94,7 @@ local held = {}
 -- the damage she dealt so, "dealt:n:blow" how many, "dealt:blocked" her
 -- blows blocked.)
 local hurt = {}
-local had_gun, was_lying, last_ammo = false, false, nil
+local had_gun, was_lying, last_ammo, was_stowed = false, false, nil, false
 local function add(key, n)
     hurt[key] = (hurt[key] or 0) + n
 end
@@ -242,7 +242,17 @@ while t < A.ticks * (A.waves or 1) do
             add("gun:reloads", 1)
         end
     end
-    had_gun, last_ammo = ammo ~= nil, ammo
+    -- (Her gun leaving her hand: stowed, let go of empty, or lost —
+    -- knocked from it or taken — with rounds in it.)
+    local stowed = holster_of(0) ~= nil
+    if had_gun and not ammo then
+        if stowed and not was_stowed then
+            add("gun:stowed", 1)
+        elseif not stowed then
+            add(last_ammo == 0 and "gun:dropped" or "gun:lost", 1)
+        end
+    end
+    had_gun, last_ammo, was_stowed = ammo ~= nil, ammo, stowed
     -- (Her time lying on the floor, and how many times she went down.)
     local st = state_of(0)
     local lying = st == FALLEN_BACK or st == FALLEN_FRONT

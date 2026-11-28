@@ -33,10 +33,12 @@ pub(super) fn reaching(w: &World, foes: &[(usize, f32)]) -> Option<usize> {
         .map(|&(j, _)| j)
 }
 
-/// Her hands free and a loose gun in reach: she picks it up (Swap).
+/// Her hands free and a loose gun in reach that can shoot (loaded, or a
+/// reload with her — not one she dropped empty): she picks it up (Swap).
 pub(super) fn grab(w: &mut World) {
     let p = &w.fighters[PLAYER];
-    if p.hand.is_none() && w.weapon_in_reach(PLAYER).is_some() {
+    let shoots = |i: usize| w.armory.weapons[i].ammo > 0 || w.has_reload(PLAYER, i);
+    if p.hand.is_none() && w.weapon_in_reach(PLAYER).is_some_and(shoots) {
         super::press(w, key::SWAP);
     }
 }
@@ -141,4 +143,30 @@ pub(super) fn clear(w: &World, foe: usize) -> bool {
     let me = w.fighters[PLAYER].feet() + Vec3::Y * HAND;
     w.quads
         .shoots(me, t.feet() + Vec3::Y * (t.pelvis_height() + CHEST))
+}
+
+/// Her holstered gun, if it can shoot (loaded, or a reload with her).
+pub(super) fn stowed_loaded(w: &World) -> bool {
+    w.fighters[PLAYER]
+        .holster
+        .is_some_and(|i| w.armory.weapons[i].ammo > 0 || w.has_reload(PLAYER, i))
+}
+
+/// Her keys stowing her gun (`stow`) or drawing the holstered one: Swap,
+/// pressed every other tick (a fresh press) while it can be done — her
+/// hand full to stow, empty with one holstered to draw — and nothing lies
+/// in reach (Swap would take it instead).
+pub(super) fn swap_keys(w: &World, stow: bool) -> u32 {
+    let f = &w.fighters[PLAYER];
+    let can = if stow {
+        f.hand.is_some()
+    } else {
+        f.hand.is_none() && f.holster.is_some()
+    };
+    let reach = w.weapon_in_reach(PLAYER).is_some() || w.powerup_in_reach(PLAYER).is_some();
+    if can && !reach && w.now % 2 == 0 {
+        key::SWAP
+    } else {
+        0
+    }
 }

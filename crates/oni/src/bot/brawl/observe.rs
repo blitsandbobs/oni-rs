@@ -51,7 +51,7 @@ const OTHERS: usize = 2;
 const OTHER: usize = 7;
 const WALLS: usize = 8;
 /// Her gun (last: a net from before it reads the numbers before them).
-const GUN: usize = 6;
+const GUN: usize = 8;
 
 /// Distances are seen in these units.
 const NEAR: f32 = 50.0;
@@ -261,11 +261,17 @@ fn walls(o: &mut Vec<f32>, me: &View) {
 /// Her gun: whether she can shoot (loaded, or a reload with her), the
 /// rounds in it (a share of a full load), whether she has a reload,
 /// whether it is ready to fire now, whether her foe is in her line of
-/// fire, and how far off it is (in `RANGE`).
+/// fire, and how far off it is (in `RANGE`); whether one is holstered,
+/// and whether that one can shoot.
 fn gun(o: &mut Vec<f32>, w: &World, me: &View, them: &View) {
     let f = &w.fighters[PLAYER];
+    let stowed = [
+        flag(f.holster.is_some()),
+        flag(super::super::guns::stowed_loaded(w)),
+    ];
     let Some(i) = f.hand else {
-        o.extend([0.0; GUN]);
+        o.extend([0.0; GUN - 2]);
+        o.extend(stowed);
         return;
     };
     let g = &w.armory.weapons[i];
@@ -277,4 +283,5 @@ fn gun(o: &mut Vec<f32>, w: &World, me: &View, them: &View) {
         flag(super::super::guns::clear(w, them.index)),
         (me.feet.distance(them.feet) / RANGE).min(1.0),
     ]);
+    o.extend(stowed);
 }

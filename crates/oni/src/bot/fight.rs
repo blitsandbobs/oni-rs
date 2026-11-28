@@ -142,9 +142,11 @@ pub(super) fn fight(w: &mut World, bot: &mut Bot, foe: usize) {
             w.fighters[foe].sight_points().head,
         )
         && open_floor(w, foe);
-    // (Her gun loaded and it in her line of fire, she fights it by her
-    // own judgement from afar: she may shoot.)
-    let shoot = bot.brawl && w.can_shoot(PLAYER) && super::guns::clear(w, foe);
+    // (Her gun loaded — in hand or holstered — and it in her line of
+    // fire, she fights it by her own judgement from afar: she may shoot.)
+    let shoot = bot.brawl
+        && (w.can_shoot(PLAYER) || super::guns::stowed_loaded(w))
+        && super::guns::clear(w, foe);
     let hand = if bot.brawl { bot.knobs.hand } else { CLOSE };
     let hand = rush
         || shoot
