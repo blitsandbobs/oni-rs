@@ -84,7 +84,8 @@ jobs:
             `xattr -dr com.apple.quarantine /Applications/Oni.app` once.
           - **Linux**: `flatpak install --user Oni.flatpak`, then
             `flatpak run io.github.blitsandbobs.Oni`.
-          - **Windows**: unzip `Oni-windows.zip`, run `Oni.exe`.
+          - **Windows**: unzip `Oni-windows.zip`, run `Oni.exe`. (Not yet tried
+            on a real Windows machine: reports welcome.)
           EOF
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Oni $TAG" \
             --notes-file notes.md --verify-tag \
