@@ -1,0 +1,40 @@
+# 2026-11-29: level 1 by the net, and imitation5.
+# Level 1 from save point 2 to the end (scripting/bot/01.lua, seeds 1-10; time to "done", health at the end):
+#   brawl       done 9/10  died 0  8.22 min  hp 162   (one stuck in stage 3, not hurt)
+#   bred4       done 7/10  died 3  8.01 min  hp 83
+#   imitation4  done 6/10  died 4  7.87 min  hp 88
+#   imitation5  done 9/10  died 0  7.84 min  hp 171  (one stuck by the truck driver, hurt by her)
+# Every death in stage 5: a rifleman (w2_sap) holding off (combat Hold) 25-40 away on the warehouse's
+# walkways shoots her 50-60 times while she stands kicking low; the brawl runs in and punches.
+# No arena had a rifleman, nor walls or drops near her; nor hypos (her hypo input, always 0 in the
+# arenas, had untrained weights: it reads 0 now). New training arenas rifle_thug, rifle_pair (open
+# floor: the net as good as the brawl there) and walkway_rifle, walkway_rifle_hi (where she died:
+# the net 0.15-0.28 behind the brawl).
+# imitation5: imitation4's recordings (bred4 taught the brawl's gun actions) and the four new arenas
+# by the brawl's own labels (seeds 1001-1100, then 1101-1200 with a first net playing); 96.8%.
+# seeds 1-50, all arenas, 2 waves: brawl 2.073, imitation4 2.217, imitation5 2.210.
+# per arena, imitation4 -> imitation5:
+# warehouse_1v1         2.95 ->  2.94  (-0.01)   won 100% -> 100%
+# warehouse_1v3         2.61 ->  2.63  (+0.02)   won  98% -> 100%
+# crates_1v2            2.78 ->  2.77  (-0.00)   won 100% -> 100%
+# crates_gunner         2.42 ->  2.38  (-0.04)   won  98% ->  98%
+# plaza_ninja           2.91 ->  2.91  (+0.00)   won 100% -> 100%
+# plaza_1v4             2.66 ->  2.64  (-0.02)   won 100% ->  98%
+# hall_elite            2.59 ->  2.56  (-0.03)   won 100% -> 100%
+# hall_1v5              2.18 ->  2.11  (-0.07)   won  90% ->  86%
+# gunman_1v1            2.76 ->  2.71  (-0.05)   won 100% -> 100%
+# gunman_far            1.32 ->  1.20  (-0.11)   won  40% ->  36%
+# rifle_thug            2.47 ->  2.40  (-0.07)   won 100% -> 100%
+# rifle_pair            0.84 ->  0.93  (+0.09)   won  16% ->  20%
+# walkway_rifle         2.33 ->  2.28  (-0.04)   won  98% ->  92%
+# walkway_rifle_hi      2.40 ->  2.77  (+0.38)   won  94% -> 100%
+# pistol_gunmen         2.88 ->  2.88  (+0.00)   won 100% -> 100%
+# rifle_pack            2.20 ->  2.20  (+0.00)   won  92% ->  88%
+# pistol_hall           2.32 ->  2.26  (-0.06)   won  92% ->  90%
+# phase_plaza           2.45 ->  2.40  (-0.05)   won  98% ->  96%
+# atrium_red            2.42 ->  2.39  (-0.03)   won  96% ->  94%
+# factory_ninja_pack    1.76 ->  1.66  (-0.10)   won  68% ->  58%
+# yard_elites           0.53 ->  0.57  (+0.04)   won   2% ->   2%
+# yard_pistol           0.60 ->  0.58  (-0.02)   won   2% ->   2%
+# yard_mixed            2.64 ->  2.67  (+0.02)   won 100% -> 100%
+# mean                 2.217 -> 2.210

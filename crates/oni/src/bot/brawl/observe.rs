@@ -99,7 +99,10 @@ fn health(f: &Fighter) -> f32 {
     f.hp.max(0) as f32 / f.max_hp.max(1) as f32
 }
 
-/// Her health, hypos, body state, whether she can act and how soon.
+/// Her health, a slot once her hypos (always 0 now: the brawl doesn't heal
+/// her, and the arenas gave her none, so a net read an untrained weight
+/// there when a level did — kept for the nets' layout), body state,
+/// whether she can act and how soon.
 fn herself(o: &mut Vec<f32>, w: &World, me: &View, free: bool) {
     let f = &w.fighters[PLAYER];
     let m = me.motion;
@@ -119,7 +122,7 @@ fn herself(o: &mut Vec<f32>, w: &World, me: &View, free: bool) {
     let left = m.length().saturating_sub(m.frame);
     o.extend([
         health(f),
-        flag(f.inventory.hypos > 0),
+        0.0,
         flag(m.air.frames > 0),
         flag(state == Standing),
         flag(matches!(state, Crouching | CrouchStart)),

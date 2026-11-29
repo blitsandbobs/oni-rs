@@ -105,6 +105,36 @@ foes = [
   { class = "striker_med_2", at = [35, 40] },
 ]
 
+[rifle_thug]
+about = "level 1, the open warehouse floor: a thug with a rifle, which he holds off with and shoots"
+level = "01"
+at = [-671, -21, 0]
+foes = [{ class = "thug_wh_2", at = [0, 60], gun = "w2_sap" }]
+
+[rifle_pair]
+about = "level 1, the open warehouse floor: two thugs with rifles and a striker"
+level = "01"
+at = [-671, -21, 0]
+foes = [
+  { class = "thug_wh_5", at = [-40, 90], gun = "w2_sap" },
+  { class = "thug_wh_2", at = [40, 90], gun = "w2_sap" },
+  { class = "striker_easy_3", at = [0, 40] },
+]
+
+[walkway_rifle]
+about = "level 1, the warehouse's walkway at 50: a thug with a rifle, holding off"
+level = "01"
+at = [100, 50, 318]
+jitter = 6
+foes = [{ class = "thug_wh_2", at = [29, -21], gun = "w2_sap" }]
+
+[walkway_rifle_hi]
+about = "level 1, the warehouse's walkway at 100: a striker with a rifle, holding off"
+level = "01"
+at = [55, 100, 373]
+jitter = 6
+foes = [{ class = "striker_easy_3", at = [-11, 22], gun = "w2_sap" }]
+
 # ---- with her own gun (`gun`, `clips`, `cells`); `again`: where a foe
 # stands in the later waves (further off) ----------------------------------
 
